@@ -232,7 +232,8 @@ ${GLSL_OKLAB}
 void main() {
   if (vAlpha < 0.002) discard;
   float edge = smoothstep(0.0, 0.008, vUv.x) * smoothstep(1.0, 0.992, vUv.x) * smoothstep(0.0, 0.008, vUv.y) * smoothstep(1.0, 0.992, vUv.y);
-  float gradT = fract(vColorT + vUv.x * 0.36 + vUv.y * 0.24);
+  float gradSum = vColorT + vUv.x * 0.36 + vUv.y * 0.24;
+  float gradT = 1.0 - abs(mod(gradSum, 2.0) - 1.0);
   vec3 col = samplePalette(gradT, u_s0, u_s1, u_s2, u_s3);
   float sheen = 0.94 + 0.10 * sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159) + u_bass * 0.08;
   col = clamp(col * sheen, 0.0, 1.0);
