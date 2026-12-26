@@ -81,6 +81,10 @@ export interface MotionFrame {
   cameraSway: number;
   sceneTension: number;
   luminanceBoost: number;
+  /** Number of significant rising luminance events in the rolling 1000ms window (<= 3) */
+  flashCount1s: number;
+  /** True while the WCAG 2.3.1 rolling 3-flash/sec governor is actively capping luminance */
+  flashGoverned: boolean;
 
   // Smooth structure blend weights (0..1)
   breakdownMix: number;
@@ -144,6 +148,15 @@ export class MotionLayer {
   private prevLumOut = 0;
   private prevColorOut = 0.15;
 
+  // Rolling 1000ms WCAG 2.3.1 flash limiter (<= 3 full-screen luminance rises/sec)
+  private readonly flashTimestamps = new Float64Array(8);
+  private flashWriteIdx = 0;
+  private lumTrough = 0;
+  private lumPeak = 0;
+  private inLumRise = false;
+  private flashCount1s = 0;
+  private flashGoverned = false;
+
   public readonly frame: MotionFrame = {
     dtSec: 1 / 60,
     dtMs: 16.67,
@@ -164,6 +177,8 @@ export class MotionLayer {
     cameraSway: 0,
     sceneTension: 0,
     luminanceBoost: 0,
+    flashCount1s: 0,
+    flashGoverned: false,
     breakdownMix: 0,
     buildMix: 0,
     dropMix: 0,
@@ -357,7 +372,50 @@ export class MotionLayer {
     // Gentle slew-rate guards against sudden loudness spikes / extreme transients
     const safeEnergy = slewClamp(this.prevEnergyOut, energy, 1.15 * dtSec);
     const safeColor = slewClamp(this.prevColorOut, colorShift, 0.9 * dtSec);
-    const safeLum = slewClamp(this.prevLumOut, luminanceBoost * cutSoftener, 1.45 * dtSec);
+    let safeLum = slewClamp(this.prevLumOut, luminanceBoost * cutSoftener, 1.45 * dtSec);
+
+    // Rolling 1000ms <= 3 full-screen flashes/sec governor (WCAG 2.3.1)
+    const nowMs = this.elapsedSec * 1000;
+    let activeFlashes = 0;
+    for (let i = 0; i < this.flashTimestamps.length; i++) {
+      const ts = this.flashTimestamps[i];
+      if (ts > 0 && nowMs - ts <= 1000) {
+        activeFlashes++;
+      } else if (ts > 0) {
+        this.flashTimestamps[i] = 0;
+      }
+    }
+
+    let governed = false;
+    if (safeLum < this.lumTrough) {
+      this.lumTrough = safeLum;
+    }
+    if (safeLum > this.lumPeak) {
+      this.lumPeak = safeLum;
+    }
+    if (!this.inLumRise && safeLum - this.lumTrough >= 0.16) {
+      if (activeFlashes >= 3) {
+        governed = true;
+        safeLum = Math.min(safeLum, this.lumTrough + 0.10);
+        this.lumPeak = safeLum;
+      } else {
+        this.flashTimestamps[this.flashWriteIdx] = nowMs;
+        this.flashWriteIdx = (this.flashWriteIdx + 1) % this.flashTimestamps.length;
+        activeFlashes++;
+        this.inLumRise = true;
+        this.lumPeak = safeLum;
+      }
+    } else if (this.inLumRise && safeLum < this.lumPeak - 0.08) {
+      this.inLumRise = false;
+      this.lumTrough = safeLum;
+      this.lumPeak = safeLum;
+    } else if (activeFlashes >= 3 && safeLum > this.lumTrough + 0.10) {
+      governed = true;
+      safeLum = Math.min(safeLum, this.lumTrough + 0.10);
+    }
+
+    this.flashCount1s = Math.min(3, activeFlashes);
+    this.flashGoverned = governed;
     this.prevEnergyOut = safeEnergy;
     this.prevColorOut = safeColor;
     this.prevLumOut = safeLum;
@@ -408,6 +466,8 @@ export class MotionLayer {
     f.cameraSway = finiteClamp(cameraSway, -1, 1, 0);
     f.sceneTension = finiteClamp(sceneTension, 0, 1, 0);
     f.luminanceBoost = finiteClamp(safeLum, 0, 1, 0);
+    f.flashCount1s = this.flashCount1s;
+    f.flashGoverned = this.flashGoverned;
 
     f.breakdownMix = finiteClamp(breakMix, 0, 1, 0);
     f.buildMix = finiteClamp(buildMix, 0, 1, 0);
