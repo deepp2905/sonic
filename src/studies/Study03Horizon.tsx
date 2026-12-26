@@ -147,11 +147,11 @@ void main() {
         float baseGlow = (1.0 - tH) * (0.14 + u_kick * 0.06 + u_onset * 0.05 + u_lumBoost * 0.14);
         vec3 fillCol = mix(sCol, mix(coreTint, sCol, 0.45), baseGlow * (1.0 - u_isLight * 0.55));
 
-        // Luminous thin axial core needle along center of tall spires
+        // Luminous thin axial core needle along center of tall spires (dark mode only)
         float coreHalfW = max(px * 0.55, tipHalfW * 0.36);
         float coreX = 1.0 - smoothstep(coreHalfW * 0.32, coreHalfW * 1.48, abs(uv.x - cx));
         float tallWeight = smoothstep(0.18, 0.56, amp);
-        float coreAlpha = coreX * tallWeight * (0.36 + 0.42 * (1.0 - tH * 0.52)) * mix(0.95, 0.48, u_isLight);
+        float coreAlpha = coreX * tallWeight * (0.36 + 0.42 * (1.0 - tH * 0.52)) * mix(0.95, 0.0, u_isLight);
         fillCol = mix(fillCol, coreTint, coreAlpha);
 
         // Governed internal luminance lift via u_lumBoost without harsh strobing
