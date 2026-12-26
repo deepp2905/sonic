@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { EyeOff, Moon, Sun, Volume2, VolumeX, X } from 'lucide-react';
+import { useEffect, useRef, type CSSProperties } from 'react';
+import { Moon, RotateCcw, Sun, X } from 'lucide-react';
 import {
   GENRE_PRESETS,
   type AudioEngine,
@@ -11,16 +11,18 @@ import {
   buildPaletteGradient,
   getPalettesByFamily,
   type ColorMode,
-  type PaletteFamily,
   type PaletteId,
 } from '../theme/palettes';
 import {
-  CORRIDOR_SHAPE_LABELS,
   MEMBRANE_VARIANT_LABELS,
-  type CorridorShape,
   type MembraneVariant,
   type StudyDefinition,
+  type StudyId,
 } from '../studies/studies';
+import {
+  STUDY_TWEAK_SCHEMAS,
+  type AllStudyTweaks,
+} from '../studies/studyTweaks';
 import { TelemetryMeters } from './TelemetryMeters';
 
 interface TuningPopoverProps {
@@ -32,29 +34,115 @@ interface TuningPopoverProps {
   activeStudy: StudyDefinition;
   membraneVariant: MembraneVariant;
   onMembraneVariantChange: (variant: MembraneVariant) => void;
-  corridorShape: CorridorShape;
-  onCorridorShapeChange: (shape: CorridorShape) => void;
+  studyTweaks: AllStudyTweaks;
+  onUpdateStudyTweak: <K extends StudyId>(
+    studyId: K,
+    key: string,
+    value: number | boolean
+  ) => void;
+  onResetStudyTweaks: (studyId: StudyId) => void;
   mode: ColorMode;
   onModeChange: (mode: ColorMode) => void;
   paletteId: PaletteId;
   onPaletteChange: (id: PaletteId) => void;
   onGenrePresetChange: (preset: GenrePreset) => void;
   onTuningChange: (partial: Partial<AudioTuning>) => void;
-  reducedMotion: boolean;
   reducedMotionOverride: boolean;
   osReducedMotion: boolean;
   onReducedMotionToggle: () => void;
-  onHideDock: () => void;
 }
 
 const PRESET_LIST: readonly GenrePreset[] = ['house', 'techno', 'rave'];
 const MEMBRANE_VARIANTS: readonly MembraneVariant[] = [
   'dot-matrix',
-  'sine-ribbon',
   'segmented-bars',
   'halftone-grid',
 ];
-const CORRIDOR_SHAPES: readonly CorridorShape[] = ['cube', 'cylinder'];
+
+function formatNumber(value: number, decimals = 2): string {
+  const fixed = value.toFixed(decimals);
+  return decimals > 0 ? fixed.replace(/\.?0+$/, '') : fixed;
+}
+
+interface PillSliderProps {
+  label: string;
+  value: number;
+  displayValue: string;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+  tabIndex: number;
+}
+
+function PillSlider({
+  label,
+  value,
+  displayValue,
+  min,
+  max,
+  step,
+  onChange,
+  tabIndex,
+}: PillSliderProps) {
+  const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+  const trackStyle = { '--pct': `${pct.toFixed(1)}%` } as CSSProperties;
+
+  return (
+    <label className="tweak-field">
+      <span className="tweak-label">{label}</span>
+      <span className="tweak-slider-wrap">
+        <input
+          type="range"
+          className="tweak-range"
+          style={trackStyle}
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+          tabIndex={tabIndex}
+        />
+        <span className="tweak-value tabular">{displayValue}</span>
+      </span>
+    </label>
+  );
+}
+
+interface BoolToggleProps {
+  label: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+  tabIndex: number;
+}
+
+function BoolToggle({ label, value, onChange, tabIndex }: BoolToggleProps) {
+  return (
+    <div className="tweak-field">
+      <span className="tweak-label">{label}</span>
+      <div className="tweak-bool" role="group" aria-label={label}>
+        <button
+          type="button"
+          className={`tweak-bool-btn pressable${!value ? ' is-active' : ''}`}
+          aria-pressed={!value}
+          onClick={() => onChange(false)}
+          tabIndex={tabIndex}
+        >
+          Off
+        </button>
+        <button
+          type="button"
+          className={`tweak-bool-btn pressable${value ? ' is-active' : ''}`}
+          aria-pressed={value}
+          onClick={() => onChange(true)}
+          tabIndex={tabIndex}
+        >
+          On
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function TuningPopover({
   open,
@@ -65,21 +153,19 @@ export function TuningPopover({
   activeStudy,
   membraneVariant,
   onMembraneVariantChange,
-  corridorShape,
-  onCorridorShapeChange,
+  studyTweaks,
+  onUpdateStudyTweak,
+  onResetStudyTweaks,
   mode,
   onModeChange,
   paletteId,
   onPaletteChange,
   onGenrePresetChange,
   onTuningChange,
-  reducedMotion,
   reducedMotionOverride,
   osReducedMotion,
   onReducedMotionToggle,
-  onHideDock,
 }: TuningPopoverProps) {
-  const [familyFilter, setFamilyFilter] = useState<'all' | PaletteFamily>('all');
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   // Dismiss on outside click (excluding trigger button)
@@ -96,190 +182,132 @@ export function TuningPopover({
     return () => window.removeEventListener('pointerdown', handlePointerDown);
   }, [open, onClose, triggerRef]);
 
-  const visiblePalettes = getPalettesByFamily(familyFilter);
-  const { tuning, preset, source, playing, demoAudible, detectedBpm, beatConfidence, holdingTempo, ambiguousTempo, musicalState } = audioState;
-  const clockLabel = ambiguousTempo
-    ? 'BLEND'
-    : holdingTempo
-      ? 'HOLD'
-      : beatConfidence >= 0.55
-        ? 'LOCKED'
-        : 'IDLE';
-  const structureBadge =
-    musicalState === 'breakdown'
-      ? 'BREAK'
-      : musicalState === 'build'
-        ? 'BUILD'
-        : musicalState === 'drop'
-          ? 'DROP'
-          : 'GROOVE';
-  const displayClockBpm = Math.round(source === 'demo' && !demoAudible ? tuning.bpm : detectedBpm);
+  const tabIndex = open ? 0 : -1;
+  const visiblePalettes = getPalettesByFamily('all');
+  const activeSchema = STUDY_TWEAK_SCHEMAS[activeStudy.id];
+  const activeValues = studyTweaks[activeStudy.id] as unknown as Record<
+    string,
+    number | boolean
+  >;
+  const { tuning, preset, source, demoAudible } = audioState;
   const latencySign = tuning.latencyOffsetMs > 0 ? '+' : '';
+  const reducedMotionOn = reducedMotionOverride || osReducedMotion;
 
   return (
-    <div
+    <aside
       ref={panelRef}
       id="sonic-tuning-popover"
       role="dialog"
-      aria-label="Tuning, genre feel, palette, and telemetry controls"
+      aria-label="Study tuning, palette, and audio controls"
       aria-hidden={!open}
       className={`tuning-popover${open ? ' is-open' : ''}`}
     >
       <div className="popover-header">
-        <div className="popover-heading">
-          <span className="popover-title tabular">{activeStudy.title}</span>
-          <span className="popover-phase tabular">{activeStudy.phaseTag}</span>
+        <span className="popover-title tabular">{activeStudy.title}</span>
+        <div className="popover-header-actions">
+          <button
+            type="button"
+            className="icon-btn pressable"
+            onClick={() => onResetStudyTweaks(activeStudy.id)}
+            aria-label="Reset study parameters"
+            title="Reset"
+            tabIndex={tabIndex}
+          >
+            <RotateCcw size={13} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn pressable"
+            onClick={onClose}
+            aria-label="Close panel"
+            title="Close"
+            tabIndex={tabIndex}
+          >
+            <X size={14} strokeWidth={1.5} />
+          </button>
         </div>
-        <button
-          type="button"
-          className="icon-btn pressable"
-          onClick={onClose}
-          aria-label="Close tuning popover"
-          tabIndex={open ? 0 : -1}
-        >
-          <X size={13} strokeWidth={1.75} />
-        </button>
       </div>
 
-      {/* Live Compact Telemetry */}
+      {/* Study Visual Feel Parameters */}
       <div className="popover-section">
-        <div className="popover-row-between">
-          <span className="section-label">STRUCTURE</span>
-          <span className={`structure-badge tabular is-${musicalState}`}>{structureBadge}</span>
-        </div>
-        <TelemetryMeters
-          engine={engine}
-          bpm={tuning.bpm}
-          playing={playing}
-          reducedMotion={reducedMotion}
-        />
-      </div>
-
-      {/* Study 02 Topology Variant Switcher */}
-      {activeStudy.id === 'membrane' && (
-        <div className="popover-section">
-          <div className="popover-row-between">
-            <span className="section-label">TOPOLOGY</span>
-            <span className="section-hint tabular">
-              {MEMBRANE_VARIANT_LABELS[membraneVariant].label}
-            </span>
+        {activeStudy.id === 'membrane' && (
+          <div className="tweak-field">
+            <span className="tweak-label">Variant</span>
+            <div className="tweak-bool is-three" role="group" aria-label="Variant">
+              {MEMBRANE_VARIANTS.map((v) => {
+                const active = membraneVariant === v;
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => onMembraneVariantChange(v)}
+                    tabIndex={tabIndex}
+                  >
+                    {MEMBRANE_VARIANT_LABELS[v].shortLabel}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="variant-grid" role="group" aria-label="Membrane display topology">
-            {MEMBRANE_VARIANTS.map((v) => {
-              const active = membraneVariant === v;
-              return (
-                <button
-                  key={v}
-                  type="button"
-                  className={`preset-btn pressable tabular${active ? ' is-active' : ''}`}
-                  onClick={() => onMembraneVariantChange(v)}
-                  tabIndex={open ? 0 : -1}
-                >
-                  <span>{MEMBRANE_VARIANT_LABELS[v].label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+        )}
 
-      {/* Study 05 Geometry Switcher */}
-      {activeStudy.id === 'corridor' && (
-        <div className="popover-section">
-          <div className="popover-row-between">
-            <span className="section-label">GEOMETRY</span>
-            <span className="section-hint tabular">
-              {CORRIDOR_SHAPE_LABELS[corridorShape].label}
-            </span>
-          </div>
-          <div className="variant-grid" role="group" aria-label="Corridor tunnel geometry">
-            {CORRIDOR_SHAPES.map((shape) => {
-              const active = corridorShape === shape;
-              return (
-                <button
-                  key={shape}
-                  type="button"
-                  className={`preset-btn pressable tabular${active ? ' is-active' : ''}`}
-                  onClick={() => onCorridorShapeChange(shape)}
-                  tabIndex={open ? 0 : -1}
-                >
-                  <span>{CORRIDOR_SHAPE_LABELS[shape].label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Genre Motion Envelope Preset */}
-      <div className="popover-section">
-        <div className="popover-row-between">
-          <span className="section-label">FEEL PRESET</span>
-          <span className="section-hint tabular">
-            {GENRE_PRESETS[preset].caption.toUpperCase()}
-          </span>
-        </div>
-
-        <div className="preset-grid" role="group" aria-label="Genre motion envelope preset">
-          {PRESET_LIST.map((id) => {
-            const cfg = GENRE_PRESETS[id];
-            const active = preset === id;
+        {activeSchema.map((spec) => {
+          const rawVal = activeValues[spec.key];
+          if (spec.kind === 'toggle') {
             return (
-              <button
-                key={id}
-                type="button"
-                className={`preset-btn pressable tabular${active ? ' is-active' : ''}`}
-                onClick={() => onGenrePresetChange(id)}
-                tabIndex={open ? 0 : -1}
-              >
-                <span>{cfg.label}</span>
-                <span className="preset-bpm">{cfg.tuning.bpm}</span>
-              </button>
+              <BoolToggle
+                key={spec.key}
+                label={spec.label}
+                value={Boolean(rawVal)}
+                onChange={(next) => onUpdateStudyTweak(activeStudy.id, spec.key, next)}
+                tabIndex={tabIndex}
+              />
             );
-          })}
-        </div>
+          }
+          const numVal = typeof rawVal === 'number' ? rawVal : spec.min;
+          return (
+            <PillSlider
+              key={spec.key}
+              label={spec.label}
+              value={numVal}
+              displayValue={formatNumber(numVal, spec.decimals ?? 2)}
+              min={spec.min}
+              max={spec.max}
+              step={spec.step}
+              onChange={(next) => onUpdateStudyTweak(activeStudy.id, spec.key, next)}
+              tabIndex={tabIndex}
+            />
+          );
+        })}
       </div>
 
-      {/* Mode + Palette */}
+      {/* Mode & Palette */}
       <div className="popover-section">
         <div className="popover-row-between">
-          <span className="section-label">SURFACE &amp; PALETTE</span>
-          <div className="segmented-control" role="group" aria-label="Color mode">
+          <span className="section-label">Palette</span>
+          <div className="tweak-bool compact" role="group" aria-label="Color mode">
             <button
               type="button"
-              className={`seg-btn pressable${mode === 'dark' ? ' is-active' : ''}`}
+              className={`tweak-bool-btn pressable${mode === 'dark' ? ' is-active' : ''}`}
+              aria-pressed={mode === 'dark'}
               onClick={() => onModeChange('dark')}
-              tabIndex={open ? 0 : -1}
+              tabIndex={tabIndex}
             >
-              <Moon size={11} strokeWidth={1.75} />
-              <span>DARK</span>
+              <Moon size={11} strokeWidth={1.5} />
+              <span>Dark</span>
             </button>
             <button
               type="button"
-              className={`seg-btn pressable${mode === 'light' ? ' is-active' : ''}`}
+              className={`tweak-bool-btn pressable${mode === 'light' ? ' is-active' : ''}`}
+              aria-pressed={mode === 'light'}
               onClick={() => onModeChange('light')}
-              tabIndex={open ? 0 : -1}
+              tabIndex={tabIndex}
             >
-              <Sun size={11} strokeWidth={1.75} />
-              <span>LIGHT</span>
+              <Sun size={11} strokeWidth={1.5} />
+              <span>Light</span>
             </button>
-          </div>
-        </div>
-
-        <div className="popover-row-between">
-          <span className="section-hint tabular">FAMILY</span>
-          <div className="segmented-control" role="group" aria-label="Palette family filter">
-            {(['all', 'mono', 'oklch'] as const).map((fam) => (
-              <button
-                key={fam}
-                type="button"
-                className={`seg-btn pressable${familyFilter === fam ? ' is-active' : ''}`}
-                onClick={() => setFamilyFilter(fam)}
-                tabIndex={open ? 0 : -1}
-              >
-                {fam.toUpperCase()}
-              </button>
-            ))}
           </div>
         </div>
 
@@ -300,194 +328,143 @@ export function TuningPopover({
                 aria-selected={active}
                 className={`palette-swatch pressable${active ? ' is-active' : ''}`}
                 onClick={() => onPaletteChange(palette.id)}
-                tabIndex={open ? 0 : -1}
+                tabIndex={tabIndex}
               >
                 <span
                   className="palette-chip"
                   style={{ background: swatchBg }}
                   aria-hidden="true"
                 />
-                <span className="palette-meta">
-                  <span className="palette-name">{palette.label}</span>
-                  <span className="palette-sub tabular">
-                    {palette.reference ?? palette.family.toUpperCase()}
-                  </span>
-                </span>
+                <span className="palette-name">{palette.label}</span>
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Beat Clock: Tap Tempo, Resync, Latency Offset */}
+      {/* Audio */}
       <div className="popover-section">
-        <div className="popover-row-between">
-          <span className="section-label">BEAT CLOCK</span>
-          <span className="section-hint tabular">
-            {String(displayClockBpm).padStart(3, '0')} BPM · {clockLabel}
-          </span>
+        <span className="section-label">Audio</span>
+
+        <div className="tweak-bool is-three" role="group" aria-label="Genre feel preset">
+          {PRESET_LIST.map((id) => {
+            const cfg = GENRE_PRESETS[id];
+            const active = preset === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
+                aria-pressed={active}
+                onClick={() => onGenrePresetChange(id)}
+                tabIndex={tabIndex}
+              >
+                {cfg.label}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="beat-clock-actions">
+        <div className="action-pair">
           <button
             type="button"
-            className="preset-btn pressable tabular"
+            className="action-pill pressable"
             onClick={() => engine.tapTempo()}
-            title="Tap Tempo (T)"
-            tabIndex={open ? 0 : -1}
+            tabIndex={tabIndex}
           >
-            <span>TAP</span>
-            <kbd className="kbd-tag">T</kbd>
+            Tap
           </button>
           <button
             type="button"
-            className="preset-btn pressable tabular"
+            className="action-pill pressable"
             onClick={() => engine.resyncBeat()}
-            title="Resync downbeat to 0.0 (R)"
-            tabIndex={open ? 0 : -1}
+            tabIndex={tabIndex}
           >
-            <span>RESYNC</span>
-            <kbd className="kbd-tag">R</kbd>
+            Resync
           </button>
         </div>
 
-        <label className="slider-row">
-          <span className="slider-head">
-            <span>LATENCY OFFSET</span>
-            <span className="tabular">{latencySign}{Math.round(tuning.latencyOffsetMs)}ms</span>
-          </span>
-          <input
-            type="range"
-            min={-120}
-            max={120}
-            step={5}
-            value={tuning.latencyOffsetMs}
-            onChange={(e) => onTuningChange({ latencyOffsetMs: Number(e.target.value) })}
-            tabIndex={open ? 0 : -1}
-          />
-        </label>
-      </div>
+        <PillSlider
+          label="Gain"
+          value={tuning.sensitivity}
+          displayValue={formatNumber(tuning.sensitivity, 2)}
+          min={0.4}
+          max={2.5}
+          step={0.05}
+          onChange={(v) => onTuningChange({ sensitivity: v })}
+          tabIndex={tabIndex}
+        />
 
-      {/* Signal Envelope Fine Tuning */}
-      <div className="popover-section">
-        <span className="section-label">ENVELOPE TUNING</span>
+        <PillSlider
+          label="Tempo"
+          value={tuning.bpm}
+          displayValue={`${Math.round(tuning.bpm)}`}
+          min={110}
+          max={145}
+          step={1}
+          onChange={(v) => onTuningChange({ bpm: v })}
+          tabIndex={tabIndex}
+        />
 
-        <div className="slider-split">
-          <label className="slider-row">
-            <span className="slider-head">
-              <span>TEMPO</span>
-              <span className="tabular">{tuning.bpm}</span>
-            </span>
-            <input
-              type="range"
-              min={110}
-              max={145}
-              step={1}
-              value={tuning.bpm}
-              onChange={(e) => onTuningChange({ bpm: Number(e.target.value) })}
-              tabIndex={open ? 0 : -1}
-            />
-          </label>
+        <PillSlider
+          label="Latency"
+          value={tuning.latencyOffsetMs}
+          displayValue={`${latencySign}${Math.round(tuning.latencyOffsetMs)}`}
+          min={-120}
+          max={120}
+          step={5}
+          onChange={(v) => onTuningChange({ latencyOffsetMs: v })}
+          tabIndex={tabIndex}
+        />
 
-          <label className="slider-row">
-            <span className="slider-head">
-              <span>GAIN</span>
-              <span className="tabular">{tuning.sensitivity.toFixed(2)}×</span>
-            </span>
-            <input
-              type="range"
-              min={0.4}
-              max={2.0}
-              step={0.05}
-              value={tuning.sensitivity}
-              onChange={(e) => onTuningChange({ sensitivity: Number(e.target.value) })}
-              tabIndex={open ? 0 : -1}
-            />
-          </label>
-        </div>
+        <PillSlider
+          label="Attack"
+          value={tuning.attackMs}
+          displayValue={`${Math.round(tuning.attackMs)}`}
+          min={4}
+          max={60}
+          step={1}
+          onChange={(v) => onTuningChange({ attackMs: v })}
+          tabIndex={tabIndex}
+        />
 
-        <div className="slider-split">
-          <label className="slider-row">
-            <span className="slider-head">
-              <span>ATTACK</span>
-              <span className="tabular">{Math.round(tuning.attackMs)}ms</span>
-            </span>
-            <input
-              type="range"
-              min={4}
-              max={60}
-              step={1}
-              value={tuning.attackMs}
-              onChange={(e) => onTuningChange({ attackMs: Number(e.target.value) })}
-              tabIndex={open ? 0 : -1}
-            />
-          </label>
+        <PillSlider
+          label="Release"
+          value={tuning.releaseMs}
+          displayValue={`${Math.round(tuning.releaseMs)}`}
+          min={60}
+          max={600}
+          step={10}
+          onChange={(v) => onTuningChange({ releaseMs: v })}
+          tabIndex={tabIndex}
+        />
 
-          <label className="slider-row">
-            <span className="slider-head">
-              <span>RELEASE</span>
-              <span className="tabular">{Math.round(tuning.releaseMs)}ms</span>
-            </span>
-            <input
-              type="range"
-              min={60}
-              max={600}
-              step={10}
-              value={tuning.releaseMs}
-              onChange={(e) => onTuningChange({ releaseMs: Number(e.target.value) })}
-              tabIndex={open ? 0 : -1}
-            />
-          </label>
-        </div>
-      </div>
+        <TelemetryMeters engine={engine} />
 
-      {/* Footer Controls */}
-      <div className="popover-section popover-footer">
         {source === 'demo' && (
-          <button
-            type="button"
-            className={`toggle-row pressable${demoAudible ? ' is-on' : ''}`}
-            onClick={() => void engine.togglePlayOrMute()}
-            tabIndex={open ? 0 : -1}
-          >
-            <span className="toggle-with-icon">
-              {demoAudible ? (
-                <Volume2 size={11} strokeWidth={1.75} />
-              ) : (
-                <VolumeX size={11} strokeWidth={1.75} />
-              )}
-              <span>DEMO SYNTH AUDIO</span>
-            </span>
-            <span className="tabular">{demoAudible ? 'LIVE' : 'SILENT'}</span>
-          </button>
+          <BoolToggle
+            label="Demo Audio"
+            value={demoAudible}
+            onChange={(next) => {
+              if (next !== demoAudible) {
+                void engine.togglePlayOrMute();
+              }
+            }}
+            tabIndex={tabIndex}
+          />
         )}
 
-        <button
-          type="button"
-          className={`toggle-row pressable${reducedMotionOverride || osReducedMotion ? ' is-on' : ''}`}
-          onClick={onReducedMotionToggle}
-          tabIndex={open ? 0 : -1}
-        >
-          <span>REDUCED MOTION</span>
-          <span className="tabular">
-            {reducedMotionOverride ? 'ON' : osReducedMotion ? 'OS' : 'OFF'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className="hide-hud-btn pressable"
-          onClick={() => {
-            onClose();
-            onHideDock();
+        <BoolToggle
+          label="Reduced Motion"
+          value={reducedMotionOn}
+          onChange={(next) => {
+            if (next !== reducedMotionOn || (reducedMotionOverride && !next)) {
+              onReducedMotionToggle();
+            }
           }}
-          tabIndex={open ? 0 : -1}
-        >
-          <EyeOff size={12} strokeWidth={1.75} />
-          <span>HIDE DOCK</span>
-          <kbd className="kbd-tag tabular">H</kbd>
-        </button>
+          tabIndex={tabIndex}
+        />
       </div>
-    </div>
+    </aside>
   );
 }

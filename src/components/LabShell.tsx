@@ -27,9 +27,10 @@ import {
 import {
   STUDIES,
   getStudyByIndex,
-  type CorridorShape,
   type MembraneVariant,
+  type StudyId,
 } from '../studies/studies';
+import type { AllStudyTweaks } from '../studies/studyTweaks';
 import { TuningPopover } from './TuningPopover';
 
 interface LabShellProps {
@@ -39,8 +40,13 @@ interface LabShellProps {
   onSelectStudy: (index: number, viaKeyboard: boolean) => void;
   membraneVariant: MembraneVariant;
   onMembraneVariantChange: (variant: MembraneVariant) => void;
-  corridorShape: CorridorShape;
-  onCorridorShapeChange: (shape: CorridorShape) => void;
+  studyTweaks: AllStudyTweaks;
+  onUpdateStudyTweak: <K extends StudyId>(
+    studyId: K,
+    key: string,
+    value: number | boolean
+  ) => void;
+  onResetStudyTweaks: (studyId: StudyId) => void;
   mode: ColorMode;
   onModeChange: (mode: ColorMode, viaKeyboard: boolean) => void;
   paletteId: PaletteId;
@@ -68,13 +74,13 @@ export function LabShell({
   onSelectStudy,
   membraneVariant,
   onMembraneVariantChange,
-  corridorShape,
-  onCorridorShapeChange,
+  studyTweaks,
+  onUpdateStudyTweak,
+  onResetStudyTweaks,
   mode,
   onModeChange,
   paletteId,
   onPaletteChange,
-  reducedMotion,
   reducedMotionOverride,
   osReducedMotion,
   onReducedMotionToggle,
@@ -82,7 +88,6 @@ export function LabShell({
   onMarkInstant,
 }: LabShellProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
-  const [hudHidden, setHudHidden] = useState(false);
   const [dockIdle, setDockIdle] = useState(false);
   const [dockHovered, setDockHovered] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(
@@ -122,9 +127,9 @@ export function LabShell({
     }
   }, []);
 
-  // Auto-hide dock after ~2.5s of no pointer movement (stays visible while hovered or popover open)
+  // Auto-hide dock after ~2.5s of no pointer movement (stays visible while hovered or panel open)
   useEffect(() => {
-    if (popoverOpen || dockHovered || hudHidden) {
+    if (popoverOpen || dockHovered) {
       setDockIdle(false);
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
@@ -156,7 +161,7 @@ export function LabShell({
         idleTimerRef.current = null;
       }
     };
-  }, [popoverOpen, dockHovered, hudHidden, onMarkInstant]);
+  }, [popoverOpen, dockHovered, onMarkInstant]);
 
   // Global keyboard shortcuts — zero animation (0ms instant switch)
   useEffect(() => {
@@ -178,7 +183,7 @@ export function LabShell({
 
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if (e.key >= '1' && e.key <= '5') {
+      if (e.key >= '1' && e.key <= '7') {
         e.preventDefault();
         onSelectStudy(Number(e.key), true);
         return;
@@ -191,18 +196,6 @@ export function LabShell({
       }
 
       const lower = e.key.toLowerCase();
-      if (lower === 'h') {
-        e.preventDefault();
-        onMarkInstant(true);
-        setHudHidden((prev) => {
-          const next = !prev;
-          if (next) setPopoverOpen(false);
-          else setDockIdle(false);
-          return next;
-        });
-        return;
-      }
-
       if (lower === 'd') {
         e.preventDefault();
         onModeChange(mode === 'dark' ? 'light' : 'dark', true);
@@ -269,7 +262,7 @@ export function LabShell({
     [engine]
   );
 
-  const isDockHidden = hudHidden || dockIdle;
+  const isDockHidden = dockIdle;
   const isDemoSource = audioState.source === 'demo';
   const playMuteActive = isDemoSource ? audioState.demoAudible : audioState.playing;
   const playMuteLabel = isDemoSource
@@ -307,6 +300,33 @@ export function LabShell({
         </div>
       )}
 
+      {/* Right-Edge Glass Inspector Panel (sibling of dock-anchor) */}
+      <TuningPopover
+        open={popoverOpen}
+        onClose={() => {
+          onMarkInstant(false);
+          setPopoverOpen(false);
+        }}
+        triggerRef={popoverTriggerRef}
+        engine={engine}
+        audioState={audioState}
+        activeStudy={activeStudy}
+        membraneVariant={membraneVariant}
+        onMembraneVariantChange={onMembraneVariantChange}
+        studyTweaks={studyTweaks}
+        onUpdateStudyTweak={onUpdateStudyTweak}
+        onResetStudyTweaks={onResetStudyTweaks}
+        mode={mode}
+        onModeChange={(nextMode) => onModeChange(nextMode, false)}
+        paletteId={paletteId}
+        onPaletteChange={(nextId) => onPaletteChange(nextId, false)}
+        onGenrePresetChange={handleGenrePresetChange}
+        onTuningChange={handleTuningChange}
+        reducedMotionOverride={reducedMotionOverride}
+        osReducedMotion={osReducedMotion}
+        onReducedMotionToggle={onReducedMotionToggle}
+      />
+
       {/* Centered Floating Horizontal Dock (auto-hides on mouse idle) */}
       <div
         className={`dock-anchor${isDockHidden ? ' is-hidden' : ''}`}
@@ -314,39 +334,9 @@ export function LabShell({
         onMouseEnter={() => setDockHovered(true)}
         onMouseLeave={() => setDockHovered(false)}
       >
-        <TuningPopover
-          open={popoverOpen}
-          onClose={() => {
-            onMarkInstant(false);
-            setPopoverOpen(false);
-          }}
-          triggerRef={popoverTriggerRef}
-          engine={engine}
-          audioState={audioState}
-          activeStudy={activeStudy}
-          membraneVariant={membraneVariant}
-          onMembraneVariantChange={onMembraneVariantChange}
-          corridorShape={corridorShape}
-          onCorridorShapeChange={onCorridorShapeChange}
-          mode={mode}
-          onModeChange={(nextMode) => onModeChange(nextMode, false)}
-          paletteId={paletteId}
-          onPaletteChange={(nextId) => onPaletteChange(nextId, false)}
-          onGenrePresetChange={handleGenrePresetChange}
-          onTuningChange={handleTuningChange}
-          reducedMotion={reducedMotion}
-          reducedMotionOverride={reducedMotionOverride}
-          osReducedMotion={osReducedMotion}
-          onReducedMotionToggle={onReducedMotionToggle}
-          onHideDock={() => {
-            onMarkInstant(false);
-            setHudHidden(true);
-          }}
-        />
-
         <nav className="floating-dock" aria-label="SONIC Visualizer Controls">
-          {/* Study Switcher 01–05 */}
-          <div className="dock-group" role="tablist" aria-label="Studies 01 to 05">
+          {/* Study Switcher 01–07 */}
+          <div className="dock-group" role="tablist" aria-label="Studies 01 to 07">
             {STUDIES.map((study) => {
               const active = study.index === studyIndex;
               return (
@@ -396,7 +386,7 @@ export function LabShell({
 
           <span className="dock-divider" aria-hidden="true" />
 
-          {/* Utility Icon Actions: Play/Mute, Dark/Light, Tuning Popover, Fullscreen */}
+          {/* Utility Icon Actions: Play/Mute, Dark/Light, Tuning Inspector, Fullscreen */}
           <div className="dock-group">
             <button
               type="button"
@@ -408,14 +398,14 @@ export function LabShell({
             >
               {isDemoSource ? (
                 audioState.demoAudible ? (
-                  <Volume2 size={13} strokeWidth={1.75} />
+                  <Volume2 size={14} strokeWidth={1.5} />
                 ) : (
-                  <VolumeX size={13} strokeWidth={1.75} />
+                  <VolumeX size={14} strokeWidth={1.5} />
                 )
               ) : audioState.playing ? (
-                <Pause size={13} strokeWidth={1.75} />
+                <Pause size={14} strokeWidth={1.5} />
               ) : (
-                <Play size={13} strokeWidth={1.75} />
+                <Play size={14} strokeWidth={1.5} />
               )}
             </button>
 
@@ -428,9 +418,9 @@ export function LabShell({
               tabIndex={isDockHidden ? -1 : 0}
             >
               {mode === 'dark' ? (
-                <Moon size={13} strokeWidth={1.75} />
+                <Moon size={14} strokeWidth={1.5} />
               ) : (
-                <Sun size={13} strokeWidth={1.75} />
+                <Sun size={14} strokeWidth={1.5} />
               )}
             </button>
 
@@ -444,8 +434,8 @@ export function LabShell({
               }}
               aria-expanded={popoverOpen}
               aria-controls="sonic-tuning-popover"
-              aria-label="Open palette, feel preset, and tuning controls"
-              title={`Tuning & Palettes · ${activePalette.label}`}
+              aria-label="Open visual feel, palette, and audio controls"
+              title={`Controls · ${activePalette.label}`}
               tabIndex={isDockHidden ? -1 : 0}
             >
               <span
@@ -453,7 +443,7 @@ export function LabShell({
                 style={{ backgroundColor: activeTokens.accent }}
                 aria-hidden="true"
               />
-              <SlidersHorizontal size={13} strokeWidth={1.75} />
+              <SlidersHorizontal size={14} strokeWidth={1.5} />
             </button>
 
             <button
@@ -465,9 +455,9 @@ export function LabShell({
               tabIndex={isDockHidden ? -1 : 0}
             >
               {isFullscreen ? (
-                <Minimize2 size={13} strokeWidth={1.75} />
+                <Minimize2 size={14} strokeWidth={1.5} />
               ) : (
-                <Maximize2 size={13} strokeWidth={1.75} />
+                <Maximize2 size={14} strokeWidth={1.5} />
               )}
             </button>
           </div>
