@@ -2,7 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { AudioEngine, type AudioEngineState } from './audio/AudioEngine';
 import { LabShell } from './components/LabShell';
 import { StudyStage } from './studies/StudyStage';
-import type { CorridorShape, MembraneVariant } from './studies/studies';
+import type { MembraneVariant, StudyId } from './studies/studies';
+import {
+  DEFAULT_STUDY_TWEAKS,
+  createDefaultStudyTweaks,
+  type AllStudyTweaks,
+} from './studies/studyTweaks';
 import {
   applyThemeToDocument,
   type ColorMode,
@@ -20,7 +25,7 @@ export function App() {
 
   const [studyIndex, setStudyIndex] = useState<number>(1);
   const [membraneVariant, setMembraneVariant] = useState<MembraneVariant>('dot-matrix');
-  const [corridorShape, setCorridorShape] = useState<CorridorShape>('cube');
+  const [studyTweaks, setStudyTweaks] = useState<AllStudyTweaks>(createDefaultStudyTweaks);
   const [mode, setMode] = useState<ColorMode>('dark');
   const [paletteId, setPaletteId] = useState<PaletteId>('oklch-sunrise');
   const [instantSwitch, setInstantSwitch] = useState<boolean>(false);
@@ -89,13 +94,33 @@ export function App() {
     setReducedMotionOverride((v) => !v);
   }, []);
 
+  const handleUpdateStudyTweak = useCallback(
+    <K extends StudyId>(studyId: K, key: string, value: number | boolean) => {
+      setStudyTweaks((prev) => ({
+        ...prev,
+        [studyId]: {
+          ...prev[studyId],
+          [key]: value,
+        },
+      }));
+    },
+    []
+  );
+
+  const handleResetStudyTweaks = useCallback((studyId: StudyId) => {
+    setStudyTweaks((prev) => ({
+      ...prev,
+      [studyId]: { ...DEFAULT_STUDY_TWEAKS[studyId] },
+    }));
+  }, []);
+
   return (
     <div className="lab-root">
       <StudyStage
         engine={engine}
         studyIndex={studyIndex}
         membraneVariant={membraneVariant}
-        corridorShape={corridorShape}
+        studyTweaks={studyTweaks}
         paletteId={paletteId}
         mode={mode}
         reducedMotion={reducedMotion}
@@ -109,8 +134,9 @@ export function App() {
         onSelectStudy={handleSelectStudy}
         membraneVariant={membraneVariant}
         onMembraneVariantChange={setMembraneVariant}
-        corridorShape={corridorShape}
-        onCorridorShapeChange={setCorridorShape}
+        studyTweaks={studyTweaks}
+        onUpdateStudyTweak={handleUpdateStudyTweak}
+        onResetStudyTweaks={handleResetStudyTweaks}
         mode={mode}
         onModeChange={handleModeChange}
         paletteId={paletteId}

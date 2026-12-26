@@ -2,11 +2,8 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { AudioEngine } from '../audio/AudioEngine';
 import { StageLoader } from '../components/StageLoader';
 import type { ColorMode, PaletteId } from '../theme/palettes';
-import {
-  getStudyByIndex,
-  type CorridorShape,
-  type MembraneVariant,
-} from './studies';
+import { getStudyByIndex, type MembraneVariant } from './studies';
+import type { AllStudyTweaks } from './studyTweaks';
 import { Study01Shutter } from './Study01Shutter';
 import { Study02Membrane } from './Study02Membrane';
 
@@ -19,12 +16,15 @@ const Study04Sculpture = lazy(() =>
 const Study05Corridor = lazy(() =>
   import('./Study05Corridor').then((mod) => ({ default: mod.Study05Corridor }))
 );
+const Study06Ribbon = lazy(() =>
+  import('./Study06Ribbon').then((mod) => ({ default: mod.Study06Ribbon }))
+);
 
 interface StudyStageProps {
   engine: AudioEngine;
   studyIndex: number;
   membraneVariant: MembraneVariant;
-  corridorShape: CorridorShape;
+  studyTweaks: AllStudyTweaks;
   paletteId: PaletteId;
   mode: ColorMode;
   reducedMotion: boolean;
@@ -35,7 +35,7 @@ export function StudyStage({
   engine,
   studyIndex,
   membraneVariant,
-  corridorShape,
+  studyTweaks,
   paletteId,
   mode,
   reducedMotion,
@@ -73,6 +73,7 @@ export function StudyStage({
               paletteId={paletteId}
               mode={mode}
               reducedMotion={reducedMotion}
+              tweaks={studyTweaks.shutter}
             />
           )}
           {study.id === 'membrane' && (
@@ -82,6 +83,7 @@ export function StudyStage({
               mode={mode}
               reducedMotion={reducedMotion}
               variant={membraneVariant}
+              tweaks={studyTweaks.membrane}
             />
           )}
           {study.id === 'horizon' && (
@@ -90,6 +92,7 @@ export function StudyStage({
               paletteId={paletteId}
               mode={mode}
               reducedMotion={reducedMotion}
+              tweaks={studyTweaks.horizon}
             />
           )}
           {study.id === 'sculpture' && (
@@ -98,6 +101,7 @@ export function StudyStage({
               paletteId={paletteId}
               mode={mode}
               reducedMotion={reducedMotion}
+              tweaks={studyTweaks.sculpture}
             />
           )}
           {study.id === 'corridor' && (
@@ -106,7 +110,27 @@ export function StudyStage({
               paletteId={paletteId}
               mode={mode}
               reducedMotion={reducedMotion}
-              corridorShape={corridorShape}
+              corridorShape="cube"
+              tweaks={studyTweaks.corridor}
+            />
+          )}
+          {study.id === 'ribbon' && (
+            <Study06Ribbon
+              engine={engine}
+              paletteId={paletteId}
+              mode={mode}
+              reducedMotion={reducedMotion}
+              tweaks={studyTweaks.ribbon}
+            />
+          )}
+          {study.id === 'cylinder' && (
+            <Study05Corridor
+              engine={engine}
+              paletteId={paletteId}
+              mode={mode}
+              reducedMotion={reducedMotion}
+              corridorShape="cylinder"
+              tweaks={studyTweaks.cylinder}
             />
           )}
         </Suspense>
