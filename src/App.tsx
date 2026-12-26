@@ -31,12 +31,17 @@ export function App() {
 
   // Subscribe to low-frequency AudioEngine UI state (never per-frame)
   useEffect(() => {
+    const win = window as unknown as { __sonicEngine?: AudioEngine };
+    win.__sonicEngine = engine;
     engine.ensureRunning();
     const unsub = engine.subscribeState((next) => {
       setAudioState(next);
     });
     return () => {
       unsub();
+      if (win.__sonicEngine === engine) {
+        delete win.__sonicEngine;
+      }
       engine.stopLoop();
     };
   }, [engine]);

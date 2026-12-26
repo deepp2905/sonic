@@ -5,6 +5,7 @@ import {
   DampedSpring,
   FixedTimestepStepper,
   MomentumScalar,
+  finiteClamp,
 } from '../motion/SpringPrimitives';
 import {
   getPaletteTokens,
@@ -12,6 +13,12 @@ import {
   type PaletteId,
   type PaletteModeTokens,
 } from '../theme/palettes';
+import {
+  CorridorPath,
+  PhraseBendScheduler,
+  createCorridorSample,
+  hashUint,
+} from './corridorPath';
 import type { CorridorShape } from './studies';
 
 export interface Study05CorridorProps {
@@ -23,15 +30,25 @@ export interface Study05CorridorProps {
 }
 
 /* ==========================================================================
-   Shared Architectural Constants
+   Shared Architectural Constants (all elements loop seamlessly into void fog)
    ========================================================================== */
-const TUNNEL_DEPTH = 48;
-const BAY_COUNT = 10;
-const BAY_SPACING = TUNNEL_DEPTH / BAY_COUNT; // 4.8
-const RAIL_SEGMENTS = 36;
-const FOG_DENSITY = 0.032;
+const TUNNEL_DEPTH = 64.0;
+const RAIL_D_START = -2.0;
+const RAIL_SPAN = TUNNEL_DEPTH - RAIL_D_START; // 66.0
+const BAY_COUNT = 17;
+const BAY_SPACING = 4.0; // 17 * 4 = 68 covering d in [-4, +64]
+const RAIL_SEGMENTS = 56;
+const FOG_DENSITY = 0.044; // exp(-(0.044*64)^2) = 0.00036 => 99.96% fogged into void
+const VANISH_DEPTH = 62.0;
 const CAMERA_FOV = 54;
 const CAMERA_Z = 0.4;
+
+const DASH_SIZE = 0.65;
+const GAP_SIZE = 0.55;
+const DASH_PERIOD = DASH_SIZE + GAP_SIZE; // 1.20
+
+const PANEL_CYCLE = 84.0;
+const PANEL_RECYCLE_MARGIN = 2.0;
 
 // Mode A: Rectangular tunnel
 const CUBE_W = 10.6;
@@ -47,14 +64,32 @@ const CYL_GEN_COUNT = 16;
 
 const SHUTTER_SLIT_COUNT = 18;
 const DEG2RAD = Math.PI / 180;
+const PHASE_HASH_SEED = 0x51a7c3;
+const SCROLL_WRAP_LEN = Math.PI * 200;
 
-/**
- * Smooth rightward curved spine matching SONIC Paper (curveOffset = 0.18).
- * z <= 0 along the tunnel receding away from camera.
- */
-function curveX(z: number, sway: number): number {
-  const t = Math.max(0, -z / TUNNEL_DEPTH);
-  return (3.2 + sway) * Math.pow(t, 1.65);
+interface Study05Telemetry {
+  shape: CorridorShape;
+  scrollDistance: number;
+  speed: number;
+  curvScale: number;
+  bankRad: number;
+  bayMinD: number;
+  bayMaxD: number;
+  panelMinD: number;
+  panelMaxD: number;
+  panelRecycleCount: number;
+  spillRecycleCount: number;
+  dashPhase: number;
+  vanishX: number;
+  vanishY: number;
+  vanishZ: number;
+  reticleX: number;
+  reticleY: number;
+  phraseBendCount: number;
+  dropBendCount: number;
+  calmIdle: number;
+  reducedMotion: boolean;
+  hasEndWall: false;
 }
 
 /**
@@ -148,7 +183,7 @@ vec3 applyExp2Fog(vec3 color, vec3 fogColor, float density, float viewZ) {
 `;
 
 /* ==========================================================================
-   Shader: Glowing Wall Slabs & Curved Arc Panels
+   Shader: Glowing Wall Slabs & Curved Arc Panels (world-traveling)
    ========================================================================== */
 const PANEL_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -169,6 +204,7 @@ uniform vec3 u_s3;
 uniform vec3 u_fogColor;
 uniform float u_fogDensity;
 uniform float u_time;
+uniform float u_scrollS;
 uniform float u_mid;
 uniform float u_kick;
 uniform float u_onset;
@@ -189,10 +225,10 @@ varying float vViewZ;
 ${GLSL_OKLAB}
 
 void main() {
-  // Warm left wall (s0 -> s1 -> s2) vs cool right wall (s2 -> s3 -> s1) matching Paper
-  float flow = u_time * (0.12 + u_tension * 0.04) + u_phase * 1.4 + u_mid * 0.22;
+  // Texture stays attached to each traveling panel; subtle slow internal shimmer drifts calmly
+  float flow = u_time * (0.09 + u_tension * 0.03) + u_phase * 1.4 + u_mid * 0.18 + sin(u_scrollS * 0.05) * 0.04;
   float diag = vUv.x * 0.62 + (1.0 - vUv.y) * 0.48;
-  float wave = sin(diag * 3.4 + flow * 1.4) * 0.07;
+  float wave = sin(diag * 3.4 + flow * 1.2) * 0.07;
   float gradT = clamp(diag + wave + u_buildMix * 0.04 - u_breakMix * 0.03, 0.0, 1.0);
 
   vec3 warmCol = samplePalette(gradT * 0.56, u_s0, u_s1, u_s2, u_s3);
@@ -200,35 +236,35 @@ void main() {
   vec3 col = mix(warmCol, coolCol, step(0.0, u_wallSide));
 
   // Subtle internal architectural light stratification
-  float band = 0.5 + 0.5 * sin(vUv.y * 10.0 + flow * (0.9 + u_tension * 0.35));
+  float band = 0.5 + 0.5 * sin(vUv.y * 10.0 + u_phase * 0.8 + flow * (0.75 + u_tension * 0.3));
   float shimmer = band * (0.025 + u_air * 0.045 + u_buildMix * 0.02);
 
-  // Governed luminous lift (strictly calm and Paper-matched, never clipping)
+  // Governed luminous lift (calm, never clipping)
   float dropLift = u_dropMix * 0.06 + u_lumBoost * 0.08;
   float breakCalm = 1.0 - u_breakMix * 0.08;
   float gain = mix(
-    (0.88 + u_energy * 0.16 + u_kick * 0.26 + u_onset * 0.16 + shimmer + dropLift) * breakCalm,
-    (0.94 + u_energy * 0.05 + u_kick * 0.09 + u_onset * 0.05 + shimmer * 0.3 + dropLift * 0.38) * mix(1.0, 0.96, u_breakMix),
+    (0.88 + u_energy * 0.16 + u_kick * 0.22 + u_onset * 0.14 + shimmer + dropLift) * breakCalm,
+    (0.94 + u_energy * 0.05 + u_kick * 0.08 + u_onset * 0.04 + shimmer * 0.3 + dropLift * 0.35) * mix(1.0, 0.96, u_breakMix),
     u_isLight
   );
   col = col * gain;
   if (u_isLight < 0.5) {
-    col += (1.0 - col) * (u_onset * 0.08 + u_kick * 0.045 + u_lumBoost * 0.04);
+    col += (1.0 - col) * (u_onset * 0.06 + u_kick * 0.04 + u_lumBoost * 0.04);
   }
 
-  // Crisp frameless anti-aliased light-box edges (matching Paper sharp wall slabs)
-  float edgeX = smoothstep(0.0, 0.008, vUv.x) * smoothstep(1.0, 0.992, vUv.x);
-  float edgeY = smoothstep(0.0, 0.010, vUv.y) * smoothstep(1.0, 0.990, vUv.y);
+  // Crisp frameless anti-aliased light-box edges
+  float edgeX = smoothstep(0.0, 0.010, vUv.x) * smoothstep(1.0, 0.990, vUv.x);
+  float edgeY = smoothstep(0.0, 0.012, vUv.y) * smoothstep(1.0, 0.988, vUv.y);
   float mask = edgeX * edgeY;
 
-  // Subtle sheen
   float core = sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159);
-  col += (u_isLight > 0.5 ? -0.015 : 0.05) * core * (0.35 + u_kick * 0.45 + u_dropMix * 0.18);
+  col += (u_isLight > 0.5 ? -0.015 : 0.05) * core * (0.35 + u_kick * 0.40 + u_dropMix * 0.18);
 
   vec3 fogged = applyExp2Fog(clamp(col, 0.0, 1.0), u_fogColor, u_fogDensity, vViewZ);
-  float alpha = mask * mix(
-    0.88 + u_kick * 0.07 + u_energy * 0.04 + u_lumBoost * 0.03 - u_breakMix * 0.04,
-    0.92 + u_kick * 0.05 + u_lumBoost * 0.02 - u_breakMix * 0.02,
+  float fogFade = clamp(exp(-(u_fogDensity * vViewZ) * (u_fogDensity * vViewZ)), 0.0, 1.0);
+  float alpha = mask * fogFade * mix(
+    0.88 + u_kick * 0.06 + u_energy * 0.04 + u_lumBoost * 0.03 - u_breakMix * 0.04,
+    0.92 + u_kick * 0.04 + u_lumBoost * 0.02 - u_breakMix * 0.02,
     u_isLight
   );
 
@@ -237,7 +273,7 @@ void main() {
 `;
 
 /* ==========================================================================
-   Shader: Floor Light-Spill Reflections & Lower Barrel Bounce Ribbons
+   Shader: Paired Floor Light-Spill Reflections & Lower Barrel Bounce Ribbons
    ========================================================================== */
 const SPILL_FRAG = /* glsl */ `
 uniform vec3 u_s0;
@@ -247,6 +283,7 @@ uniform vec3 u_s3;
 uniform vec3 u_fogColor;
 uniform float u_fogDensity;
 uniform float u_time;
+uniform float u_scrollS;
 uniform float u_mid;
 uniform float u_kick;
 uniform float u_onset;
@@ -266,98 +303,35 @@ varying float vViewZ;
 ${GLSL_OKLAB}
 
 void main() {
-  // u_invertX = 0 => bright at x=0 (left wall), fades toward x=1 (center)
-  // u_invertX = 1 => bright at x=1 (right wall), fades toward x=0 (center)
   float across = mix(vUv.x, 1.0 - vUv.x, u_invertX);
   float lateralFade = pow(clamp(1.0 - across, 0.0, 1.0), 2.1);
 
-  // Soft longitudinal ends matching the adjacent wall panel
+  // Soft longitudinal ends matching the paired wall panel
   float longFade = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
 
-  float flow = u_time * (0.14 + u_tension * 0.04) + u_phase * 1.7 + u_mid * 0.28;
+  float flow = u_time * (0.10 + u_tension * 0.03) + u_phase * 1.7 + u_mid * 0.22 + sin(u_scrollS * 0.05) * 0.04;
   float t = clamp(vUv.y * 0.72 + across * 0.35 + sin(flow + vUv.y * 3.0) * 0.08, 0.0, 1.0);
   vec3 col = samplePalette(t, u_s0, u_s1, u_s2, u_s3);
 
   float structureLift = u_dropMix * 0.05 + u_lumBoost * 0.07 + u_buildMix * 0.025 - u_breakMix * 0.04;
   float strength = mix(
-    0.26 + u_energy * 0.12 + u_kick * 0.20 + u_onset * 0.12 + structureLift,
-    0.22 + u_energy * 0.07 + u_kick * 0.11 + u_onset * 0.06 + structureLift * 0.5,
+    0.26 + u_energy * 0.12 + u_kick * 0.18 + u_onset * 0.10 + structureLift,
+    0.22 + u_energy * 0.07 + u_kick * 0.10 + u_onset * 0.05 + structureLift * 0.48,
     u_isLight
   );
 
   vec3 fogged = applyExp2Fog(col, u_fogColor, u_fogDensity, vViewZ);
-  float alpha = lateralFade * longFade * max(0.08, strength);
+  float fogFade = clamp(exp(-(u_fogDensity * vViewZ) * (u_fogDensity * vViewZ)), 0.0, 1.0);
+  float alpha = lateralFade * longFade * fogFade * max(0.08, strength);
   gl_FragColor = vec4(fogged, clamp(alpha, 0.0, 0.65));
 }
 `;
 
 /* ==========================================================================
-   Shader: Vanishing Point Portal (ColorPanels-inspired stratified GLSL)
+   Shader: Edgeless Atmospheric Radial Void Glow at Vanishing Point
+   (Replaces the hard rectangular/elliptical end wall completely)
    ========================================================================== */
-const PORTAL_FRAG = /* glsl */ `
-uniform vec3 u_s0;
-uniform vec3 u_s1;
-uniform vec3 u_s2;
-uniform vec3 u_s3;
-uniform float u_time;
-uniform float u_mid;
-uniform float u_kick;
-uniform float u_onset;
-uniform float u_energy;
-uniform float u_air;
-uniform float u_breakMix;
-uniform float u_buildMix;
-uniform float u_dropMix;
-uniform float u_lumBoost;
-uniform float u_tension;
-uniform float u_isLight;
-
-varying vec2 vUv;
-
-${GLSL_OKLAB}
-
-void main() {
-  // Crisp stratified horizontal ColorPanels bands across vUv.y (gold -> amber -> coral -> crimson -> magenta -> indigo)
-  float tClock = u_time * (0.18 + u_tension * 0.12 + u_buildMix * 0.06);
-  float drift = sin(tClock * 0.9 + vUv.y * 6.0) * (0.015 + u_mid * 0.025 + u_tension * 0.01)
-              + sin(vUv.x * 4.5 - tClock * 1.1) * (0.008 + u_kick * 0.012);
-
-  // Sharp layered architectural color bands (top warm gold -> bottom deep violet)
-  float yCoord = clamp(1.0 - vUv.y + drift, 0.0, 1.0);
-  float bandIdx = yCoord * 9.0;
-  float quantized = floor(bandIdx) / 8.0;
-  float bandEdge = smoothstep(0.0, 0.16, fract(bandIdx));
-  float nextQuant = min(1.0, (floor(bandIdx) + 1.0) / 8.0);
-  float gradCoord = mix(quantized, nextQuant, bandEdge * mix(0.35, 0.55, u_breakMix));
-
-  vec3 col = samplePalette(gradCoord, u_s0, u_s1, u_s2, u_s3);
-
-  // Subtle alternating luminous horizontal strata bars (faster gentle shimmer during build/tension)
-  float stripe = 0.5 + 0.5 * sin(vUv.y * 28.0 + tClock * (1.4 + u_tension * 0.95));
-  float stripeAmt = 0.22 + u_buildMix * 0.06 + u_tension * 0.05 - u_breakMix * 0.06;
-  col = mix(col, col * (1.10 + u_air * 0.09 + u_lumBoost * 0.05), stripe * stripeAmt);
-
-  vec2 p = vUv - 0.5;
-  float dist = length(p * vec2(1.0, 1.15));
-  float heart = exp(-dist * dist * 3.8);
-  float lift = u_dropMix * 0.06 + u_lumBoost * 0.08 - u_breakMix * 0.04;
-  float pulse = 0.92 + u_energy * 0.14 + u_kick * 0.20 + u_onset * 0.12 + lift;
-
-  if (u_isLight > 0.5) {
-    col = clamp(col * (0.95 + u_kick * 0.07 + u_energy * 0.04 + lift * 0.42), 0.0, 1.0);
-    col = mix(col, col * 1.05 + vec3(0.03), heart * (0.22 + u_lumBoost * 0.08));
-  } else {
-    col = col * pulse + heart * (0.05 + u_kick * 0.09 + u_onset * 0.07 + u_lumBoost * 0.05 + u_dropMix * 0.04) * mix(vec3(1.0), col, 0.55);
-  }
-
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`;
-
-/* ==========================================================================
-   Shader: Far Portal Ambient Wall-Spill Halo (z = -38.15)
-   ========================================================================== */
-const HALO_FRAG = /* glsl */ `
+const VOID_GLOW_FRAG = /* glsl */ `
 uniform vec3 u_s0;
 uniform vec3 u_s1;
 uniform vec3 u_s2;
@@ -378,29 +352,29 @@ varying vec2 vUv;
 ${GLSL_OKLAB}
 
 void main() {
-  // Soft rectangular/elliptical glow strictly contained behind the portal (never clips through floor)
   vec2 p = (vUv - 0.5) * 2.0;
-  float r = length(p * vec2(0.95, 1.18));
-  float spread = 3.8 - u_dropMix * 0.28 - u_lumBoost * 0.22 + u_breakMix * 0.2;
-  float falloff = exp(-r * r * spread) * smoothstep(0.96, 0.22, r);
-  float vClip = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
+  float r = length(p);
+  // Pure edgeless Gaussian radial bloom dissolving completely before plane edge
+  float falloff = exp(-r * r * 4.4) * smoothstep(1.0, 0.12, r);
+  float core = exp(-r * r * 14.0);
 
-  float t = clamp(0.15 + (1.0 - vUv.y) * 0.7 + sin(u_time * (0.08 + u_tension * 0.03)) * 0.05, 0.0, 1.0);
-  vec3 col = samplePalette(t, u_s0, u_s1, u_s2, u_s3);
+  float gradT = clamp(0.35 + 0.35 * sin(u_time * (0.14 + u_tension * 0.06)) + (1.0 - r) * 0.25, 0.0, 1.0);
+  vec3 outerCol = samplePalette(gradT, u_s0, u_s1, u_s2, u_s3);
+  vec3 innerCol = samplePalette(clamp(gradT - 0.18, 0.0, 1.0), u_s0, u_s1, u_s2, u_s3);
+  vec3 col = mix(outerCol, mix(innerCol, vec3(1.0), u_isLight > 0.5 ? 0.08 : 0.28), core);
 
-  float lift = u_dropMix * 0.05 + u_lumBoost * 0.07 + u_buildMix * 0.025 - u_breakMix * 0.04;
-  float alpha = falloff * vClip * mix(
-    0.26 + u_energy * 0.10 + u_kick * 0.13 + u_onset * 0.07 + lift,
-    0.10 + u_energy * 0.04 + u_kick * 0.045 + lift * 0.35,
-    u_isLight
-  );
+  float lift = u_dropMix * 0.05 + u_lumBoost * 0.06 + u_buildMix * 0.025 - u_breakMix * 0.03;
+  float darkAlpha = falloff * (0.16 + u_energy * 0.07 + u_kick * 0.055 + u_onset * 0.03 + lift);
+  float lightAlpha = falloff * (0.10 + u_energy * 0.045 + u_kick * 0.035 + u_onset * 0.02 + lift * 0.5);
+  float alpha = mix(clamp(darkAlpha, 0.0, 0.34), clamp(lightAlpha, 0.0, 0.22), u_isLight);
 
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.55));
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
 }
 `;
 
 /* ==========================================================================
    Shader: Translucent 3D Curved Cylindrical Interior Barrel Mesh
+   (World-distance scrolling bands & bounce texture — dissolves into void fog)
    ========================================================================== */
 const BARREL_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -426,6 +400,8 @@ uniform vec3 u_ink;
 uniform vec3 u_fogColor;
 uniform float u_fogDensity;
 uniform float u_time;
+uniform float u_scrollS;
+uniform float u_tunnelDepth;
 uniform float u_energy;
 uniform float u_kick;
 uniform float u_breakMix;
@@ -447,42 +423,58 @@ void main() {
   float ndv = abs(dot(normalize(vNormalWorld), normalize(vViewDir)));
   float fresnel = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.2);
 
-  // Longitudinal bounce gradient toward the glowing portal at vUv.y = 1.0
-  float depthGrad = pow(clamp(vUv.y, 0.0, 1.0), 1.45);
+  // World-anchored longitudinal bands & bounce texture travel toward the camera at exact sNow speed
+  float worldZ = u_scrollS + vUv.y * u_tunnelDepth;
+  float longBand = 0.5 + 0.5 * sin(worldZ * 0.7853982); // 8-unit harmonic aligned to BAY_SPACING=4
+  float fineGrain = 0.5 + 0.5 * sin(worldZ * 3.1415926 + vUv.x * 12.56637);
   float sideGlow = pow(abs(cos(vUv.x * 6.2831853)), 1.6);
 
-  vec3 bounceCol = mix(u_s1, u_s2, clamp(0.5 + 0.5 * sin(vUv.x * 6.2831853 + u_time * (0.25 + u_tension * 0.12)), 0.0, 1.0));
-  vec3 tint = mix(u_ink * 0.45, bounceCol, 0.65 + depthGrad * 0.35);
+  vec3 bounceCol = mix(
+    u_s1,
+    u_s2,
+    clamp(0.5 + 0.5 * sin(vUv.x * 6.2831853 + worldZ * 0.065 + u_time * (0.15 + u_tension * 0.06)), 0.0, 1.0)
+  );
+  vec3 tint = mix(u_ink * 0.45, bounceCol, 0.58 + longBand * 0.24 + fineGrain * 0.08);
 
   float lift = u_dropMix * 0.025 + u_lumBoost * 0.035 + u_buildMix * 0.015 - u_breakMix * 0.015;
-  float baseAlpha = mix(0.055, 0.032, u_isLight);
+  float baseAlpha = mix(0.052, 0.030, u_isLight);
   float rimAlpha = fresnel * mix(0.11 + u_tension * 0.02, 0.065 + u_tension * 0.01, u_isLight);
-  float bounceAlpha = (depthGrad * 0.14 + sideGlow * 0.045) * (0.65 + u_energy * 0.35 + u_kick * 0.22 + lift * 2.0);
-  float alpha = (baseAlpha + rimAlpha + bounceAlpha * mix(1.0, 0.52, u_isLight)) * smoothstep(0.0, 0.08, vUv.y);
+  float texMod = (0.72 + longBand * 0.34 + fineGrain * 0.14);
+  float bounceAlpha = sideGlow * 0.055 * texMod * (0.65 + u_energy * 0.35 + u_kick * 0.18 + lift * 2.0);
 
-  vec3 fogged = applyExp2Fog(tint, u_fogColor, u_fogDensity * 0.72, vViewZ);
+  // Smooth exponential fog fade into pure void (NO far-end brightening wall!)
+  float f = u_fogDensity * vViewZ;
+  float fogFade = clamp(exp(-(f * f)), 0.0, 1.0);
+  float nearFade = smoothstep(0.0, 0.06, vUv.y);
+  float alpha = (baseAlpha + rimAlpha + bounceAlpha * mix(1.0, 0.52, u_isLight)) * fogFade * nearFade;
+
+  vec3 fogged = applyExp2Fog(tint, u_fogColor, u_fogDensity, vViewZ);
   gl_FragColor = vec4(fogged, clamp(alpha, 0.0, 0.28));
 }
 `;
 
 /* ==========================================================================
-   Procedural Geometry & Dynamic Spine Updaters
+   Procedural Geometry & World-Anchored Recycling Rig
    ========================================================================== */
-interface SlabSpec {
-  geometry: THREE.BufferGeometry;
-  tStart: number;
-  tEnd: number;
-  /** Cube: side (-1 left, +1 right), padFrac */
-  side?: -1 | 1;
-  padFrac?: number;
-  /** Cylinder: angleStart/angleEnd in radians, scale radius multiplier */
-  angleStart?: number;
-  angleEnd?: number;
-  radiusScale?: number;
-  segZ: number;
-  segV: number;
-  isFloorSpill?: boolean;
-  spillWidth?: number;
+interface PanelUnit {
+  id: number;
+  side: -1 | 1;
+  sStart: number;
+  length: number;
+  recycleCount: number;
+  phase: number;
+  padFrac: number;
+  angleStart: number;
+  angleEnd: number;
+  wallGeo: THREE.BufferGeometry;
+  wallMat: THREE.ShaderMaterial;
+  spillGeo: THREE.BufferGeometry;
+  spillMat: THREE.ShaderMaterial;
+  wallSegZ: number;
+  wallSegV: number;
+  spillSegZ: number;
+  spillSegV: number;
+  spillWidth: number;
 }
 
 interface DashedRailEntry {
@@ -503,14 +495,19 @@ interface CorridorRig {
   primaryLineMat: THREE.LineBasicMaterial;
   dashedLineMat: THREE.LineDashedMaterial;
   shaderMaterials: THREE.ShaderMaterial[];
-  portalMesh: THREE.Mesh;
-  haloMesh: THREE.Mesh;
+  voidGlowMesh: THREE.Mesh;
   baysGeo: THREE.BufferGeometry;
   solidRailsGeo: THREE.BufferGeometry;
   dashedRails: DashedRailEntry[];
-  slabs: SlabSpec[];
+  panels: PanelUnit[];
   barrelGeo?: THREE.BufferGeometry;
-  updateGeometry: (scrollOffset: number, sway: number) => void;
+  panelRecycleCount: number;
+  spillRecycleCount: number;
+  bayMinD: number;
+  bayMaxD: number;
+  panelMinD: number;
+  panelMaxD: number;
+  updateGeometry: (sNow: number, path: CorridorPath, bankRad: number) => void;
 }
 
 function createColorUniforms(tokens: PaletteModeTokens) {
@@ -523,6 +520,8 @@ function createColorUniforms(tokens: PaletteModeTokens) {
     u_fogColor: { value: hexToSrgbVec3(tokens.bg, new THREE.Vector3()) },
     u_fogDensity: { value: FOG_DENSITY },
     u_time: { value: 0 },
+    u_scrollS: { value: 0 },
+    u_tunnelDepth: { value: RAIL_SPAN },
     u_mid: { value: 0.25 },
     u_kick: { value: 0 },
     u_onset: { value: 0 },
@@ -605,6 +604,23 @@ function buildFloorGrid(segZ: number, segX: number): THREE.BufferGeometry {
   return geo;
 }
 
+const PANEL_DEFS: readonly {
+  side: -1 | 1;
+  sStart: number;
+  length: number;
+  padFrac: number;
+  phase: number;
+  angleStartDeg: number;
+  angleEndDeg: number;
+}[] = [
+  { side: -1, sStart: 6, length: 13.5, padFrac: 0.16, phase: 0.0, angleStartDeg: 152, angleEndDeg: 208 },
+  { side: -1, sStart: 34, length: 12.5, padFrac: 0.19, phase: 1.7, angleStartDeg: 158, angleEndDeg: 202 },
+  { side: -1, sStart: 61, length: 14.0, padFrac: 0.17, phase: 3.4, angleStartDeg: 154, angleEndDeg: 206 },
+  { side: 1, sStart: 18, length: 14.0, padFrac: 0.16, phase: 2.6, angleStartDeg: -28, angleEndDeg: 28 },
+  { side: 1, sStart: 46, length: 12.0, padFrac: 0.19, phase: 4.3, angleStartDeg: -22, angleEndDeg: 22 },
+  { side: 1, sStart: 72, length: 13.5, padFrac: 0.17, phase: 5.9, angleStartDeg: -26, angleEndDeg: 26 },
+];
+
 function createCorridorRig(
   shape: CorridorShape,
   tokens: PaletteModeTokens,
@@ -643,8 +659,8 @@ function createCorridorRig(
       color: new THREE.Color(tokens.ink),
       transparent: true,
       opacity: 0.11,
-      dashSize: 0.65,
-      gapSize: 0.55,
+      dashSize: DASH_SIZE,
+      gapSize: GAP_SIZE,
       depthWrite: false,
     })
   );
@@ -689,41 +705,66 @@ function createCorridorRig(
     );
   };
 
-  const portalUniforms = createColorUniforms(tokens);
-  portalUniforms.u_isLight.value = isLight ? 1 : 0;
-  const portalMat = trackShader(
+  // Single edgeless radial vanishing-point atmospheric void glow (NO end wall!)
+  const glowUniforms = createColorUniforms(tokens);
+  glowUniforms.u_isLight.value = isLight ? 1 : 0;
+  const glowMat = trackShader(
     new THREE.ShaderMaterial({
       vertexShader: PANEL_VERT,
-      fragmentShader: PORTAL_FRAG,
-      uniforms: portalUniforms,
-      transparent: false,
-      depthWrite: true,
-      fog: false,
-    })
-  );
-
-  const haloUniforms = createColorUniforms(tokens);
-  haloUniforms.u_isLight.value = isLight ? 1 : 0;
-  const haloMat = trackShader(
-    new THREE.ShaderMaterial({
-      vertexShader: PANEL_VERT,
-      fragmentShader: HALO_FRAG,
-      uniforms: haloUniforms,
+      fragmentShader: VOID_GLOW_FRAG,
+      uniforms: glowUniforms,
       transparent: true,
-      depthTest: true,
       depthWrite: false,
+      depthTest: true,
       fog: false,
     })
   );
+  const voidGlowGeo = trackGeo(new THREE.PlaneGeometry(28, 28));
+  const voidGlowMesh = new THREE.Mesh(voidGlowGeo, glowMat);
+  voidGlowMesh.renderOrder = 1;
+  voidGlowMesh.frustumCulled = false;
+  group.add(voidGlowMesh);
 
-  const slabs: SlabSpec[] = [];
+  const panels: PanelUnit[] = [];
   const dashedRails: DashedRailEntry[] = [];
+  const smp = createCorridorSample();
+
+  const rigState = {
+    panelRecycleCount: 0,
+    spillRecycleCount: 0,
+    bayMinD: 0,
+    bayMaxD: TUNNEL_DEPTH,
+    panelMinD: 0,
+    panelMaxD: TUNNEL_DEPTH,
+  };
+
+  const recyclePanelsIfNeeded = (sNow: number) => {
+    let pMin = Infinity;
+    let pMax = -Infinity;
+    for (let i = 0; i < panels.length; i++) {
+      const pu = panels[i];
+      if (pu.sStart + pu.length < sNow - PANEL_RECYCLE_MARGIN) {
+        pu.sStart += PANEL_CYCLE;
+        pu.recycleCount++;
+        pu.phase = hashUint(pu.id * 97 + pu.recycleCount, PHASE_HASH_SEED) * Math.PI * 2;
+        pu.wallMat.uniforms.u_phase.value = pu.phase;
+        pu.spillMat.uniforms.u_phase.value = pu.phase;
+        rigState.panelRecycleCount++;
+        rigState.spillRecycleCount++;
+      }
+      const dStart = pu.sStart - sNow;
+      const dEnd = dStart + pu.length;
+      if (dStart < pMin) pMin = dStart;
+      if (dEnd > pMax) pMax = dEnd;
+    }
+    rigState.panelMinD = pMin;
+    rigState.panelMaxD = pMax;
+  };
 
   if (shape === 'cube') {
     /* ------------------------------------------------------------------------
-       Mode A: Rectangular Tunnel (12 × 7.4 × 38)
+       Mode A: Rectangular Endless Corridor
        ------------------------------------------------------------------------ */
-    // 10 receding rectangular bay frames (4 edges * 2 verts * 10 = 80 verts)
     const baysGeo = trackGeo(new THREE.BufferGeometry());
     baysGeo.setAttribute(
       'position',
@@ -734,7 +775,6 @@ function createCorridorRig(
     baysLines.renderOrder = 5;
     group.add(baysLines);
 
-    // 4 continuous curved corner rails (TL, TR, BR, BL)
     const solidRailsGeo = trackGeo(new THREE.BufferGeometry());
     solidRailsGeo.setAttribute(
       'position',
@@ -745,7 +785,6 @@ function createCorridorRig(
     solidRailsLines.renderOrder = 5;
     group.add(solidRailsLines);
 
-    // 4 dimmer dashed mid-axis rails (Top, Bottom, Left, Right midpoints)
     for (let i = 0; i < 4; i++) {
       const geo = trackGeo(new THREE.BufferGeometry());
       const posAttr = new THREE.BufferAttribute(new Float32Array((RAIL_SEGMENTS + 1) * 3), 3);
@@ -759,78 +798,44 @@ function createCorridorRig(
       group.add(line);
     }
 
-    // 4 frameless perspective-mounted glowing wall slabs
-    const slabDefs: {
-      side: -1 | 1;
-      tStart: number;
-      tEnd: number;
-      padFrac: number;
-      phase: number;
-    }[] = [
-      { side: -1, tStart: 0.14, tEnd: 0.44, padFrac: 0.16, phase: 0.0 },
-      { side: -1, tStart: 0.56, tEnd: 0.80, padFrac: 0.19, phase: 1.3 },
-      { side: 1, tStart: 0.22, tEnd: 0.54, padFrac: 0.16, phase: 2.6 },
-      { side: 1, tStart: 0.64, tEnd: 0.86, padFrac: 0.19, phase: 3.9 },
-    ];
-
-    for (const def of slabDefs) {
-      const geo = trackGeo(buildIndexedGrid(16, 1));
-      const mesh = new THREE.Mesh(geo, makePanelMat(def.phase, def.side));
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 4;
-      group.add(mesh);
-      slabs.push({
-        geometry: geo,
-        tStart: def.tStart,
-        tEnd: def.tEnd,
-        side: def.side,
-        padFrac: def.padFrac,
-        segZ: 16,
-        segV: 1,
-      });
-    }
-
-    // 2 floor light-spill reflection quads hugging y = -hh + 0.015 extending 28% inward
     const spillWidth = CUBE_W * 0.28;
-    const spillDefs: {
-      side: -1 | 1;
-      tStart: number;
-      tEnd: number;
-      phase: number;
-      invertX: number;
-    }[] = [
-      { side: -1, tStart: 0.14, tEnd: 0.44, phase: 0.0, invertX: 0.0 },
-      { side: 1, tStart: 0.22, tEnd: 0.54, phase: 2.6, invertX: 1.0 },
-    ];
+    for (let i = 0; i < PANEL_DEFS.length; i++) {
+      const def = PANEL_DEFS[i];
+      const wallGeo = trackGeo(buildIndexedGrid(14, 1));
+      const wallMat = makePanelMat(def.phase, def.side);
+      const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+      wallMesh.frustumCulled = false;
+      wallMesh.renderOrder = 4;
+      group.add(wallMesh);
 
-    for (const def of spillDefs) {
-      const geo = trackGeo(buildFloorGrid(16, 4));
-      const mesh = new THREE.Mesh(geo, makeSpillMat(def.phase, def.invertX));
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 3;
-      group.add(mesh);
-      slabs.push({
-        geometry: geo,
-        tStart: def.tStart,
-        tEnd: def.tEnd,
+      const spillGeo = trackGeo(buildFloorGrid(14, 4));
+      const spillMat = makeSpillMat(def.phase, def.side === -1 ? 0.0 : 1.0);
+      const spillMesh = new THREE.Mesh(spillGeo, spillMat);
+      spillMesh.frustumCulled = false;
+      spillMesh.renderOrder = 3;
+      group.add(spillMesh);
+
+      panels.push({
+        id: i,
         side: def.side,
-        segZ: 16,
-        segV: 4,
-        isFloorSpill: true,
+        sStart: def.sStart,
+        length: def.length,
+        recycleCount: 0,
+        phase: def.phase,
+        padFrac: def.padFrac,
+        angleStart: def.angleStartDeg * DEG2RAD,
+        angleEnd: def.angleEndDeg * DEG2RAD,
+        wallGeo,
+        wallMat,
+        spillGeo,
+        spillMat,
+        wallSegZ: 14,
+        wallSegV: 1,
+        spillSegZ: 14,
+        spillSegV: 4,
         spillWidth,
       });
     }
-
-    // Vanishing point portal & ambient wall-spill halo
-    const portalGeo = trackGeo(new THREE.PlaneGeometry(CUBE_W, CUBE_H));
-    const portalMesh = new THREE.Mesh(portalGeo, portalMat);
-    portalMesh.position.set(curveX(-TUNNEL_DEPTH, 0), 0, -TUNNEL_DEPTH);
-    group.add(portalMesh);
-
-    const haloGeo = trackGeo(new THREE.PlaneGeometry(CUBE_W * 1.48, CUBE_H * 1.15));
-    const haloMesh = new THREE.Mesh(haloGeo, haloMat);
-    haloMesh.position.set(curveX(-TUNNEL_DEPTH, 0), 0, -TUNNEL_DEPTH - 0.15);
-    group.add(haloMesh);
 
     const corners: [number, number][] = [
       [-CUBE_HW, CUBE_HH],
@@ -845,34 +850,53 @@ function createCorridorRig(
       [CUBE_HW, 0],
     ];
 
-    const updateGeometry = (scrollOffset: number, sway: number) => {
-      // Bays
+    const updateGeometry = (sNow: number, path: CorridorPath, bankRad: number) => {
+      // 1. World-anchored rectangular bay frames moving toward camera at sNow
+      const baseBay = Math.floor(sNow / BAY_SPACING);
       const bayAttr = baysGeo.getAttribute('position') as THREE.BufferAttribute;
       const bp = bayAttr.array as Float32Array;
       let ptr = 0;
+      let bMin = Infinity;
+      let bMax = -Infinity;
+
       for (let i = 0; i < BAY_COUNT; i++) {
-        const z = -(i * BAY_SPACING) + scrollOffset - BAY_SPACING;
-        const cx = curveX(z, sway);
-        const x0 = cx - CUBE_HW;
-        const x1 = cx + CUBE_HW;
-        const y0 = -CUBE_HH;
-        const y1 = CUBE_HH;
+        const sBay = (baseBay + i) * BAY_SPACING;
+        const d = sBay - sNow;
+        if (d < bMin) bMin = d;
+        if (d > bMax) bMax = d;
+        path.sampleFrame(d, smp);
+
+        const rxw = smp.rx * CUBE_HW;
+        const ryw = smp.ry * CUBE_HW;
+        const rzw = smp.rz * CUBE_HW;
+        const uxh = smp.ux * CUBE_HH;
+        const uyh = smp.uy * CUBE_HH;
+        const uzh = smp.uz * CUBE_HH;
+
+        // 4 corners: TL, TR, BR, BL
+        const tlx = smp.px - rxw + uxh, tly = smp.py - ryw + uyh, tlz = smp.pz - rzw + uzh;
+        const trx = smp.px + rxw + uxh, try_ = smp.py + ryw + uyh, trz = smp.pz + rzw + uzh;
+        const brx = smp.px + rxw - uxh, bry = smp.py + ryw - uyh, brz = smp.pz + rzw - uzh;
+        const blx = smp.px - rxw - uxh, bly = smp.py - ryw - uyh, blz = smp.pz - rzw - uzh;
+
         // Top
-        bp[ptr++] = x0; bp[ptr++] = y1; bp[ptr++] = z;
-        bp[ptr++] = x1; bp[ptr++] = y1; bp[ptr++] = z;
+        bp[ptr++] = tlx; bp[ptr++] = tly; bp[ptr++] = tlz;
+        bp[ptr++] = trx; bp[ptr++] = try_; bp[ptr++] = trz;
         // Right
-        bp[ptr++] = x1; bp[ptr++] = y1; bp[ptr++] = z;
-        bp[ptr++] = x1; bp[ptr++] = y0; bp[ptr++] = z;
+        bp[ptr++] = trx; bp[ptr++] = try_; bp[ptr++] = trz;
+        bp[ptr++] = brx; bp[ptr++] = bry; bp[ptr++] = brz;
         // Bottom
-        bp[ptr++] = x1; bp[ptr++] = y0; bp[ptr++] = z;
-        bp[ptr++] = x0; bp[ptr++] = y0; bp[ptr++] = z;
+        bp[ptr++] = brx; bp[ptr++] = bry; bp[ptr++] = brz;
+        bp[ptr++] = blx; bp[ptr++] = bly; bp[ptr++] = blz;
         // Left
-        bp[ptr++] = x0; bp[ptr++] = y0; bp[ptr++] = z;
-        bp[ptr++] = x0; bp[ptr++] = y1; bp[ptr++] = z;
+        bp[ptr++] = blx; bp[ptr++] = bly; bp[ptr++] = blz;
+        bp[ptr++] = tlx; bp[ptr++] = tly; bp[ptr++] = tlz;
       }
       bayAttr.needsUpdate = true;
+      rigState.bayMinD = bMin;
+      rigState.bayMaxD = bMax;
 
-      // Solid corner rails
+      // 2. Solid corner rails curving smoothly along spine
       const solidAttr = solidRailsGeo.getAttribute('position') as THREE.BufferAttribute;
       const sp = solidAttr.array as Float32Array;
       ptr = 0;
@@ -880,15 +904,23 @@ function createCorridorRig(
         const ox = corners[c][0];
         const oy = corners[c][1];
         for (let s = 0; s < RAIL_SEGMENTS; s++) {
-          const z0 = -(s / RAIL_SEGMENTS) * TUNNEL_DEPTH;
-          const z1 = -((s + 1) / RAIL_SEGMENTS) * TUNNEL_DEPTH;
-          sp[ptr++] = curveX(z0, sway) + ox; sp[ptr++] = oy; sp[ptr++] = z0;
-          sp[ptr++] = curveX(z1, sway) + ox; sp[ptr++] = oy; sp[ptr++] = z1;
+          const d0 = RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN;
+          path.sampleFrame(d0, smp);
+          sp[ptr++] = smp.px + smp.rx * ox + smp.ux * oy;
+          sp[ptr++] = smp.py + smp.ry * ox + smp.uy * oy;
+          sp[ptr++] = smp.pz + smp.rz * ox + smp.uz * oy;
+
+          const d1 = RAIL_D_START + ((s + 1) / RAIL_SEGMENTS) * RAIL_SPAN;
+          path.sampleFrame(d1, smp);
+          sp[ptr++] = smp.px + smp.rx * ox + smp.ux * oy;
+          sp[ptr++] = smp.py + smp.ry * ox + smp.uy * oy;
+          sp[ptr++] = smp.pz + smp.rz * ox + smp.uz * oy;
         }
       }
       solidAttr.needsUpdate = true;
 
-      // Dashed mid-axis rails (inline cumulative Euclidean lineDistance — zero allocs)
+      // 3. Dashed mid-axis rails locked to world distance sNow
+      const dashPhase = ((sNow % DASH_PERIOD) + DASH_PERIOD) % DASH_PERIOD;
       for (let i = 0; i < dashedRails.length; i++) {
         const dr = dashedRails[i];
         const ox = midAxes[dr.idx][0];
@@ -896,14 +928,16 @@ function createCorridorRig(
         const p = dr.posAttr.array as Float32Array;
         const dist = dr.distAttr.array as Float32Array;
         let dp = 0;
-        let cumDist = 0;
+        let cumDist = dashPhase;
         let prevX = 0;
         let prevY = 0;
         let prevZ = 0;
         for (let s = 0; s <= RAIL_SEGMENTS; s++) {
-          const z = -(s / RAIL_SEGMENTS) * TUNNEL_DEPTH;
-          const x = curveX(z, sway) + ox;
-          const y = oy;
+          const d = RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN;
+          path.sampleFrame(d, smp);
+          const x = smp.px + smp.rx * ox + smp.ux * oy;
+          const y = smp.py + smp.ry * ox + smp.uy * oy;
+          const z = smp.pz + smp.rz * ox + smp.uz * oy;
           p[dp++] = x;
           p[dp++] = y;
           p[dp++] = z;
@@ -922,50 +956,67 @@ function createCorridorRig(
         dr.distAttr.needsUpdate = true;
       }
 
-      // Wall slabs & floor light-spill quads
-      for (let i = 0; i < slabs.length; i++) {
-        const slab = slabs[i];
-        const attr = slab.geometry.getAttribute('position') as THREE.BufferAttribute;
-        const p = attr.array as Float32Array;
-        let qp = 0;
-        const side = slab.side ?? -1;
+      // 4. Recycling wall panels & paired floor spills (locked 1-to-1)
+      recyclePanelsIfNeeded(sNow);
+      const yFloor = -CUBE_HH + 0.015;
+      const wallInset = 0.04;
+      for (let i = 0; i < panels.length; i++) {
+        const pu = panels[i];
+        const dBase = pu.sStart - sNow;
 
-        if (slab.isFloorSpill) {
-          const w = slab.spillWidth ?? CUBE_W * 0.28;
-          const wallInset = 0.04;
-          const yFloor = -CUBE_HH + 0.015;
-          for (let iz = 0; iz <= slab.segZ; iz++) {
-            const z = -(slab.tStart + (slab.tEnd - slab.tStart) * (iz / slab.segZ)) * TUNNEL_DEPTH;
-            const cx = curveX(z, sway);
-            const xLeft = side === -1 ? cx - CUBE_HW + wallInset : cx + CUBE_HW - wallInset - w;
-            for (let ix = 0; ix <= slab.segV; ix++) {
-              p[qp++] = xLeft + w * (ix / slab.segV);
-              p[qp++] = yFloor;
-              p[qp++] = z;
-            }
-          }
-        } else {
-          const pad = CUBE_H * (slab.padFrac ?? 0.16);
-          const yBot = -CUBE_HH + pad;
-          const yTop = CUBE_HH - pad;
-          const ox = side * (CUBE_HW - 0.045);
-          for (let iz = 0; iz <= slab.segZ; iz++) {
-            const z = -(slab.tStart + (slab.tEnd - slab.tStart) * (iz / slab.segZ)) * TUNNEL_DEPTH;
-            const x = curveX(z, sway) + ox;
-            p[qp++] = x; p[qp++] = yBot; p[qp++] = z;
-            p[qp++] = x; p[qp++] = yTop; p[qp++] = z;
+        // Wall slab
+        const wAttr = pu.wallGeo.getAttribute('position') as THREE.BufferAttribute;
+        const wp = wAttr.array as Float32Array;
+        let wPtr = 0;
+        const pad = CUBE_H * pu.padFrac;
+        const yBot = -CUBE_HH + pad;
+        const yTop = CUBE_HH - pad;
+        const ox = pu.side * (CUBE_HW - 0.045);
+        for (let iz = 0; iz <= pu.wallSegZ; iz++) {
+          const d = dBase + (iz / pu.wallSegZ) * pu.length;
+          path.sampleFrame(d, smp);
+          const bx = smp.px + smp.rx * ox;
+          const by = smp.py + smp.ry * ox;
+          const bz = smp.pz + smp.rz * ox;
+          wp[wPtr++] = bx + smp.ux * yBot;
+          wp[wPtr++] = by + smp.uy * yBot;
+          wp[wPtr++] = bz + smp.uz * yBot;
+          wp[wPtr++] = bx + smp.ux * yTop;
+          wp[wPtr++] = by + smp.uy * yTop;
+          wp[wPtr++] = bz + smp.uz * yTop;
+        }
+        wAttr.needsUpdate = true;
+
+        // Paired floor spill
+        const sAttr = pu.spillGeo.getAttribute('position') as THREE.BufferAttribute;
+        const spArr = sAttr.array as Float32Array;
+        let sPtr = 0;
+        const w = pu.spillWidth;
+        const xLocalStart = pu.side === -1 ? -CUBE_HW + wallInset : CUBE_HW - wallInset - w;
+        for (let iz = 0; iz <= pu.spillSegZ; iz++) {
+          const d = dBase + (iz / pu.spillSegZ) * pu.length;
+          path.sampleFrame(d, smp);
+          const fyX = smp.px + smp.ux * yFloor;
+          const fyY = smp.py + smp.uy * yFloor;
+          const fyZ = smp.pz + smp.uz * yFloor;
+          for (let ix = 0; ix <= pu.spillSegV; ix++) {
+            const lx = xLocalStart + w * (ix / pu.spillSegV);
+            spArr[sPtr++] = fyX + smp.rx * lx;
+            spArr[sPtr++] = fyY + smp.ry * lx;
+            spArr[sPtr++] = fyZ + smp.rz * lx;
           }
         }
-        attr.needsUpdate = true;
+        sAttr.needsUpdate = true;
       }
 
-      // Portal + halo aligned to vanishing end
-      const endX = curveX(-TUNNEL_DEPTH, sway);
-      portalMesh.position.set(endX, 0, -TUNNEL_DEPTH);
-      haloMesh.position.set(endX, 0, -TUNNEL_DEPTH - 0.15);
+      // 5. Edgeless atmospheric radial glow positioned at vanishing point
+      path.sampleFrame(VANISH_DEPTH, smp);
+      voidGlowMesh.position.set(smp.px, smp.py, smp.pz);
+      voidGlowMesh.rotation.set(0, 0, bankRad);
     };
 
-    updateGeometry(BAY_SPACING * 0.5, 0);
+    const initPath = new CorridorPath();
+    updateGeometry(0, initPath, 0);
 
     return {
       shape,
@@ -974,20 +1025,36 @@ function createCorridorRig(
       primaryLineMat,
       dashedLineMat,
       shaderMaterials,
-      portalMesh,
-      haloMesh,
+      voidGlowMesh,
       baysGeo,
       solidRailsGeo,
       dashedRails,
-      slabs,
+      panels,
+      get panelRecycleCount() {
+        return rigState.panelRecycleCount;
+      },
+      get spillRecycleCount() {
+        return rigState.spillRecycleCount;
+      },
+      get bayMinD() {
+        return rigState.bayMinD;
+      },
+      get bayMaxD() {
+        return rigState.bayMaxD;
+      },
+      get panelMinD() {
+        return rigState.panelMinD;
+      },
+      get panelMaxD() {
+        return rigState.panelMaxD;
+      },
       updateGeometry,
     };
   }
 
   /* --------------------------------------------------------------------------
-     Mode B: Elliptical 3D Cylindrical Bore (rx = 6.2, ry = 5.2, depth = 38)
+     Mode B: Elliptical 3D Cylindrical Endless Bore
      -------------------------------------------------------------------------- */
-  // 10 receding 3D circular/elliptical rib rings (64 segments each)
   const baysGeo = trackGeo(new THREE.BufferGeometry());
   baysGeo.setAttribute(
     'position',
@@ -998,7 +1065,6 @@ function createCorridorRig(
   baysLines.renderOrder = 5;
   group.add(baysLines);
 
-  // 8 primary solid longitudinal curved generator rails
   const solidRailsGeo = trackGeo(new THREE.BufferGeometry());
   solidRailsGeo.setAttribute(
     'position',
@@ -1009,7 +1075,6 @@ function createCorridorRig(
   solidRailsLines.renderOrder = 5;
   group.add(solidRailsLines);
 
-  // 8 secondary dashed longitudinal curved generator rails
   for (let i = 0; i < 8; i++) {
     const geo = trackGeo(new THREE.BufferGeometry());
     const posAttr = new THREE.BufferAttribute(new Float32Array((RAIL_SEGMENTS + 1) * 3), 3);
@@ -1023,27 +1088,31 @@ function createCorridorRig(
     group.add(line);
   }
 
-  // Translucent 3D curved interior barrel mesh (48 radial × 28 longitudinal)
+  // Translucent 3D curved interior barrel mesh (48 radial × 36 longitudinal)
   const BARREL_RAD_SEGS = 48;
-  const BARREL_Z_SEGS = 28;
+  const BARREL_Z_SEGS = 36;
   const barrelGeo = trackGeo(buildIndexedGrid(BARREL_RAD_SEGS, BARREL_Z_SEGS));
-  // Pre-allocate and populate analytical inward elliptical unit normals ONCE (zero per-frame cost)
   const barrelNormals = new Float32Array((BARREL_RAD_SEGS + 1) * (BARREL_Z_SEGS + 1) * 3);
-  let nPtr = 0;
+  barrelGeo.setAttribute('normal', new THREE.BufferAttribute(barrelNormals, 3));
+
+  // Precompute local unit inward elliptical normals & cross-section offsets once
+  const barrelCos = new Float32Array(BARREL_RAD_SEGS + 1);
+  const barrelSin = new Float32Array(BARREL_RAD_SEGS + 1);
+  const barrelLnx = new Float32Array(BARREL_RAD_SEGS + 1);
+  const barrelLny = new Float32Array(BARREL_RAD_SEGS + 1);
   for (let ir = 0; ir <= BARREL_RAD_SEGS; ir++) {
     const angle = (ir / BARREL_RAD_SEGS) * Math.PI * 2;
-    const rnx = -Math.cos(angle) / CYL_RX;
-    const rny = Math.sin(angle) / CYL_RY;
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    barrelCos[ir] = ca * CYL_RX;
+    barrelSin[ir] = -sa * CYL_RY;
+    const rnx = -ca / CYL_RX;
+    const rny = sa / CYL_RY;
     const invLen = 1 / Math.sqrt(rnx * rnx + rny * rny);
-    const nx = rnx * invLen;
-    const ny = rny * invLen;
-    for (let iz = 0; iz <= BARREL_Z_SEGS; iz++) {
-      barrelNormals[nPtr++] = nx;
-      barrelNormals[nPtr++] = ny;
-      barrelNormals[nPtr++] = 0;
-    }
+    barrelLnx[ir] = rnx * invLen;
+    barrelLny[ir] = rny * invLen;
   }
-  barrelGeo.setAttribute('normal', new THREE.BufferAttribute(barrelNormals, 3));
+
   const barrelUniforms = createColorUniforms(tokens);
   barrelUniforms.u_isLight.value = isLight ? 1 : 0;
   const barrelMat = trackShader(
@@ -1062,105 +1131,92 @@ function createCorridorRig(
   barrelMesh.renderOrder = 2;
   group.add(barrelMesh);
 
-  // 4 curved 3D cylindrical-arc glowing OKLCH wall panels (16 × 8 tessellated)
-  const arcDefs: {
-    angleStart: number;
-    angleEnd: number;
-    tStart: number;
-    tEnd: number;
-    phase: number;
-    wallSide: -1 | 1;
-  }[] = [
-    { angleStart: 152 * DEG2RAD, angleEnd: 208 * DEG2RAD, tStart: 0.14, tEnd: 0.44, phase: 0.0, wallSide: -1 },
-    { angleStart: 158 * DEG2RAD, angleEnd: 202 * DEG2RAD, tStart: 0.56, tEnd: 0.80, phase: 1.3, wallSide: -1 },
-    { angleStart: -28 * DEG2RAD, angleEnd: 28 * DEG2RAD, tStart: 0.22, tEnd: 0.54, phase: 2.6, wallSide: 1 },
-    { angleStart: -22 * DEG2RAD, angleEnd: 22 * DEG2RAD, tStart: 0.64, tEnd: 0.86, phase: 3.9, wallSide: 1 },
-  ];
+  // Precompute elliptical ring trig once
+  const ringOx = new Float32Array(CYL_RING_SEGMENTS);
+  const ringOy = new Float32Array(CYL_RING_SEGMENTS);
+  for (let s = 0; s < CYL_RING_SEGMENTS; s++) {
+    const a = (s / CYL_RING_SEGMENTS) * Math.PI * 2;
+    ringOx[s] = Math.cos(a) * CYL_RX;
+    ringOy[s] = -Math.sin(a) * CYL_RY;
+  }
 
-  for (const def of arcDefs) {
-    const geo = trackGeo(buildIndexedGrid(16, 8));
-    const mesh = new THREE.Mesh(geo, makePanelMat(def.phase, def.wallSide));
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 4;
-    group.add(mesh);
-    slabs.push({
-      geometry: geo,
-      tStart: def.tStart,
-      tEnd: def.tEnd,
-      angleStart: def.angleStart,
-      angleEnd: def.angleEnd,
-      radiusScale: 0.985,
-      segZ: 16,
-      segV: 8,
+  // 6 recycling curved arc wall panels paired 1-to-1 with 6 lower-barrel floor bounce ribbons
+  for (let i = 0; i < PANEL_DEFS.length; i++) {
+    const def = PANEL_DEFS[i];
+    const wallGeo = trackGeo(buildIndexedGrid(14, 8));
+    const wallMat = makePanelMat(def.phase, def.side);
+    const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+    wallMesh.frustumCulled = false;
+    wallMesh.renderOrder = 4;
+    group.add(wallMesh);
+
+    const spillGeo = trackGeo(buildFloorGrid(14, 8));
+    const spillMat = makeSpillMat(def.phase, def.side === -1 ? 0.0 : 1.0);
+    const spillMesh = new THREE.Mesh(spillGeo, spillMat);
+    spillMesh.frustumCulled = false;
+    spillMesh.renderOrder = 3;
+    group.add(spillMesh);
+
+    panels.push({
+      id: i,
+      side: def.side,
+      sStart: def.sStart,
+      length: def.length,
+      recycleCount: 0,
+      phase: def.phase,
+      padFrac: def.padFrac,
+      angleStart: def.angleStartDeg * DEG2RAD,
+      angleEnd: def.angleEndDeg * DEG2RAD,
+      wallGeo,
+      wallMat,
+      spillGeo,
+      spillMat,
+      wallSegZ: 14,
+      wallSegV: 8,
+      spillSegZ: 14,
+      spillSegV: 8,
+      spillWidth: 0,
     });
   }
 
-  // 2 curved lower-barrel floor bounce-light spill ribbons hugging bottom arc (62°..118°)
-  const bounceDefs: {
-    tStart: number;
-    tEnd: number;
-    phase: number;
-    invertX: number;
-  }[] = [
-    { tStart: 0.14, tEnd: 0.44, phase: 0.0, invertX: 0.0 }, // leftNear bounce (fades left -> right)
-    { tStart: 0.22, tEnd: 0.54, phase: 2.6, invertX: 1.0 }, // rightNear bounce (fades right -> left)
-  ];
+  const bounceStartRad = 118 * DEG2RAD;
+  const bounceEndRad = 62 * DEG2RAD;
 
-  for (const def of bounceDefs) {
-    const geo = trackGeo(buildFloorGrid(16, 8));
-    const mesh = new THREE.Mesh(geo, makeSpillMat(def.phase, def.invertX));
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 3;
-    group.add(mesh);
-    slabs.push({
-      geometry: geo,
-      tStart: def.tStart,
-      tEnd: def.tEnd,
-      // 118° (left-bottom) -> 62° (right-bottom) so u=0 is left, u=1 is right
-      angleStart: 118 * DEG2RAD,
-      angleEnd: 62 * DEG2RAD,
-      radiusScale: 0.988,
-      segZ: 16,
-      segV: 8,
-      isFloorSpill: true,
-    });
-  }
-
-  // Circular/elliptical Vanishing Point Portal scaled to (rx, ry)
-  const portalGeo = trackGeo(new THREE.CircleGeometry(1, CYL_RING_SEGMENTS));
-  const portalMesh = new THREE.Mesh(portalGeo, portalMat);
-  portalMesh.scale.set(CYL_RX, CYL_RY, 1);
-  portalMesh.position.set(curveX(-TUNNEL_DEPTH, 0), 0, -TUNNEL_DEPTH);
-  group.add(portalMesh);
-
-  const haloGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
-  const haloMesh = new THREE.Mesh(haloGeo, haloMat);
-  haloMesh.scale.set(CYL_RX * 2.25, CYL_RY * 2.0, 1);
-  haloMesh.position.set(curveX(-TUNNEL_DEPTH, 0), 0, -TUNNEL_DEPTH - 0.15);
-  group.add(haloMesh);
-
-  const updateGeometry = (scrollOffset: number, sway: number) => {
-    // Elliptical rib rings
+  const updateGeometry = (sNow: number, path: CorridorPath, bankRad: number) => {
+    // 1. World-anchored elliptical rib rings
+    const baseBay = Math.floor(sNow / BAY_SPACING);
     const bayAttr = baysGeo.getAttribute('position') as THREE.BufferAttribute;
     const bp = bayAttr.array as Float32Array;
     let ptr = 0;
+    let bMin = Infinity;
+    let bMax = -Infinity;
+
     for (let i = 0; i < BAY_COUNT; i++) {
-      const z = -(i * BAY_SPACING) + scrollOffset - BAY_SPACING;
-      const cx = curveX(z, sway);
+      const sBay = (baseBay + i) * BAY_SPACING;
+      const d = sBay - sNow;
+      if (d < bMin) bMin = d;
+      if (d > bMax) bMax = d;
+      path.sampleFrame(d, smp);
+
       for (let s = 0; s < CYL_RING_SEGMENTS; s++) {
-        const a0 = (s / CYL_RING_SEGMENTS) * Math.PI * 2;
-        const a1 = ((s + 1) / CYL_RING_SEGMENTS) * Math.PI * 2;
-        bp[ptr++] = cx + Math.cos(a0) * CYL_RX;
-        bp[ptr++] = -Math.sin(a0) * CYL_RY;
-        bp[ptr++] = z;
-        bp[ptr++] = cx + Math.cos(a1) * CYL_RX;
-        bp[ptr++] = -Math.sin(a1) * CYL_RY;
-        bp[ptr++] = z;
+        const sNext = (s + 1) % CYL_RING_SEGMENTS;
+        const ox0 = ringOx[s];
+        const oy0 = ringOy[s];
+        const ox1 = ringOx[sNext];
+        const oy1 = ringOy[sNext];
+        bp[ptr++] = smp.px + smp.rx * ox0 + smp.ux * oy0;
+        bp[ptr++] = smp.py + smp.ry * ox0 + smp.uy * oy0;
+        bp[ptr++] = smp.pz + smp.rz * ox0 + smp.uz * oy0;
+        bp[ptr++] = smp.px + smp.rx * ox1 + smp.ux * oy1;
+        bp[ptr++] = smp.py + smp.ry * ox1 + smp.uy * oy1;
+        bp[ptr++] = smp.pz + smp.rz * ox1 + smp.uz * oy1;
       }
     }
     bayAttr.needsUpdate = true;
+    rigState.bayMinD = bMin;
+    rigState.bayMaxD = bMax;
 
-    // 8 primary solid generator rails (even indices)
+    // 2. 8 primary solid generator rails
     const solidAttr = solidRailsGeo.getAttribute('position') as THREE.BufferAttribute;
     const sp = solidAttr.array as Float32Array;
     ptr = 0;
@@ -1169,15 +1225,23 @@ function createCorridorRig(
       const ox = Math.cos(angle) * CYL_RX;
       const oy = -Math.sin(angle) * CYL_RY;
       for (let s = 0; s < RAIL_SEGMENTS; s++) {
-        const z0 = -(s / RAIL_SEGMENTS) * TUNNEL_DEPTH;
-        const z1 = -((s + 1) / RAIL_SEGMENTS) * TUNNEL_DEPTH;
-        sp[ptr++] = curveX(z0, sway) + ox; sp[ptr++] = oy; sp[ptr++] = z0;
-        sp[ptr++] = curveX(z1, sway) + ox; sp[ptr++] = oy; sp[ptr++] = z1;
+        const d0 = RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN;
+        path.sampleFrame(d0, smp);
+        sp[ptr++] = smp.px + smp.rx * ox + smp.ux * oy;
+        sp[ptr++] = smp.py + smp.ry * ox + smp.uy * oy;
+        sp[ptr++] = smp.pz + smp.rz * ox + smp.uz * oy;
+
+        const d1 = RAIL_D_START + ((s + 1) / RAIL_SEGMENTS) * RAIL_SPAN;
+        path.sampleFrame(d1, smp);
+        sp[ptr++] = smp.px + smp.rx * ox + smp.ux * oy;
+        sp[ptr++] = smp.py + smp.ry * ox + smp.uy * oy;
+        sp[ptr++] = smp.pz + smp.rz * ox + smp.uz * oy;
       }
     }
     solidAttr.needsUpdate = true;
 
-    // 8 secondary dashed generator rails (inline cumulative Euclidean lineDistance — zero allocs)
+    // 3. 8 secondary dashed generator rails locked to sNow
+    const dashPhase = ((sNow % DASH_PERIOD) + DASH_PERIOD) % DASH_PERIOD;
     for (let i = 0; i < dashedRails.length; i++) {
       const dr = dashedRails[i];
       const angle = (dr.idx / CYL_GEN_COUNT) * Math.PI * 2;
@@ -1186,14 +1250,16 @@ function createCorridorRig(
       const p = dr.posAttr.array as Float32Array;
       const dist = dr.distAttr.array as Float32Array;
       let dp = 0;
-      let cumDist = 0;
+      let cumDist = dashPhase;
       let prevX = 0;
       let prevY = 0;
       let prevZ = 0;
       for (let s = 0; s <= RAIL_SEGMENTS; s++) {
-        const z = -(s / RAIL_SEGMENTS) * TUNNEL_DEPTH;
-        const x = curveX(z, sway) + ox;
-        const y = oy;
+        const d = RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN;
+        path.sampleFrame(d, smp);
+        const x = smp.px + smp.rx * ox + smp.ux * oy;
+        const y = smp.py + smp.ry * ox + smp.uy * oy;
+        const z = smp.pz + smp.rz * ox + smp.uz * oy;
         p[dp++] = x;
         p[dp++] = y;
         p[dp++] = z;
@@ -1212,54 +1278,92 @@ function createCorridorRig(
       dr.distAttr.needsUpdate = true;
     }
 
-    // Translucent curved interior barrel mesh (analytical normals pre-populated once)
-    const barrelAttr = barrelGeo.getAttribute('position') as THREE.BufferAttribute;
-    const brp = barrelAttr.array as Float32Array;
-    let bPtr = 0;
-    for (let ir = 0; ir <= BARREL_RAD_SEGS; ir++) {
-      const angle = (ir / BARREL_RAD_SEGS) * Math.PI * 2;
-      const ox = Math.cos(angle) * CYL_RX;
-      const oy = -Math.sin(angle) * CYL_RY;
-      for (let iz = 0; iz <= BARREL_Z_SEGS; iz++) {
-        const z = -(iz / BARREL_Z_SEGS) * TUNNEL_DEPTH;
-        brp[bPtr++] = curveX(z, sway) + ox;
-        brp[bPtr++] = oy;
-        brp[bPtr++] = z;
+    // 4. Translucent curved interior barrel mesh (positions + rotated analytical normals)
+    const barrelPosAttr = barrelGeo.getAttribute('position') as THREE.BufferAttribute;
+    const barrelNrmAttr = barrelGeo.getAttribute('normal') as THREE.BufferAttribute;
+    const brp = barrelPosAttr.array as Float32Array;
+    const brn = barrelNrmAttr.array as Float32Array;
+    const stride = BARREL_Z_SEGS + 1;
+
+    for (let iz = 0; iz <= BARREL_Z_SEGS; iz++) {
+      const d = RAIL_D_START + (iz / BARREL_Z_SEGS) * RAIL_SPAN;
+      path.sampleFrame(d, smp);
+      for (let ir = 0; ir <= BARREL_RAD_SEGS; ir++) {
+        const vIdx = (ir * stride + iz) * 3;
+        const ox = barrelCos[ir];
+        const oy = barrelSin[ir];
+        brp[vIdx] = smp.px + smp.rx * ox + smp.ux * oy;
+        brp[vIdx + 1] = smp.py + smp.ry * ox + smp.uy * oy;
+        brp[vIdx + 2] = smp.pz + smp.rz * ox + smp.uz * oy;
+
+        const lnx = barrelLnx[ir];
+        const lny = barrelLny[ir];
+        brn[vIdx] = smp.rx * lnx + smp.ux * lny;
+        brn[vIdx + 1] = smp.ry * lnx + smp.uy * lny;
+        brn[vIdx + 2] = smp.rz * lnx + smp.uz * lny;
       }
     }
-    barrelAttr.needsUpdate = true;
+    barrelPosAttr.needsUpdate = true;
+    barrelNrmAttr.needsUpdate = true;
 
-    // Curved arc wall panels & floor bounce ribbons
-    for (let i = 0; i < slabs.length; i++) {
-      const slab = slabs[i];
-      const attr = slab.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const p = attr.array as Float32Array;
-      let qp = 0;
-      const a0 = slab.angleStart ?? 0;
-      const a1 = slab.angleEnd ?? 0;
-      const rScale = slab.radiusScale ?? 0.985;
-      const rx = CYL_RX * rScale;
-      const ry = CYL_RY * rScale;
+    // 5. Recycling curved arc wall panels & paired lower-barrel bounce ribbons
+    recyclePanelsIfNeeded(sNow);
+    const rxW = CYL_RX * 0.985;
+    const ryW = CYL_RY * 0.985;
+    const rxS = CYL_RX * 0.988;
+    const ryS = CYL_RY * 0.988;
 
-      for (let iz = 0; iz <= slab.segZ; iz++) {
-        const z = -(slab.tStart + (slab.tEnd - slab.tStart) * (iz / slab.segZ)) * TUNNEL_DEPTH;
-        const cx = curveX(z, sway);
-        for (let iv = 0; iv <= slab.segV; iv++) {
-          const a = a0 + (a1 - a0) * (iv / slab.segV);
-          p[qp++] = cx + Math.cos(a) * rx;
-          p[qp++] = -Math.sin(a) * ry;
-          p[qp++] = z;
+    for (let i = 0; i < panels.length; i++) {
+      const pu = panels[i];
+      const dBase = pu.sStart - sNow;
+
+      // Wall arc panel
+      const wAttr = pu.wallGeo.getAttribute('position') as THREE.BufferAttribute;
+      const wp = wAttr.array as Float32Array;
+      let wPtr = 0;
+      const a0 = pu.angleStart;
+      const a1 = pu.angleEnd;
+      for (let iz = 0; iz <= pu.wallSegZ; iz++) {
+        const d = dBase + (iz / pu.wallSegZ) * pu.length;
+        path.sampleFrame(d, smp);
+        for (let iv = 0; iv <= pu.wallSegV; iv++) {
+          const a = a0 + (a1 - a0) * (iv / pu.wallSegV);
+          const ox = Math.cos(a) * rxW;
+          const oy = -Math.sin(a) * ryW;
+          wp[wPtr++] = smp.px + smp.rx * ox + smp.ux * oy;
+          wp[wPtr++] = smp.py + smp.ry * ox + smp.uy * oy;
+          wp[wPtr++] = smp.pz + smp.rz * ox + smp.uz * oy;
         }
       }
-      attr.needsUpdate = true;
+      wAttr.needsUpdate = true;
+
+      // Paired lower-barrel bounce ribbon
+      const sAttr = pu.spillGeo.getAttribute('position') as THREE.BufferAttribute;
+      const spArr = sAttr.array as Float32Array;
+      let sPtr = 0;
+      for (let iz = 0; iz <= pu.spillSegZ; iz++) {
+        const d = dBase + (iz / pu.spillSegZ) * pu.length;
+        path.sampleFrame(d, smp);
+        for (let iv = 0; iv <= pu.spillSegV; iv++) {
+          const a = bounceStartRad + (bounceEndRad - bounceStartRad) * (iv / pu.spillSegV);
+          const ox = Math.cos(a) * rxS;
+          const oy = -Math.sin(a) * ryS;
+          spArr[sPtr++] = smp.px + smp.rx * ox + smp.ux * oy;
+          spArr[sPtr++] = smp.py + smp.ry * ox + smp.uy * oy;
+          spArr[sPtr++] = smp.pz + smp.rz * ox + smp.uz * oy;
+        }
+      }
+      sAttr.needsUpdate = true;
     }
 
-    const endX = curveX(-TUNNEL_DEPTH, sway);
-    portalMesh.position.set(endX, 0, -TUNNEL_DEPTH);
-    haloMesh.position.set(endX, 0, -TUNNEL_DEPTH - 0.15);
+    // 6. Edgeless atmospheric radial glow positioned at vanishing point
+    path.sampleFrame(VANISH_DEPTH, smp);
+    voidGlowMesh.position.set(smp.px, smp.py, smp.pz);
+    voidGlowMesh.rotation.set(0, 0, bankRad);
   };
 
-  updateGeometry(BAY_SPACING * 0.5, 0);
+  const initPath = new CorridorPath();
+  updateGeometry(0, initPath, 0);
 
   return {
     shape,
@@ -1268,13 +1372,30 @@ function createCorridorRig(
     primaryLineMat,
     dashedLineMat,
     shaderMaterials,
-    portalMesh,
-    haloMesh,
+    voidGlowMesh,
     baysGeo,
     solidRailsGeo,
     dashedRails,
-    slabs,
+    panels,
     barrelGeo,
+    get panelRecycleCount() {
+      return rigState.panelRecycleCount;
+    },
+    get spillRecycleCount() {
+      return rigState.spillRecycleCount;
+    },
+    get bayMinD() {
+      return rigState.bayMinD;
+    },
+    get bayMaxD() {
+      return rigState.bayMaxD;
+    },
+    get panelMinD() {
+      return rigState.panelMinD;
+    },
+    get panelMaxD() {
+      return rigState.panelMaxD;
+    },
     updateGeometry,
   };
 }
@@ -1349,7 +1470,7 @@ export function Study05Corridor({
 
   const initialTokens = getPaletteTokens(paletteId, mode);
 
-  // 1. Initialize WebGLRenderer, Scene, Camera, ResizeObserver & Audio rAF Loop
+  // 1. Initialize WebGLRenderer, Scene, Camera, Living Path & Audio rAF Loop
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -1376,9 +1497,9 @@ export function Study05Corridor({
     scene.fog = new THREE.FogExp2(tokens.bg, FOG_DENSITY);
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 120);
+    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 140);
     camera.position.set(0, 0, CAMERA_Z);
-    camera.lookAt(0, 0, -TUNNEL_DEPTH);
+    camera.rotation.set(0, 0, 0);
 
     let width = Math.max(1, container.clientWidth);
     let height = Math.max(1, container.clientHeight);
@@ -1404,10 +1525,13 @@ export function Study05Corridor({
     });
     ro.observe(container);
 
-    // Fixed-timestep (1/60s, maxSubSteps 4) interpolated springs & momentum (zero per-frame allocs)
+    // Living 3D path, phrase bend scheduler, and fixed-timestep springs (zero allocs)
+    const path = new CorridorPath();
+    const phraseScheduler = new PhraseBendScheduler();
     const stepper = new FixedTimestepStepper(1 / 60, 4);
-    const scrollMomentum = new MomentumScalar(BAY_SPACING * 0.5, 2.0, 12.0);
-    const swaySpring = new DampedSpring(0, 7.5, 5.4, -1.6, 1.6);
+    const scrollMomentum = new MomentumScalar(0, 1.8, 12.0);
+    const curvScaleSpring = new DampedSpring(1.0, 4.8, 4.5, 0.08, 1.8);
+    const bankSpring = new DampedSpring(0, 6.0, 5.2, -0.14, 0.14);
     const camZSpring = new DampedSpring(CAMERA_Z, 10, 6.8, -0.35, 1.1);
     const reticleSpring = new DampedSpring(22, 22, 9.0, 18, 42);
 
@@ -1416,61 +1540,112 @@ export function Study05Corridor({
     let prevDriftTime = -1;
     let activeFrame: Readonly<MotionFrame> | null = null;
     let activeRm = false;
-    const portalCenter = new THREE.Vector3();
+    const vanishCenter = new THREE.Vector3();
+    const vanishSample = createCorridorSample();
+
+    const win = window as unknown as { __SONIC_STUDY05__?: Study05Telemetry };
+    const telemetry: Study05Telemetry = {
+      shape: corridorShape,
+      scrollDistance: 0,
+      speed: 0,
+      curvScale: 1.0,
+      bankRad: 0,
+      bayMinD: 0,
+      bayMaxD: TUNNEL_DEPTH,
+      panelMinD: 0,
+      panelMaxD: TUNNEL_DEPTH,
+      panelRecycleCount: 0,
+      spillRecycleCount: 0,
+      dashPhase: 0,
+      vanishX: 0,
+      vanishY: 0,
+      vanishZ: -VANISH_DEPTH,
+      reticleX: width * 0.5,
+      reticleY: height * 0.5,
+      phraseBendCount: 0,
+      dropBendCount: 0,
+      calmIdle: 0,
+      reducedMotion: false,
+      hasEndWall: false,
+    };
+    win.__SONIC_STUDY05__ = telemetry;
 
     const stepSimulation = (dtSec: number) => {
       const frame = activeFrame;
       if (!frame) return;
 
       scrollMomentum.snapshotPrev();
-      swaySpring.snapshotPrev();
+      curvScaleSpring.snapshotPrev();
+      bankSpring.snapshotPrev();
       camZSpring.snapshotPrev();
       reticleSpring.snapshotPrev();
 
       if (activeRm) {
-        // Honor reducedMotion strictly: freeze scroll/sway/camZ/reticle displacement
-        scrollMomentum.velocity = 0;
-        swaySpring.step(0, dtSec);
+        // Reduced motion: slow calm endless drift, nearly straight path, zero banking
+        scrollMomentum.step(1.05, dtSec, 2.2);
+        curvScaleSpring.step(0.12, dtSec);
+        bankSpring.step(0, dtSec);
         camZSpring.step(CAMERA_Z, dtSec);
         reticleSpring.step(22, dtSec);
+        path.pruneExpired(scrollMomentum.value);
         return;
       }
 
-      // Forward corridor glide: keep >= 1.15 units/s even in silence or when paused
-      const idleFactor = frame.playing ? frame.calmIdle : 1.0;
-      const grooveSpeed =
-        (frame.bpm / 125) * 3.8 * (0.78 + frame.energy * 0.42 + frame.kickPulse * 0.22);
-      let targetSpeed = 1.25 * idleFactor + grooveSpeed * (1 - idleFactor);
-      // Breakdown coasts smoothly down to meditative glide (~1.25 units/s)
-      targetSpeed = targetSpeed * (1 - frame.breakdownMix) + 1.25 * frame.breakdownMix;
-      // Build applies steady gentle acceleration; Drop adds smooth momentum surge
-      targetSpeed += frame.buildMix * (0.9 + frame.sceneTension * 0.85);
-      targetSpeed += frame.dropMix * 2.2;
-      if (targetSpeed < 1.15) targetSpeed = 1.15;
-      scrollMomentum.step(targetSpeed, dtSec, 2.6);
+      // 1. Forward speed — one shared speed driving rings, rails, dashes, panels, spills & texture
+      const isSilent = !frame.playing || frame.calmIdle > 0.5;
+      let targetSpeed: number;
+      if (isSilent) {
+        targetSpeed = 1.55;
+      } else {
+        const grooveSpeed =
+          (frame.bpm / 125) * 4.4 * (0.82 + frame.energy * 0.28) + 0.45 * frame.kickPulse;
+        targetSpeed = 1.55 * frame.calmIdle + grooveSpeed * (1 - frame.calmIdle);
+        // Breakdown eases smoothly toward wide slow glide (~1.75 u/s)
+        targetSpeed = targetSpeed * (1 - frame.breakdownMix) + 1.75 * frame.breakdownMix;
+        // Build accelerates steadily; Drop adds smooth momentum surge
+        targetSpeed += frame.buildMix * (0.9 + frame.sceneTension * 1.1);
+        targetSpeed += frame.dropMix * 1.9;
+      }
+      if (targetSpeed < 1.35) targetSpeed = 1.35;
+      scrollMomentum.step(targetSpeed, dtSec, 2.2);
 
-      // Sway: calm curved drift + wider meditative sway in breakdown
-      const baseSway =
-        Math.sin(frame.driftTime * 0.42) * (0.28 + frame.subWeight * 0.46 + frame.energy * 0.2) +
-        frame.cameraSway * 0.22;
-      const targetSway = baseSway * (1 + frame.breakdownMix * 0.45);
-      swaySpring.step(targetSway, dtSec);
+      // 2. Curvature scale — breakdowns slow & wide, builds tighten, drops sweep, silence drifts gently
+      let targetCurv = isSilent
+        ? 0.78
+        : (1.0 + frame.energy * 0.14) * (1 - frame.calmIdle) + 0.78 * frame.calmIdle;
+      targetCurv = targetCurv * (1 - frame.breakdownMix) + 0.68 * frame.breakdownMix;
+      targetCurv += frame.buildMix * (0.24 + frame.sceneTension * 0.18);
+      targetCurv += frame.dropMix * 0.28;
+      curvScaleSpring.step(targetCurv, dtSec);
 
-      // Camera depth: pulled back in breakdown, subtle pull in build, slight push on drop
+      // 3. Phrase & drop bends attached to distance travelled
+      phraseScheduler.update(dtSec, frame, scrollMomentum.value, path);
+      path.pruneExpired(scrollMomentum.value);
+
+      // 4. Gentle camera banking tied to curvature at camera position (never snaps)
+      const targetBank = finiteClamp(
+        -path.cameraCurvatureX * scrollMomentum.velocity * 2.1,
+        -0.13,
+        0.13,
+        0
+      );
+      bankSpring.step(targetBank, dtSec);
+
+      // 5. Subtle camera depth breathing
       const targetCamZ =
         CAMERA_Z +
         frame.breakdownMix * 0.35 -
         frame.buildMix * 0.18 -
-        frame.dropMix * 0.32 -
-        frame.cameraZoom * 0.06;
+        frame.dropMix * 0.3 -
+        frame.cameraZoom * 0.05;
       camZSpring.step(targetCamZ, dtSec);
 
-      // Reticle radius: calm liquid breath, smooth expansion on drop
+      // 6. Calm reticle breath
       const targetReticle =
         22 +
-        frame.kickPulse * 8.5 +
-        frame.beatPulse * 2.5 +
-        frame.dropMix * 6.5 +
+        frame.kickPulse * 7.5 +
+        frame.beatPulse * 2.2 +
+        frame.dropMix * 6.0 +
         frame.buildMix * 2.0 -
         frame.breakdownMix * 1.5;
       reticleSpring.step(targetReticle, dtSec);
@@ -1490,31 +1665,36 @@ export function Study05Corridor({
       activeFrame = frame;
       activeRm = rm;
 
-      // Advance shader glow clock smoothly from MotionFrame.driftTime (stays alive in silence)
       const driftDt =
         prevDriftTime >= 0 ? Math.max(0, Math.min(0.05, frame.driftTime - prevDriftTime)) : 0;
       prevDriftTime = frame.driftTime;
-      if (!rm) {
-        shaderTime +=
-          driftDt * (1.0 + frame.buildMix * 0.45 + frame.sceneTension * 0.35 + frame.dropMix * 0.3);
-      }
+      shaderTime += rm
+        ? driftDt * 0.35
+        : driftDt * (1.0 + frame.buildMix * 0.45 + frame.sceneTension * 0.35 + frame.dropMix * 0.3);
 
       const alpha = stepper.advance(rawDt, stepSimulation);
       const scrollZ = scrollMomentum.interpolated(alpha);
-      const sway = rm ? 0 : swaySpring.interpolated(alpha);
+      const curvScale = curvScaleSpring.interpolated(alpha);
+      const bankRad = rm ? 0 : bankSpring.interpolated(alpha);
       const camZ = rm ? CAMERA_Z : camZSpring.interpolated(alpha);
 
-      camera.position.z = camZ;
+      // Rebuild living 3D path lookup table once per rendered frame at exact interpolated state
+      path.rebuild(scrollZ, curvScale);
 
-      const scrollOffset = ((scrollZ % BAY_SPACING) + BAY_SPACING) % BAY_SPACING;
-      rig.updateGeometry(scrollOffset, sway);
+      camera.position.set(0, 0, camZ);
+      camera.rotation.set(0, 0, bankRad);
+      camera.updateMatrixWorld();
 
-      // Push MotionFrame uniforms directly to GPU shaders (calm luminance stays active in rm)
+      rig.updateGeometry(scrollZ, path, bankRad);
+
+      // Push MotionFrame uniforms directly to GPU shaders
       const sm = rig.shaderMaterials;
-      const softOnset = rm ? frame.beatPulse * 0.2 : frame.beatPulse * 0.55;
+      const wrappedScroll = ((scrollZ % SCROLL_WRAP_LEN) + SCROLL_WRAP_LEN) % SCROLL_WRAP_LEN;
+      const softOnset = rm ? frame.beatPulse * 0.2 : frame.beatPulse * 0.5;
       for (let i = 0; i < sm.length; i++) {
         const u = sm[i].uniforms;
         if (u.u_time) u.u_time.value = shaderTime;
+        if (u.u_scrollS) u.u_scrollS.value = wrappedScroll;
         if (u.u_mid) u.u_mid.value = frame.midBody;
         if (u.u_kick) u.u_kick.value = frame.kickPulse;
         if (u.u_onset) u.u_onset.value = softOnset;
@@ -1529,11 +1709,12 @@ export function Study05Corridor({
 
       renderer.render(scene, camera);
 
-      // Project EXACT 3D vanishing portal center into 2D screen pixels for reticle
-      portalCenter.set(curveX(-TUNNEL_DEPTH, sway), 0, -TUNNEL_DEPTH);
-      portalCenter.project(camera);
-      const sx = (portalCenter.x * 0.5 + 0.5) * width;
-      const sy = (-portalCenter.y * 0.5 + 0.5) * height;
+      // Project EXACT 3D vanishing point into 2D screen pixels for reticle
+      path.sampleFrame(VANISH_DEPTH, vanishSample);
+      vanishCenter.set(vanishSample.px, vanishSample.py, vanishSample.pz);
+      vanishCenter.project(camera);
+      const sx = (vanishCenter.x * 0.5 + 0.5) * width;
+      const sy = (-vanishCenter.y * 0.5 + 0.5) * height;
 
       const rGroup = reticleGroupRef.current;
       if (rGroup) {
@@ -1572,15 +1753,42 @@ export function Study05Corridor({
         reticleRightRef.current.setAttribute('x1', gap.toFixed(1));
         reticleRightRef.current.setAttribute('x2', armOuter.toFixed(2));
       }
+
+      // Mutate pre-allocated telemetry struct in place
+      telemetry.shape = rig.shape;
+      telemetry.scrollDistance = scrollZ;
+      telemetry.speed = scrollMomentum.velocity;
+      telemetry.curvScale = curvScale;
+      telemetry.bankRad = bankRad;
+      telemetry.bayMinD = rig.bayMinD;
+      telemetry.bayMaxD = rig.bayMaxD;
+      telemetry.panelMinD = rig.panelMinD;
+      telemetry.panelMaxD = rig.panelMaxD;
+      telemetry.panelRecycleCount = rig.panelRecycleCount;
+      telemetry.spillRecycleCount = rig.spillRecycleCount;
+      telemetry.dashPhase = ((scrollZ % DASH_PERIOD) + DASH_PERIOD) % DASH_PERIOD;
+      telemetry.vanishX = vanishSample.px;
+      telemetry.vanishY = vanishSample.py;
+      telemetry.vanishZ = vanishSample.pz;
+      telemetry.reticleX = sx;
+      telemetry.reticleY = sy;
+      telemetry.phraseBendCount = phraseScheduler.phraseBendCount;
+      telemetry.dropBendCount = phraseScheduler.dropBendCount;
+      telemetry.calmIdle = frame.calmIdle;
+      telemetry.reducedMotion = rm;
+      telemetry.hasEndWall = false;
     };
 
-    // Draw initial frame synchronously so the reticle starts locked to the portal center
+    // Draw initial frame synchronously so the reticle starts locked to the vanishing point
     renderFrame(engine.getMotionFrame());
     const unsubscribe = engine.subscribeMotion(renderFrame);
 
     return () => {
       unsubscribe();
       ro.disconnect();
+      if (win.__SONIC_STUDY05__ === telemetry) {
+        delete win.__SONIC_STUDY05__;
+      }
       if (rigRef.current) {
         disposeRig(rigRef.current, scene);
         rigRef.current = null;
@@ -1677,7 +1885,7 @@ export function Study05Corridor({
           );
         })}
 
-        {/* Precision center focal reticle projected onto 3D portal center */}
+        {/* Precision center focal reticle projected onto 3D vanishing point */}
         <g ref={reticleGroupRef} style={{ willChange: 'transform' }}>
           <circle
             ref={reticleCircleRef}
