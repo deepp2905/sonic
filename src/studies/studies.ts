@@ -1,29 +1,34 @@
-export type StudyId = 'shutter' | 'membrane' | 'horizon' | 'sculpture' | 'corridor';
+export type StudyId =
+  | 'shutter'
+  | 'membrane'
+  | 'horizon'
+  | 'sculpture'
+  | 'corridor'
+  | 'ribbon'
+  | 'cylinder';
 
 export type MembraneVariant =
   | 'dot-matrix'
-  | 'sine-ribbon'
   | 'segmented-bars'
   | 'halftone-grid';
 
 export const MEMBRANE_VARIANT_LABELS: Record<
   MembraneVariant,
-  { label: string; medium: string }
+  { label: string; shortLabel: string; medium: string }
 > = {
   'dot-matrix': {
     label: 'DOT MATRIX',
+    shortLabel: 'Dot',
     medium: 'DOT-MATRIX LED SPECTRUM',
-  },
-  'sine-ribbon': {
-    label: 'SINE RIBBON',
-    medium: 'PHASE-TWISTED SINE RIBBON',
   },
   'segmented-bars': {
     label: 'SEGMENTED',
+    shortLabel: 'Bars',
     medium: 'SEGMENTED HARDWARE METER',
   },
   'halftone-grid': {
     label: 'HALFTONE',
+    shortLabel: 'Halftone',
     medium: 'OPTICAL HALFTONE MATRIX',
   },
 };
@@ -105,6 +110,26 @@ export const STUDIES: readonly StudyDefinition[] = [
     stack: 'THREE.JS',
     phaseTag: 'THREE.JS · WIREFRAME TUNNEL',
     reference: 'Pin 5 · Perspective Tunnel',
+  },
+  {
+    index: 6,
+    code: '06',
+    id: 'ribbon',
+    title: '06 / RIBBON',
+    medium: 'PHASE-TWISTED SINE RIBBON',
+    stack: 'MOTION SVG',
+    phaseTag: 'MOTION · SINE RIBBON',
+    reference: 'Node a7 · Phase-Twisted Ribbon',
+  },
+  {
+    index: 7,
+    code: '07',
+    id: 'cylinder',
+    title: '07 / CYLINDER',
+    medium: 'CYLINDRICAL WIREFRAME PORTAL',
+    stack: 'THREE.JS',
+    phaseTag: 'THREE.JS · CYLINDER TUNNEL',
+    reference: 'Nodes aL/aM · Cylindrical Tunnel',
   },
 ] as const;
 
