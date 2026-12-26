@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
+import { DEFAULT_STUDY_TWEAKS, type ShutterTweaks } from './studyTweaks';
 import './Study01Shutter.css';
 
 export interface Study01ShutterProps {
@@ -8,6 +9,7 @@ export interface Study01ShutterProps {
   paletteId: PaletteId;
   mode: ColorMode;
   reducedMotion: boolean;
+  tweaks?: ShutterTweaks;
 }
 
 const SHUTTER_SLATS = 20;
@@ -61,16 +63,23 @@ function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
 
+function safeNum(value: number, fallback = 0): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
 export function Study01Shutter({
   engine,
   paletteId,
   mode,
   reducedMotion,
+  tweaks = DEFAULT_STUDY_TWEAKS.shutter,
 }: Study01ShutterProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const haloRef = useRef<HTMLDivElement | null>(null);
   const stackRef = useRef<HTMLDivElement | null>(null);
   const slatRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const tweaksRef = useRef<ShutterTweaks>(tweaks);
+  tweaksRef.current = tweaks;
 
   // Persistent per-slat smoothing buffers across palette / mode / reducedMotion toggles
   const prevDxRef = useRef<Float32Array | null>(null);
@@ -95,7 +104,7 @@ export function Study01Shutter({
     const bevelDark = isLight ? 'rgba(0, 0, 0, 0.22)' : 'rgba(0, 0, 0, 0.34)';
     const fresnel = `linear-gradient(180deg, ${bevelLight} 0%, rgba(255, 255, 255, 0.03) 24%, rgba(0, 0, 0, 0) 48%, ${bevelDark} 100%)`;
 
-    // Single barely-visible outer ambient glow
+    // Single outer ambient glow
     const haloBg = `radial-gradient(circle at 50% 50%, ${hexToRgba(s1, 0.52)} 0%, ${hexToRgba(s2, 0.22)} 46%, rgba(0, 0, 0, 0) 72%)`;
 
     // One continuous gradient spanning the whole circular orb across all slats
@@ -107,7 +116,7 @@ export function Study01Shutter({
       bevelShadow: isLight
         ? `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}, 0 1px 2px rgba(0, 0, 0, 0.06)`
         : `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}`,
-      haloBaseOpacity: isLight ? 0.04 : 0.07,
+      haloBaseOpacity: DEFAULT_STUDY_TWEAKS.shutter.glow * (isLight ? 0.55 : 0.9) * 0.5,
     };
   }, [tokens, isLight]);
 
@@ -129,7 +138,6 @@ export function Study01Shutter({
     });
     ro.observe(rootEl);
 
-    const haloBaseOpacity = isLight ? 0.04 : 0.07;
     const prevDx = prevDxRef.current!;
     const prevScaleX = prevScaleXRef.current!;
 
@@ -146,31 +154,42 @@ export function Study01Shutter({
     }
 
     const applyFrame = (frame: Readonly<MotionFrame>) => {
-      const {
-        dtSec,
-        driftTime,
-        idleBreath,
-        subWeight,
-        kickPulse,
-        snarePulse,
-        beatPulse,
-        energy,
-        sceneTension,
-        luminanceBoost,
-        breakdownMix,
-        buildMix,
-        dropMix,
-        calmIdle,
-        spectrum,
-        playing,
-      } = frame;
+      const t = tweaksRef.current;
+      const reactMul = clamp(safeNum(t.reactivity, 1), 0.2, 2.5);
+      const bassMul = clamp(safeNum(t.bassPunch, 1), 0, 2.5);
+      const travelMul = clamp(safeNum(t.slatTravel, 1), 0.2, 2.0);
+      const breathMul = clamp(safeNum(t.orbBreath, 1), 0, 2.5);
+      const speedMul = clamp(safeNum(t.waveSpeed, 1), 0.2, 2.5);
+      const glowLevel = clamp(safeNum(t.glow, DEFAULT_STUDY_TWEAKS.shutter.glow), 0, 0.65);
 
-      const vpScale = vpScaleRef.current;
+      const dtSec = clamp(safeNum(frame.dtSec, 1 / 60), 0, 0.05);
+      const driftTime = safeNum(frame.driftTime, 0);
+      const idleBreath = clamp(safeNum(frame.idleBreath, 0), 0, 1);
+      const bassPunch = clamp(safeNum(frame.bassPunch, 0), 0, 1);
+      const micSilenceMix = clamp(safeNum(frame.micSilenceMix, 0), 0, 1);
+      const subWeight = clamp(safeNum(frame.subWeight, 0), 0, 1);
+      const kickPulse = clamp(safeNum(frame.kickPulse, 0), 0, 1);
+      const snarePulse = clamp(safeNum(frame.snarePulse, 0), 0, 1);
+      const beatPulse = clamp(safeNum(frame.beatPulse, 0), 0, 1);
+      const energy = clamp(safeNum(frame.energy, 0), 0, 1);
+      const sceneTension = clamp(safeNum(frame.sceneTension, 0), 0, 1);
+      const luminanceBoost = clamp(safeNum(frame.luminanceBoost, 0), 0, 1);
+      const breakdownMix = clamp(safeNum(frame.breakdownMix, 0), 0, 1);
+      const buildMix = clamp(safeNum(frame.buildMix, 0), 0, 1);
+      const dropMix = clamp(safeNum(frame.dropMix, 0), 0, 1);
+      const calmIdle = clamp(safeNum(frame.calmIdle, 0), 0, 1);
+      const spectrum = frame.spectrum;
+      const playing = frame.playing;
+
+      // 1 = fully audio-reactive, 0 = pure still circle during mic silence
+      const micActive = clamp(1 - micSilenceMix, 0, 1);
+
+      const vpScale = safeNum(vpScaleRef.current, 1);
       const frameScale = Math.min(1, dtSec / (1 / 60));
-      const maxDxDelta = 4.0 * frameScale;
-      const maxScaleDelta = 0.015 * frameScale;
-      const dxEase = 0.16 * frameScale;
-      const scaleEase = 0.14 * frameScale;
+      const maxDxDelta = 18.0 * frameScale;
+      const maxScaleDelta = 0.055 * frameScale;
+      const dxEase = 0.28 * frameScale;
+      const scaleEase = 0.24 * frameScale;
 
       const idleWeight = playing ? calmIdle : 1;
       const activityScale = 1 - 0.65 * idleWeight;
@@ -181,65 +200,88 @@ export function Study01Shutter({
         1.38
       );
 
-      // Layer 1: Barely-visible outer ambient glow
+      // Layer 1: Outer ambient glow driven by glow tweak + subtle bass pulse
       const haloEl = haloRef.current;
       if (haloEl) {
         const haloCalm = 1 - breakdownMix * 0.28;
+        const glowBase = glowLevel * (isLight ? 0.55 : 0.9);
         const haloOpacity = clamp(
-          haloBaseOpacity +
-            (subWeight * 0.015 + energy * 0.012 + beatPulse * 0.008 + idleBreath * 0.006) * haloCalm +
-            luminanceBoost * 0.015,
-          0.02,
-          isLight ? 0.07 : 0.11
+          glowBase * (0.5 + 0.5 * micActive) +
+            (bassPunch * 0.12 * bassMul + energy * 0.06 * reactMul + luminanceBoost * 0.06) *
+              haloCalm *
+              micActive,
+          0,
+          0.75
         );
         haloEl.style.opacity = haloOpacity.toFixed(3);
         if (!reducedMotion) {
-          const haloScale =
+          const haloScale = clamp(
             1 +
-            (0.018 * idleBreath + subWeight * 0.04 + energy * 0.028 + dropMix * 0.02) *
-              (1 - breakdownMix * 0.45);
+              (0.025 * idleBreath +
+                bassPunch * 0.16 * bassMul +
+                subWeight * 0.08 * bassMul +
+                energy * 0.06 * reactMul +
+                dropMix * 0.05) *
+                (1 - breakdownMix * 0.4) *
+                micActive,
+            0.9,
+            1.8
+          );
           haloEl.style.transform = `translateZ(0) scale(${haloScale.toFixed(4)})`;
         }
       }
 
-      // Layer 2: Whole slatted orb breathes calmly (6–8%)
+      // Layer 2: Whole slatted orb bass-driven breathing (blends to 1.0 in mic silence)
       const stackEl = stackRef.current;
       if (stackEl && !reducedMotion) {
-        const orbScale =
-          0.968 + 0.032 * idleBreath + 0.022 * subWeight + 0.014 * kickPulse + 0.01 * dropMix;
+        const orbScaleRaw =
+          0.94 +
+          0.036 * idleBreath +
+          (bassPunch * 0.14 + subWeight * 0.085 + kickPulse * 0.055 + dropMix * 0.05) *
+            breathMul *
+            bassMul;
+        const orbScaleActive = clamp(orbScaleRaw, 0.88, 1.28);
+        const orbScale = 1 + (orbScaleActive - 1) * micActive;
         stackEl.style.transform = `translateZ(0) scale(${orbScale.toFixed(4)})`;
       }
 
       // Layer 3: 20 Horizontal Fluted-Glass Circular-Chord Louver Slices
       const slats = slatRefs.current;
-      const baseWaveSpeed = 1.05 + buildOsc * 0.45 - breakdownMix * 0.32;
+      const baseWaveSpeed =
+        (1.15 + buildOsc * 0.55 - breakdownMix * 0.35) *
+        speedMul *
+        (1 + bassPunch * 0.45 * bassMul);
       const cosAmp = 0.38 - breakdownMix * 0.12;
       const rawAmpBase =
-        (26 +
-          kickPulse * 24 +
-          beatPulse * 14 +
-          energy * 14 +
-          snarePulse * 6 +
-          buildOsc * 8) *
+        (32 +
+          (bassPunch * 92 + kickPulse * 56 + subWeight * 44) * bassMul +
+          (beatPulse * 28 + energy * 34 + snarePulse * 24 + buildOsc * 20) * reactMul) *
+        travelMul *
         activityScale *
         structureSpread *
         vpScale;
-      const specAmpScale = 14 * activityScale * structureSpread * vpScale;
+      const specAmpScale = 36 * reactMul * travelMul * activityScale * structureSpread * vpScale;
       const scaleSpreadFactor = activityScale * (0.55 + 0.45 * structureSpread);
+      const maxTargetDx = 170 * vpScale;
 
       for (let i = 0; i < SHUTTER_SLATS; i++) {
         const slatEl = slats[i];
         if (!slatEl) continue;
 
         const geo = SLAT_GEOMETRY[i];
-        const spec = spectrum[geo.specBin];
+        const spec = clamp(safeNum(spectrum ? spectrum[geo.specBin] : 0, 0), 0, 1);
 
         if (reducedMotion) {
-          const gentleOpacity = clamp(
-            0.84 - breakdownMix * 0.04 + idleBreath * 0.03 + energy * 0.08 + kickPulse * 0.04 + spec * 0.05,
+          const activeOpacity = clamp(
+            0.84 -
+              breakdownMix * 0.04 +
+              idleBreath * 0.03 +
+              (energy * 0.08 + kickPulse * 0.04 + bassPunch * 0.05 * bassMul + spec * 0.05) *
+                reactMul,
             0.78,
             1
           );
+          const gentleOpacity = 0.94 + (activeOpacity - 0.94) * micActive;
           slatEl.style.opacity = gentleOpacity.toFixed(3);
         } else {
           const dropSCurve = Math.sin((geo.t - 0.5) * Math.PI * 2.0);
@@ -248,35 +290,55 @@ export function Study01Shutter({
               geo.t * Math.PI * 3.0 +
                 driftTime * baseWaveSpeed +
                 kickPulse * 1.15 +
+                bassPunch * 0.85 * bassMul +
                 snarePulse * 0.35 +
                 buildOsc * 0.65
             ) *
               0.62 +
-            Math.cos(geo.t * Math.PI * 5.0 - driftTime * 0.68 - subWeight * 1.15) * cosAmp +
+            Math.cos(geo.t * Math.PI * 5.0 - driftTime * 0.68 * speedMul - subWeight * 1.15) *
+              cosAmp +
             dropSCurve * dropMix * 0.55;
 
-          const targetDx = wave * 0.62 * (rawAmpBase + spec * specAmpScale);
-          const dx =
-            prevDx[i] + clamp((targetDx - prevDx[i]) * dxEase, -maxDxDelta, maxDxDelta);
+          const targetDx =
+            clamp(wave * 0.62 * (rawAmpBase + spec * specAmpScale), -maxTargetDx, maxTargetDx) *
+            micActive;
+          const currDx = Number.isFinite(prevDx[i]) ? prevDx[i] : 0;
+          const dx = currDx + clamp((targetDx - currDx) * dxEase, -maxDxDelta, maxDxDelta);
           prevDx[i] = dx;
 
-          const targetScaleX = clamp(
-            1 + (0.11 * Math.abs(wave) + kickPulse * 0.03 + dropMix * 0.04) * scaleSpreadFactor,
+          const rawScaleX = clamp(
+            1 +
+              (0.24 * Math.abs(wave) +
+                bassPunch * 0.1 * bassMul +
+                kickPulse * 0.06 * bassMul +
+                dropMix * 0.06) *
+                scaleSpreadFactor *
+                travelMul,
             1,
-            1.18
+            1.36
           );
+          const targetScaleX = 1 + (rawScaleX - 1) * micActive;
+          const currScaleX = Number.isFinite(prevScaleX[i]) ? prevScaleX[i] : 1;
           const scaleX =
-            prevScaleX[i] +
-            clamp((targetScaleX - prevScaleX[i]) * scaleEase, -maxScaleDelta, maxScaleDelta);
+            currScaleX +
+            clamp((targetScaleX - currScaleX) * scaleEase, -maxScaleDelta, maxScaleDelta);
           prevScaleX[i] = scaleX;
 
-          const opacity = clamp(
-            0.90 - breakdownMix * 0.04 + spec * 0.06 + energy * 0.04 + beatPulse * 0.02 + dropMix * 0.02,
+          const activeOpacity = clamp(
+            0.9 -
+              breakdownMix * 0.04 +
+              spec * 0.06 +
+              energy * 0.04 +
+              beatPulse * 0.02 +
+              bassPunch * 0.04 +
+              dropMix * 0.02,
             0.82,
             1
           );
+          const opacity = 0.94 + (activeOpacity - 0.94) * micActive;
 
-          slatEl.style.transform = `translate3d(${dx.toFixed(2)}px, 0, 0) scaleX(${scaleX.toFixed(4)})`;
+          const dxStr = Math.abs(dx) < 0.005 ? '0' : dx.toFixed(2);
+          slatEl.style.transform = `translate3d(${dxStr}px, 0, 0) scaleX(${scaleX.toFixed(4)})`;
           slatEl.style.opacity = opacity.toFixed(3);
         }
       }
