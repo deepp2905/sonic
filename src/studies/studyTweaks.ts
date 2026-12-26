@@ -41,9 +41,19 @@ export interface CorridorTweaks {
   bassPunch: number;
   curveIntensity: number;
   bankAmount: number;
+  length: number;
   tileDensity: number;
   tileOpacity: number;
   wireOpacity: number;
+}
+
+export interface CubeTweaks extends CorridorTweaks {
+  width: number;
+  height: number;
+}
+
+export interface CylinderTweaks extends CorridorTweaks {
+  radius: number;
 }
 
 export interface RibbonTweaks {
@@ -60,9 +70,9 @@ export interface AllStudyTweaks {
   membrane: MembraneTweaks;
   horizon: HorizonTweaks;
   sculpture: SculptureTweaks;
-  corridor: CorridorTweaks;
+  corridor: CubeTweaks;
   ribbon: RibbonTweaks;
-  cylinder: CorridorTweaks;
+  cylinder: CylinderTweaks;
 }
 
 export interface SliderTweakSpec<K extends string = string> {
@@ -121,8 +131,11 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
   corridor: {
     speed: 1.0,
     bassPunch: 1.0,
-    curveIntensity: 1.0,
+    curveIntensity: 1.2,
     bankAmount: 1.0,
+    width: 10.6,
+    height: 6.2,
+    length: 4.0,
     tileDensity: 1.0,
     tileOpacity: 1.0,
     wireOpacity: 0.28,
@@ -138,8 +151,10 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
   cylinder: {
     speed: 1.0,
     bassPunch: 1.0,
-    curveIntensity: 1.0,
+    curveIntensity: 2.6,
     bankAmount: 1.0,
+    radius: 5.0,
+    length: 4.0,
     tileDensity: 1.0,
     tileOpacity: 1.0,
     wireOpacity: 0.28,
@@ -158,10 +173,25 @@ export function createDefaultStudyTweaks(): AllStudyTweaks {
   };
 }
 
-const CORRIDOR_TWEAK_SCHEMA: readonly TweakControlSpec<keyof CorridorTweaks>[] = [
+const CUBE_TWEAK_SCHEMA: readonly TweakControlSpec<keyof CubeTweaks>[] = [
+  { kind: 'slider', key: 'curveIntensity', label: 'Curve', min: 0, max: 4.5, step: 0.05, decimals: 2 },
+  { kind: 'slider', key: 'width', label: 'Width', min: 4.0, max: 20.0, step: 0.2, decimals: 1 },
+  { kind: 'slider', key: 'height', label: 'Height', min: 3.0, max: 14.0, step: 0.2, decimals: 1 },
+  { kind: 'slider', key: 'length', label: 'Length', min: 1.5, max: 8.0, step: 0.1, decimals: 1 },
   { kind: 'slider', key: 'speed', label: 'Speed', min: 0.25, max: 2.5, step: 0.05, decimals: 2 },
   { kind: 'slider', key: 'bassPunch', label: 'Bass Punch', min: 0, max: 2.5, step: 0.05, decimals: 2 },
-  { kind: 'slider', key: 'curveIntensity', label: 'Curve', min: 0, max: 2.0, step: 0.05, decimals: 2 },
+  { kind: 'slider', key: 'bankAmount', label: 'Bank', min: 0, max: 2.0, step: 0.05, decimals: 2 },
+  { kind: 'slider', key: 'tileDensity', label: 'Tile Density', min: 0.2, max: 2.0, step: 0.05, decimals: 2 },
+  { kind: 'slider', key: 'tileOpacity', label: 'Tile Opacity', min: 0.1, max: 1.0, step: 0.02, decimals: 2 },
+  { kind: 'slider', key: 'wireOpacity', label: 'Wire Opacity', min: 0.05, max: 0.9, step: 0.02, decimals: 2 },
+];
+
+const CYLINDER_TWEAK_SCHEMA: readonly TweakControlSpec<keyof CylinderTweaks>[] = [
+  { kind: 'slider', key: 'curveIntensity', label: 'Curve', min: 0, max: 4.5, step: 0.05, decimals: 2 },
+  { kind: 'slider', key: 'radius', label: 'Radius', min: 2.0, max: 10.0, step: 0.1, decimals: 1 },
+  { kind: 'slider', key: 'length', label: 'Length', min: 1.5, max: 8.0, step: 0.1, decimals: 1 },
+  { kind: 'slider', key: 'speed', label: 'Speed', min: 0.25, max: 2.5, step: 0.05, decimals: 2 },
+  { kind: 'slider', key: 'bassPunch', label: 'Bass Punch', min: 0, max: 2.5, step: 0.05, decimals: 2 },
   { kind: 'slider', key: 'bankAmount', label: 'Bank', min: 0, max: 2.0, step: 0.05, decimals: 2 },
   { kind: 'slider', key: 'tileDensity', label: 'Tile Density', min: 0.2, max: 2.0, step: 0.05, decimals: 2 },
   { kind: 'slider', key: 'tileOpacity', label: 'Tile Opacity', min: 0.1, max: 1.0, step: 0.02, decimals: 2 },
@@ -201,7 +231,7 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
     { kind: 'slider', key: 'spinSpeed', label: 'Spin Speed', min: 0, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'colorRichness', label: 'Color', min: 0, max: 2.0, step: 0.05, decimals: 2 },
   ],
-  corridor: CORRIDOR_TWEAK_SCHEMA,
+  corridor: CUBE_TWEAK_SCHEMA,
   ribbon: [
     { kind: 'slider', key: 'reactivity', label: 'Reactivity', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'bassPunch', label: 'Bass Punch', min: 0, max: 2.5, step: 0.05, decimals: 2 },
@@ -210,5 +240,5 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
     { kind: 'slider', key: 'flowSpeed', label: 'Flow Speed', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'toggle', key: 'crestNodes', label: 'Crest Nodes' },
   ],
-  cylinder: CORRIDOR_TWEAK_SCHEMA,
+  cylinder: CYLINDER_TWEAK_SCHEMA,
 };

@@ -20,7 +20,13 @@ import {
   type CorridorSample,
 } from './corridorPath';
 import type { CorridorShape } from './studies';
-import { DEFAULT_STUDY_TWEAKS, type CorridorTweaks } from './studyTweaks';
+import {
+  DEFAULT_STUDY_TWEAKS,
+  type CubeTweaks,
+  type CylinderTweaks,
+} from './studyTweaks';
+
+type AnyCorridorTweaks = CubeTweaks | CylinderTweaks;
 
 export interface Study05CorridorProps {
   engine: AudioEngine;
@@ -28,7 +34,7 @@ export interface Study05CorridorProps {
   mode: ColorMode;
   reducedMotion: boolean;
   corridorShape: CorridorShape;
-  tweaks?: CorridorTweaks;
+  tweaks?: AnyCorridorTweaks;
 }
 
 /* ==========================================================================
@@ -49,13 +55,9 @@ const CAMERA_Z = 0.4;
 // Mode A: Rectangular tunnel
 const CUBE_W = 10.6;
 const CUBE_H = 6.2;
-const CUBE_HW = CUBE_W / 2;
-const CUBE_HH = CUBE_H / 2;
 const CUBE_SECTORS = 4;
 
 // Mode B: Elliptical cylindrical bore
-const CYL_RX = 5.4;
-const CYL_RY = 4.2;
 const CYL_RING_SEGMENTS = 64;
 const CYL_SECTORS = 8;
 
@@ -230,7 +232,6 @@ varying float vViewZ;
 ${GLSL_OKLAB}
 
 void main() {
-  if (vAlpha < 0.002) discard;
   float edge = smoothstep(0.0, 0.008, vUv.x) * smoothstep(1.0, 0.992, vUv.x) * smoothstep(0.0, 0.008, vUv.y) * smoothstep(1.0, 0.992, vUv.y);
   float gradSum = vColorT + vUv.x * 0.36 + vUv.y * 0.24;
   float gradT = 1.0 - abs(mod(gradSum, 2.0) - 1.0);
@@ -238,11 +239,10 @@ void main() {
   float sheen = 0.94 + 0.10 * sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159) + u_bass * 0.08;
   col = clamp(col * sheen, 0.0, 1.0);
   float nearFade = smoothstep(0.3, 2.6, vViewZ);
-  float f = u_fogDensity * vViewZ;
-  float fogFade = clamp(exp(-(f * f)), 0.0, 1.0);
-  vec3 fogged = applyExp2Fog(col, u_fogColor, u_fogDensity, vViewZ);
-  float alpha = clamp(vAlpha * u_tileOpacity * edge * nearFade * fogFade, 0.0, 1.0);
-  gl_FragColor = vec4(fogged, alpha);
+  float litMix = clamp(vAlpha * u_tileOpacity * edge * nearFade, 0.0, 1.0);
+  vec3 surfaceCol = mix(u_fogColor, col, litMix);
+  vec3 finalCol = applyExp2Fog(surfaceCol, u_fogColor, u_fogDensity, vViewZ);
+  gl_FragColor = vec4(finalCol, 1.0);
 }
 `;
 
@@ -721,7 +721,10 @@ interface CorridorRig {
     sNow: number,
     path: CorridorPath,
     gridAlpha: Float32Array,
-    gridColorT: Float32Array
+    gridColorT: Float32Array,
+    dimA: number,
+    dimB: number,
+    lengthScale: number
   ) => void;
 }
 
@@ -816,6 +819,7 @@ function createCorridorRig(
       color: new THREE.Color(tokens.ink),
       transparent: true,
       opacity: wireOpacity,
+      depthTest: true,
       depthWrite: false,
     })
   );
@@ -825,8 +829,12 @@ function createCorridorRig(
       vertexShader: CELL_VERT,
       fragmentShader: CELL_FRAG,
       uniforms: createCellUniforms(tokens, isLight),
-      transparent: true,
-      depthWrite: false,
+      transparent: false,
+      depthWrite: true,
+      depthTest: true,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
       side: THREE.DoubleSide,
       fog: false,
     })
@@ -894,30 +902,23 @@ function createCorridorRig(
     cellsMesh.renderOrder = 3;
     group.add(cellsMesh);
 
-    const corners: readonly [number, number][] = [
-      [-CUBE_HW, CUBE_HH],
-      [CUBE_HW, CUBE_HH],
-      [CUBE_HW, -CUBE_HH],
-      [-CUBE_HW, -CUBE_HH],
-    ];
-    // 0: top TL->TR, 1: right TR->BR, 2: bottom BR->BL, 3: left BL->TL
-    const inHW = CUBE_HW * CELL_INSET;
-    const inHH = CUBE_HH * CELL_INSET;
-    const sectorEnds: readonly [number, number, number, number][] = [
-      [-inHW, inHH, inHW, inHH],
-      [inHW, inHH, inHW, -inHH],
-      [inHW, -inHH, -inHW, -inHH],
-      [-inHW, -inHH, -inHW, inHH],
-    ];
-
     const updateGeometry = (
       sNow: number,
       path: CorridorPath,
       gridAlpha: Float32Array,
-      gridColorT: Float32Array
+      gridColorT: Float32Array,
+      dimA: number,
+      dimB: number,
+      lengthScale: number
     ) => {
       const baseBay = Math.floor(sNow / BAY_SPACING);
       trackBayRecycle(baseBay);
+
+      const hw = finiteClamp(dimA, 4.0, 20.0, CUBE_W) * 0.5;
+      const hh = finiteClamp(dimB, 3.0, 14.0, CUBE_H) * 0.5;
+      const lScale = finiteClamp(lengthScale, 0.35, 2.2, 1.0);
+      const inHW = hw * CELL_INSET;
+      const inHH = hh * CELL_INSET;
 
       // 1. 17 rectangular bay rings
       const bayAttr = baysGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -927,17 +928,17 @@ function createCorridorRig(
       let bMax = -Infinity;
 
       for (let i = 0; i < BAY_COUNT; i++) {
-        const d = (baseBay + i) * BAY_SPACING - sNow;
+        const d = ((baseBay + i) * BAY_SPACING - sNow) * lScale;
         if (d < bMin) bMin = d;
         if (d > bMax) bMax = d;
         path.sampleFrame(d, smp);
 
-        const rxw = smp.rx * CUBE_HW;
-        const ryw = smp.ry * CUBE_HW;
-        const rzw = smp.rz * CUBE_HW;
-        const uxh = smp.ux * CUBE_HH;
-        const uyh = smp.uy * CUBE_HH;
-        const uzh = smp.uz * CUBE_HH;
+        const rxw = smp.rx * hw;
+        const ryw = smp.ry * hw;
+        const rzw = smp.rz * hw;
+        const uxh = smp.ux * hh;
+        const uyh = smp.uy * hh;
+        const uzh = smp.uz * hh;
 
         const tlx = smp.px - rxw + uxh, tly = smp.py - ryw + uyh, tlz = smp.pz - rzw + uzh;
         const trx = smp.px + rxw + uxh, try_ = smp.py + ryw + uyh, trz = smp.pz + rzw + uzh;
@@ -962,16 +963,16 @@ function createCorridorRig(
       const sp = solidAttr.array as Float32Array;
       ptr = 0;
       for (let c = 0; c < 4; c++) {
-        const ox = corners[c][0];
-        const oy = corners[c][1];
+        const ox = c === 0 || c === 3 ? -hw : hw;
+        const oy = c === 0 || c === 1 ? hh : -hh;
         for (let s = 0; s < RAIL_SEGMENTS; s++) {
-          const d0 = RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN;
+          const d0 = (RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN) * lScale;
           path.sampleFrame(d0, smp);
           sp[ptr++] = smp.px + smp.rx * ox + smp.ux * oy;
           sp[ptr++] = smp.py + smp.ry * ox + smp.uy * oy;
           sp[ptr++] = smp.pz + smp.rz * ox + smp.uz * oy;
 
-          const d1 = RAIL_D_START + ((s + 1) / RAIL_SEGMENTS) * RAIL_SPAN;
+          const d1 = (RAIL_D_START + ((s + 1) / RAIL_SEGMENTS) * RAIL_SPAN) * lScale;
           path.sampleFrame(d1, smp);
           sp[ptr++] = smp.px + smp.rx * ox + smp.ux * oy;
           sp[ptr++] = smp.py + smp.ry * ox + smp.uy * oy;
@@ -987,22 +988,29 @@ function createCorridorRig(
       const cp = cellPosAttr.array as Float32Array;
       const ca = cellAlphaAttr.array as Float32Array;
       const cc = cellColorTAttr.array as Float32Array;
+      const scaledBaySpacing = BAY_SPACING * lScale;
 
       for (let bi = 0; bi < VISIBLE_BAYS; bi++) {
-        const dBay = (baseBay + bi) * BAY_SPACING - sNow;
+        const dBay = ((baseBay + bi) * BAY_SPACING - sNow) * lScale;
         for (let iz = 0; iz <= CELL_Z_SEGS; iz++) {
-          path.sampleFrame(dBay + (iz / CELL_Z_SEGS) * BAY_SPACING, sliceSamples[iz]);
+          path.sampleFrame(dBay + (iz / CELL_Z_SEGS) * scaledBaySpacing, sliceSamples[iz]);
         }
 
         for (let sec = 0; sec < sectors; sec++) {
           const cellIdx = bi * sectors + sec;
           const alphaVal = gridAlpha[cellIdx] ?? 0;
           const colorVal = gridColorT[cellIdx] ?? 0;
-          const e = sectorEnds[sec];
-          const x0 = e[0];
-          const y0 = e[1];
-          const x1 = e[2];
-          const y1 = e[3];
+          // 0: top TL->TR, 1: right TR->BR, 2: bottom BR->BL, 3: left BL->TL
+          let x0: number, y0: number, x1: number, y1: number;
+          if (sec === 0) {
+            x0 = -inHW; y0 = inHH; x1 = inHW; y1 = inHH;
+          } else if (sec === 1) {
+            x0 = inHW; y0 = inHH; x1 = inHW; y1 = -inHH;
+          } else if (sec === 2) {
+            x0 = inHW; y0 = -inHH; x1 = -inHW; y1 = -inHH;
+          } else {
+            x0 = -inHW; y0 = -inHH; x1 = -inHW; y1 = inHH;
+          }
 
           let vBase = cellIdx * vertsPerCell;
           let pPtr = vBase * 3;
@@ -1085,33 +1093,31 @@ function createCorridorRig(
   cellsMesh.renderOrder = 3;
   group.add(cellsMesh);
 
-  // Precompute elliptical ring trig once
-  const ringOx = new Float32Array(CYL_RING_SEGMENTS);
-  const ringOy = new Float32Array(CYL_RING_SEGMENTS);
+  // Precompute unit-circle ring trig once (scaled dynamically by radius)
+  const ringCos = new Float32Array(CYL_RING_SEGMENTS);
+  const ringSin = new Float32Array(CYL_RING_SEGMENTS);
   for (let s = 0; s < CYL_RING_SEGMENTS; s++) {
     const a = (s / CYL_RING_SEGMENTS) * Math.PI * 2;
-    ringOx[s] = Math.cos(a) * CYL_RX;
-    ringOy[s] = -Math.sin(a) * CYL_RY;
+    ringCos[s] = Math.cos(a);
+    ringSin[s] = -Math.sin(a);
   }
 
-  // Precompute rail offsets and inset curved arc offsets per sector once
-  const railOx = new Float32Array(CYL_SECTORS);
-  const railOy = new Float32Array(CYL_SECTORS);
+  // Precompute unit rail trig and curved arc trig per sector once
+  const railCos = new Float32Array(CYL_SECTORS);
+  const railSin = new Float32Array(CYL_SECTORS);
   const arcPtsPerSector = CELL_CYL_V_SEGS + 1;
-  const arcOx = new Float32Array(CYL_SECTORS * arcPtsPerSector);
-  const arcOy = new Float32Array(CYL_SECTORS * arcPtsPerSector);
-  const inRx = CYL_RX * CELL_INSET;
-  const inRy = CYL_RY * CELL_INSET;
+  const arcCos = new Float32Array(CYL_SECTORS * arcPtsPerSector);
+  const arcSin = new Float32Array(CYL_SECTORS * arcPtsPerSector);
   const sectorStepAngle = (2 * Math.PI) / CYL_SECTORS;
   for (let g = 0; g < CYL_SECTORS; g++) {
     const a0 = g * sectorStepAngle;
-    railOx[g] = Math.cos(a0) * CYL_RX;
-    railOy[g] = -Math.sin(a0) * CYL_RY;
+    railCos[g] = Math.cos(a0);
+    railSin[g] = -Math.sin(a0);
     for (let iv = 0; iv <= CELL_CYL_V_SEGS; iv++) {
       const a = a0 + (iv / CELL_CYL_V_SEGS) * sectorStepAngle;
       const idx = g * arcPtsPerSector + iv;
-      arcOx[idx] = Math.cos(a) * inRx;
-      arcOy[idx] = -Math.sin(a) * inRy;
+      arcCos[idx] = Math.cos(a);
+      arcSin[idx] = -Math.sin(a);
     }
   }
 
@@ -1119,10 +1125,20 @@ function createCorridorRig(
     sNow: number,
     path: CorridorPath,
     gridAlpha: Float32Array,
-    gridColorT: Float32Array
+    gridColorT: Float32Array,
+    dimA: number,
+    _dimB: number,
+    lengthScale: number
   ) => {
     const baseBay = Math.floor(sNow / BAY_SPACING);
     trackBayRecycle(baseBay);
+
+    const rad = finiteClamp(dimA, 2.0, 10.0, 5.0);
+    const rx = rad * 1.08;
+    const ry = rad * 0.84;
+    const inRx = rx * CELL_INSET;
+    const inRy = ry * CELL_INSET;
+    const lScale = finiteClamp(lengthScale, 0.35, 2.2, 1.0);
 
     // 1. 17 elliptical bay rings
     const bayAttr = baysGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -1132,17 +1148,17 @@ function createCorridorRig(
     let bMax = -Infinity;
 
     for (let i = 0; i < BAY_COUNT; i++) {
-      const d = (baseBay + i) * BAY_SPACING - sNow;
+      const d = ((baseBay + i) * BAY_SPACING - sNow) * lScale;
       if (d < bMin) bMin = d;
       if (d > bMax) bMax = d;
       path.sampleFrame(d, smp);
 
       for (let s = 0; s < CYL_RING_SEGMENTS; s++) {
         const sNext = (s + 1) % CYL_RING_SEGMENTS;
-        const ox0 = ringOx[s];
-        const oy0 = ringOy[s];
-        const ox1 = ringOx[sNext];
-        const oy1 = ringOy[sNext];
+        const ox0 = ringCos[s] * rx;
+        const oy0 = ringSin[s] * ry;
+        const ox1 = ringCos[sNext] * rx;
+        const oy1 = ringSin[sNext] * ry;
         bp[ptr++] = smp.px + smp.rx * ox0 + smp.ux * oy0;
         bp[ptr++] = smp.py + smp.ry * ox0 + smp.uy * oy0;
         bp[ptr++] = smp.pz + smp.rz * ox0 + smp.uz * oy0;
@@ -1160,16 +1176,16 @@ function createCorridorRig(
     const sp = solidAttr.array as Float32Array;
     ptr = 0;
     for (let g = 0; g < CYL_SECTORS; g++) {
-      const ox = railOx[g];
-      const oy = railOy[g];
+      const ox = railCos[g] * rx;
+      const oy = railSin[g] * ry;
       for (let s = 0; s < RAIL_SEGMENTS; s++) {
-        const d0 = RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN;
+        const d0 = (RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN) * lScale;
         path.sampleFrame(d0, smp);
         sp[ptr++] = smp.px + smp.rx * ox + smp.ux * oy;
         sp[ptr++] = smp.py + smp.ry * ox + smp.uy * oy;
         sp[ptr++] = smp.pz + smp.rz * ox + smp.uz * oy;
 
-        const d1 = RAIL_D_START + ((s + 1) / RAIL_SEGMENTS) * RAIL_SPAN;
+        const d1 = (RAIL_D_START + ((s + 1) / RAIL_SEGMENTS) * RAIL_SPAN) * lScale;
         path.sampleFrame(d1, smp);
         sp[ptr++] = smp.px + smp.rx * ox + smp.ux * oy;
         sp[ptr++] = smp.py + smp.ry * ox + smp.uy * oy;
@@ -1185,11 +1201,12 @@ function createCorridorRig(
     const cp = cellPosAttr.array as Float32Array;
     const ca = cellAlphaAttr.array as Float32Array;
     const cc = cellColorTAttr.array as Float32Array;
+    const scaledBaySpacing = BAY_SPACING * lScale;
 
     for (let bi = 0; bi < VISIBLE_BAYS; bi++) {
-      const dBay = (baseBay + bi) * BAY_SPACING - sNow;
+      const dBay = ((baseBay + bi) * BAY_SPACING - sNow) * lScale;
       for (let iz = 0; iz <= CELL_Z_SEGS; iz++) {
-        path.sampleFrame(dBay + (iz / CELL_Z_SEGS) * BAY_SPACING, sliceSamples[iz]);
+        path.sampleFrame(dBay + (iz / CELL_Z_SEGS) * scaledBaySpacing, sliceSamples[iz]);
       }
 
       for (let sec = 0; sec < sectors; sec++) {
@@ -1203,8 +1220,8 @@ function createCorridorRig(
         for (let iz = 0; iz <= CELL_Z_SEGS; iz++) {
           const fs = sliceSamples[iz];
           for (let iv = 0; iv <= CELL_CYL_V_SEGS; iv++) {
-            const ox = arcOx[arcBase + iv];
-            const oy = arcOy[arcBase + iv];
+            const ox = arcCos[arcBase + iv] * inRx;
+            const oy = arcSin[arcBase + iv] * inRy;
             cp[pPtr++] = fs.px + fs.rx * ox + fs.ux * oy;
             cp[pPtr++] = fs.py + fs.ry * ox + fs.uy * oy;
             cp[pPtr++] = fs.pz + fs.rz * ox + fs.uz * oy;
@@ -1293,7 +1310,7 @@ export function Study05Corridor({
   const paletteRef = useRef<PaletteId>(paletteId);
   const modeRef = useRef<ColorMode>(mode);
   const reducedMotionRef = useRef<boolean>(reducedMotion);
-  const tweaksRef = useRef<CorridorTweaks>(resolvedTweaks);
+  const tweaksRef = useRef<AnyCorridorTweaks>(resolvedTweaks);
 
   paletteRef.current = paletteId;
   modeRef.current = mode;
@@ -1329,7 +1346,7 @@ export function Study05Corridor({
     scene.fog = new THREE.FogExp2(tokens.bg, FOG_DENSITY);
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 140);
+    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 220);
     camera.position.set(0, 0, CAMERA_Z);
     camera.rotation.set(0, 0, 0);
 
@@ -1366,8 +1383,14 @@ export function Study05Corridor({
 
     const stepper = new FixedTimestepStepper(1 / 60, 4);
     const scrollMomentum = new MomentumScalar(0, 2.2, 28.0);
-    const curvScaleSpring = new DampedSpring(1.0, 5.2, 4.6, 0.0, 3.0);
-    const bankSpring = new DampedSpring(0, 6.0, 5.2, -0.22, 0.22);
+    const curvScaleSpring = new DampedSpring(
+      finiteClamp(tweaksRef.current.curveIntensity, 0, 4.5, 1.0),
+      5.2,
+      4.6,
+      0.0,
+      6.0
+    );
+    const bankSpring = new DampedSpring(0, 6.0, 5.2, -0.28, 0.28);
     const camZSpring = new DampedSpring(CAMERA_Z, 10, 6.8, -0.6, 1.4);
 
     let prevTs = 0;
@@ -1414,7 +1437,7 @@ export function Study05Corridor({
       const t = tweaksRef.current;
       const speedMul = finiteClamp(t.speed, 0.25, 2.5, 1.0);
       const bassMul = finiteClamp(t.bassPunch, 0, 2.5, 1.0);
-      const curveMul = finiteClamp(t.curveIntensity, 0, 2.0, 1.0);
+      const curveMul = finiteClamp(t.curveIntensity, 0, 4.5, 1.0);
       const bankMul = finiteClamp(t.bankAmount, 0, 2.0, 1.0);
       const densityMul = finiteClamp(t.tileDensity, 0.2, 2.0, 1.0);
       const micActive = finiteClamp(1 - frame.micSilenceMix, 0, 1, 1);
@@ -1472,8 +1495,8 @@ export function Study05Corridor({
         // 4. Camera banking tied to curvature at camera position
         const targetBank = finiteClamp(
           -path.cameraCurvatureX * scrollMomentum.velocity * 2.1 * bankMul * micActive,
-          -0.22,
-          0.22,
+          -0.28,
+          0.28,
           0
         );
         bankSpring.step(targetBank, dtSec);
@@ -1521,9 +1544,24 @@ export function Study05Corridor({
       const bankRad = rm ? 0 : bankSpring.interpolated(alpha);
       const camZ = rm ? CAMERA_Z : camZSpring.interpolated(alpha);
 
+      const lengthScale = finiteClamp((t.length ?? 4.0) / 4.0, 0.35, 2.2, 1.0);
+      const dynFogDensity = finiteClamp(FOG_DENSITY / lengthScale, 0.018, 0.075, FOG_DENSITY);
+      const dimA =
+        rig.shape === 'cube'
+          ? finiteClamp((t as CubeTweaks).width ?? CUBE_W, 4.0, 20.0, CUBE_W)
+          : finiteClamp((t as CylinderTweaks).radius ?? 5.0, 2.0, 10.0, 5.0);
+      const dimB =
+        rig.shape === 'cube'
+          ? finiteClamp((t as CubeTweaks).height ?? CUBE_H, 3.0, 14.0, CUBE_H)
+          : 0;
+
       rig.primaryLineMat.opacity = wireOpacity;
       rig.cellMat.uniforms.u_tileOpacity.value = tileOpacity;
       rig.cellMat.uniforms.u_bass.value = finiteClamp(frame.bassPunch * bassMul, 0, 2.5, 0);
+      rig.cellMat.uniforms.u_fogDensity.value = dynFogDensity;
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.density = dynFogDensity;
+      }
 
       if (cellField.sectors !== rig.sectors) {
         cellField.reset(rig.sectors, Math.floor(scrollZ / BAY_SPACING));
@@ -1538,7 +1576,7 @@ export function Study05Corridor({
       camera.rotation.set(0, 0, bankRad);
       camera.updateMatrixWorld();
 
-      rig.updateGeometry(scrollZ, path, cellField.gridAlpha, cellField.gridColorT);
+      rig.updateGeometry(scrollZ, path, cellField.gridAlpha, cellField.gridColorT, dimA, dimB, lengthScale);
 
       renderer.render(scene, camera);
 

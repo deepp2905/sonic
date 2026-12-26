@@ -17,16 +17,13 @@ import type { MotionFrame } from '../motion/MotionLayer';
 import { finiteClamp } from '../motion/SpringPrimitives';
 
 export const PATH_D_MIN = -6.0;
-export const PATH_D_MAX = 86.0;
-export const PATH_SPLINE_SAMPLES = 112;
+export const PATH_D_MAX = 140.0;
+export const PATH_SPLINE_SAMPLES = 160;
 
 const MAX_BENDS = 16;
 const SEED_X = 0x4f1bbcdc;
 const SEED_Y = 0x9e3779b9;
 const SEED_SCHED = 0x7f4a7c15;
-
-const MAX_SLOPE_X = 0.62;
-const MAX_SLOPE_Y = 0.42;
 
 export interface CorridorSample {
   px: number;
@@ -105,8 +102,8 @@ export function seededNoise1D(x: number, seed: number): number {
  * Non-repeating 2-octave irrational-ratio fBm for horizontal curvature.
  */
 function baseCurvX(s: number): number {
-  const n1 = seededNoise1D(s * 0.0155, SEED_X);
-  const n2 = seededNoise1D(s * 0.0155 * 1.6180339 + 13.7, SEED_X ^ 0x51a7c3);
+  const n1 = seededNoise1D(s * 0.0175 + 2.3, SEED_X);
+  const n2 = seededNoise1D(s * 0.0175 * 1.6180339 + 13.7, SEED_X ^ 0x51a7c3);
   return (n1 * 0.72 + n2 * 0.28) * 1.95;
 }
 
@@ -114,8 +111,8 @@ function baseCurvX(s: number): number {
  * Non-repeating 2-octave irrational-ratio fBm for vertical curvature.
  */
 function baseCurvY(s: number): number {
-  const n1 = seededNoise1D(s * 0.0128 + 31.4, SEED_Y);
-  const n2 = seededNoise1D(s * 0.0128 * 2.1731 + 7.3, SEED_Y ^ 0x3c6ef372);
+  const n1 = seededNoise1D(s * 0.0145 + 1.7 + 31.4, SEED_Y);
+  const n2 = seededNoise1D(s * 0.0145 * 2.1731 + 7.3, SEED_Y ^ 0x3c6ef372);
   return (n1 * 0.74 + n2 * 0.26) * 1.85;
 }
 
@@ -195,8 +192,8 @@ export class CorridorPath {
   }
 
   public curvatureAt(s: number, curvScale: number, outXY: Float32Array): void {
-    let cx = baseCurvX(s) * 0.0095;
-    let cy = baseCurvY(s) * 0.0062;
+    let cx = baseCurvX(s) * 0.0135;
+    let cy = baseCurvY(s) * 0.0098;
 
     for (let i = 0; i < MAX_BENDS; i++) {
       const b = this.bends[i];
@@ -208,14 +205,14 @@ export class CorridorPath {
       cy += b.ampY * bump;
     }
 
-    const scale = finiteClamp(curvScale, 0, 2.2, 1.0);
+    const scale = finiteClamp(curvScale, 0, 5.5, 1.0);
     outXY[0] = cx * scale;
     outXY[1] = cy * scale;
   }
 
   /**
    * Re-integrates curvature forward & backward from d = 0 (camera origin)
-   * and populates orthonormal (R, U, T) cross-section frames across [-6, +86].
+   * and populates orthonormal (R, U, T) cross-section frames across [-6, +140].
    */
   public rebuild(sNow: number, curvScale: number): void {
     const n = PATH_SPLINE_SAMPLES;
@@ -223,9 +220,12 @@ export class CorridorPath {
     const zeroFloor = Math.floor(this.zeroIdx);
     const zeroFrac = this.zeroIdx - zeroFloor;
     const c = this.tmpCurv;
+    const effScale = finiteClamp(curvScale, 0, 5.5, 1.0);
+    const maxSlopeX = Math.min(2.2, 0.58 + 0.44 * effScale);
+    const maxSlopeY = Math.min(1.55, 0.40 + 0.30 * effScale);
 
     // Sample curvature right at the camera (d = 0) for banking
-    this.curvatureAt(sNow, curvScale, c);
+    this.curvatureAt(sNow, effScale, c);
     this.cameraCurvatureX = c[0];
     this.cameraCurvatureY = c[1];
     const camKx = c[0];
@@ -234,14 +234,14 @@ export class CorridorPath {
     // Anchor slopes & positions cleanly around d = 0 (pos=(0,0,0), slope=(0,0))
     const iFwdStart = Math.min(n - 1, zeroFloor + 1);
     const dFwdStart = PATH_D_MIN + iFwdStart * h; // >= 0
-    this.curvatureAt(sNow + dFwdStart * 0.5, curvScale, c);
+    this.curvatureAt(sNow + dFwdStart * 0.5, effScale, c);
     const rsX_f0 = 0.5 * (camKx + c[0]) * dFwdStart;
     const rsY_f0 = 0.5 * (camKy + c[1]) * dFwdStart;
     this.rawSlopeX[iFwdStart] = rsX_f0;
     this.rawSlopeY[iFwdStart] = rsY_f0;
 
-    const sx_f0 = MAX_SLOPE_X * Math.tanh(rsX_f0 / MAX_SLOPE_X);
-    const sy_f0 = MAX_SLOPE_Y * Math.tanh(rsY_f0 / MAX_SLOPE_Y);
+    const sx_f0 = maxSlopeX * Math.tanh(rsX_f0 / maxSlopeX);
+    const sy_f0 = maxSlopeY * Math.tanh(rsY_f0 / maxSlopeY);
     this.posX[iFwdStart] = 0.5 * sx_f0 * dFwdStart;
     this.posY[iFwdStart] = 0.5 * sy_f0 * dFwdStart;
     this.posZ[iFwdStart] = -dFwdStart;
@@ -249,7 +249,7 @@ export class CorridorPath {
     // Forward integration (d > 0 receding into fog)
     let prevKx = c[0];
     let prevKy = c[1];
-    this.curvatureAt(sNow + dFwdStart, curvScale, c);
+    this.curvatureAt(sNow + dFwdStart, effScale, c);
     prevKx = c[0];
     prevKy = c[1];
     let prevRawSx = rsX_f0;
@@ -261,11 +261,11 @@ export class CorridorPath {
 
     for (let i = iFwdStart + 1; i < n; i++) {
       const d = PATH_D_MIN + i * h;
-      this.curvatureAt(sNow + d, curvScale, c);
+      this.curvatureAt(sNow + d, effScale, c);
       const rawSx = prevRawSx + 0.5 * (prevKx + c[0]) * h;
       const rawSy = prevRawSy + 0.5 * (prevKy + c[1]) * h;
-      const sx = MAX_SLOPE_X * Math.tanh(rawSx / MAX_SLOPE_X);
-      const sy = MAX_SLOPE_Y * Math.tanh(rawSy / MAX_SLOPE_Y);
+      const sx = maxSlopeX * Math.tanh(rawSx / maxSlopeX);
+      const sy = maxSlopeY * Math.tanh(rawSy / maxSlopeY);
       const px = prevPx + 0.5 * (prevSx + sx) * h;
       const py = prevPy + 0.5 * (prevSy + sy) * h;
 
@@ -288,19 +288,19 @@ export class CorridorPath {
     // Backward integration (d <= 0 behind camera)
     const iBackStart = Math.max(0, zeroFloor);
     const dBackStart = PATH_D_MIN + iBackStart * h; // <= 0
-    this.curvatureAt(sNow + dBackStart * 0.5, curvScale, c);
+    this.curvatureAt(sNow + dBackStart * 0.5, effScale, c);
     const rsX_b0 = 0.5 * (camKx + c[0]) * dBackStart;
     const rsY_b0 = 0.5 * (camKy + c[1]) * dBackStart;
     this.rawSlopeX[iBackStart] = rsX_b0;
     this.rawSlopeY[iBackStart] = rsY_b0;
 
-    const sx_b0 = MAX_SLOPE_X * Math.tanh(rsX_b0 / MAX_SLOPE_X);
-    const sy_b0 = MAX_SLOPE_Y * Math.tanh(rsY_b0 / MAX_SLOPE_Y);
+    const sx_b0 = maxSlopeX * Math.tanh(rsX_b0 / maxSlopeX);
+    const sy_b0 = maxSlopeY * Math.tanh(rsY_b0 / maxSlopeY);
     this.posX[iBackStart] = 0.5 * sx_b0 * dBackStart;
     this.posY[iBackStart] = 0.5 * sy_b0 * dBackStart;
     this.posZ[iBackStart] = -dBackStart;
 
-    this.curvatureAt(sNow + dBackStart, curvScale, c);
+    this.curvatureAt(sNow + dBackStart, effScale, c);
     prevKx = c[0];
     prevKy = c[1];
     prevRawSx = rsX_b0;
@@ -312,11 +312,11 @@ export class CorridorPath {
 
     for (let i = iBackStart - 1; i >= 0; i--) {
       const d = PATH_D_MIN + i * h;
-      this.curvatureAt(sNow + d, curvScale, c);
+      this.curvatureAt(sNow + d, effScale, c);
       const rawSx = prevRawSx - 0.5 * (prevKx + c[0]) * h;
       const rawSy = prevRawSy - 0.5 * (prevKy + c[1]) * h;
-      const sx = MAX_SLOPE_X * Math.tanh(rawSx / MAX_SLOPE_X);
-      const sy = MAX_SLOPE_Y * Math.tanh(rawSy / MAX_SLOPE_Y);
+      const sx = maxSlopeX * Math.tanh(rawSx / maxSlopeX);
+      const sy = maxSlopeY * Math.tanh(rawSy / maxSlopeY);
       const px = prevPx - 0.5 * (prevSx + sx) * h;
       const py = prevPy - 0.5 * (prevSy + sy) * h;
 
@@ -350,8 +350,8 @@ export class CorridorPath {
 
     // Compute orthonormal cross-section frame (R, U) perpendicular to T
     for (let i = 0; i < n; i++) {
-      const sx = MAX_SLOPE_X * Math.tanh(this.rawSlopeX[i] / MAX_SLOPE_X);
-      const sy = MAX_SLOPE_Y * Math.tanh(this.rawSlopeY[i] / MAX_SLOPE_Y);
+      const sx = maxSlopeX * Math.tanh(this.rawSlopeX[i] / maxSlopeX);
+      const sy = maxSlopeY * Math.tanh(this.rawSlopeY[i] / maxSlopeY);
       const invT = 1 / Math.sqrt(sx * sx + sy * sy + 1);
       const tx = sx * invT;
       const ty = sy * invT;
