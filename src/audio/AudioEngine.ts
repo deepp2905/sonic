@@ -112,6 +112,7 @@ export class AudioEngine {
   // Analyser scratch buffers (allocated once)
   private freqBins: Uint8Array<ArrayBuffer> | null = null;
   private timeBins: Uint8Array<ArrayBuffer> | null = null;
+  private prevFreqBins: Float32Array | null = null;
 
   // State & tuning (Default: DEMO, already playing silent-safe 125 BPM Deep Minimal House)
   private source: AudioSourceType = 'demo';
@@ -127,6 +128,19 @@ export class AudioEngine {
   private demoStartMs = performance.now();
   private lastTickMs = performance.now();
   private rafId: number | null = null;
+
+  // Adaptive per-band AGC / noise-floor & spectral-flux trackers
+  private peakSub = 0.35;
+  private peakKick = 0.35;
+  private peakMid = 0.35;
+  private peakAir = 0.35;
+  private peakSpec = 0.35;
+  private floorSub = 0;
+  private floorKick = 0;
+  private floorMid = 0;
+  private floorAir = 0;
+  private avgBeatFlux = 0.015;
+  private beatPulse = 0;
 
   private readonly frameListeners = new Set<FrameListener>();
   private readonly stateListeners = new Set<StateListener>();
@@ -193,13 +207,14 @@ export class AudioEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
       this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 2048;
-      this.analyser.smoothingTimeConstant = 0.22;
-      this.analyser.minDecibels = -88;
-      this.analyser.maxDecibels = -12;
+      this.analyser.fftSize = 4096;
+      this.analyser.smoothingTimeConstant = 0.14;
+      this.analyser.minDecibels = -92;
+      this.analyser.maxDecibels = -10;
 
       this.freqBins = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
       this.timeBins = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
+      this.prevFreqBins = new Float32Array(this.analyser.frequencyBinCount);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -237,6 +252,24 @@ export class AudioEngine {
     }
   }
 
+  private resetAdaptiveTrackers(): void {
+    this.peakSub = 0.35;
+    this.peakKick = 0.35;
+    this.peakMid = 0.35;
+    this.peakAir = 0.35;
+    this.peakSpec = 0.35;
+    this.floorSub = 0;
+    this.floorKick = 0;
+    this.floorMid = 0;
+    this.floorAir = 0;
+    this.avgBeatFlux = 0.015;
+    this.beatPulse = 0;
+    this.prevRawKick = 0;
+    if (this.prevFreqBins) {
+      this.prevFreqBins.fill(0);
+    }
+  }
+
   private stopActiveInputs(): void {
     if (this.synth) {
       this.synth.stop();
@@ -253,6 +286,7 @@ export class AudioEngine {
 
     this.error = null;
     this.stopActiveInputs();
+    this.resetAdaptiveTrackers();
 
     if (nextSource === 'demo') {
       this.source = 'demo';
@@ -548,6 +582,10 @@ export class AudioEngine {
     let rawMid = 0;
     let rawAir = 0;
     let beatPhase = this.frame.beatPhase;
+    let scaledSub = 0;
+    let scaledKick = 0;
+    let scaledMid = 0;
+    let scaledAir = 0;
 
     const useLiveAnalyser =
       (this.source === 'device' ||
@@ -594,6 +632,11 @@ export class AudioEngine {
       const ghostTick = step16 % 2 === 1 ? Math.exp(-stepPhase * 9.8) * 0.26 : 0;
       rawAir = clamp((offbeatHat * 0.72 + ghostTick + 0.05) * macroArc, 0, 1);
 
+      scaledSub = clamp(rawSub * sensitivity, 0, 1);
+      scaledKick = clamp(rawKick * sensitivity, 0, 1);
+      scaledMid = clamp(rawMid * sensitivity, 0, 1);
+      scaledAir = clamp(rawAir * sensitivity, 0, 1);
+
       const spec = this.frame.spectrum;
       for (let i = 0; i < SPECTRUM_BINS; i++) {
         const u = i / (SPECTRUM_BINS - 1);
@@ -623,32 +666,156 @@ export class AudioEngine {
         const airWave = Math.sin(x * 27 + basePhase * 5.4) * rawAir * 0.11;
         wave[i] = clamp(subWave + kickWave + midWave + airWave, -1, 1);
       }
+
+      // Silent demo kick onset detector with 125ms refractory period
+      const kickFlux = scaledKick - this.prevRawKick;
+      this.prevRawKick = scaledKick;
+      const refractoryPassed = now - this.lastOnsetMs > 125;
+      if (refractoryPassed && scaledKick > 0.42 && kickFlux > 0.06) {
+        this.frame.onset = 1.0;
+        this.beatPulse = 1.0;
+        this.lastOnsetMs = now;
+      } else {
+        this.frame.onset *= Math.exp(-dtMs / 115);
+        this.beatPulse *= Math.exp(-dtMs / 160);
+        if (this.frame.onset < 0.002) this.frame.onset = 0;
+        if (this.beatPulse < 0.002) this.beatPulse = 0;
+      }
     } else if (this.analyser && this.freqBins && this.timeBins && this.ctx) {
       this.analyser.getByteFrequencyData(this.freqBins);
       this.analyser.getByteTimeDomainData(this.timeBins);
 
       const nyquist = this.ctx.sampleRate / 2;
       const hzPerBin = nyquist / this.freqBins.length;
+      const isMic = this.source === 'mic';
 
-      rawSub = readBandEnergy(this.freqBins, 20, 60, hzPerBin);
-      rawKick = readBandEnergy(this.freqBins, 60, 120, hzPerBin);
-      rawMid = readBandEnergy(this.freqBins, 250, 2000, hzPerBin);
-      rawAir = readBandEnergy(this.freqBins, 6000, 14000, hzPerBin);
+      // Zero dead zones & beat-first band weighting
+      rawSub = readBandEnergy(this.freqBins, 20, 85, hzPerBin);
+      rawKick =
+        0.55 * readBandEnergy(this.freqBins, 45, 130, hzPerBin) +
+        0.45 * readBandEnergy(this.freqBins, 115, 190, hzPerBin);
+
+      if (isMic) {
+        const lowMid = readBandEnergy(this.freqBins, 190, 550, hzPerBin);
+        const vocalFormant = readBandEnergy(this.freqBins, 550, 1900, hzPerBin) * 0.68;
+        const upperMid = readBandEnergy(this.freqBins, 1900, 2600, hzPerBin);
+        rawMid = lowMid * 0.5 + vocalFormant * 0.3 + upperMid * 0.2;
+      } else {
+        rawMid = readBandEnergy(this.freqBins, 190, 2600, hzPerBin);
+      }
+
+      rawAir =
+        0.5 * readBandEnergy(this.freqBins, 2600, 6500, hzPerBin) +
+        0.5 * readBandEnergy(this.freqBins, 6500, 15500, hzPerBin);
+
+      // Gentle microphone capsule EQ tilt compensation before AGC
+      if (isMic) {
+        rawSub = clamp(rawSub * 1.65, 0, 1);
+        rawKick = clamp(rawKick * 1.5, 0, 1);
+        rawMid = clamp(rawMid * 0.8, 0, 1);
+        rawAir = clamp(rawAir * 1.4, 0, 1);
+      }
 
       if (this.source === 'demo' && this.synth) {
         beatPhase = this.synth.getBeatPhase();
+        scaledSub = clamp(rawSub * sensitivity, 0, 1);
+        scaledKick = clamp(rawKick * sensitivity, 0, 1);
+        scaledMid = clamp(rawMid * sensitivity, 0, 1);
+        scaledAir = clamp(rawAir * sensitivity, 0, 1);
       } else {
         const elapsedSec = (now - this.demoStartMs) / 1000;
         beatPhase = (elapsedSec * (bpm / 60)) % 1;
+
+        // Adaptive per-band AGC / noise-floor normalization for live device & mic audio
+        const subNorm = this.updateAdaptiveBand(rawSub, dtMs, 'sub');
+        const kickNorm = this.updateAdaptiveBand(rawKick, dtMs, 'kick');
+        const midNorm = this.updateAdaptiveBand(rawMid, dtMs, 'mid');
+        const airNorm = this.updateAdaptiveBand(rawAir, dtMs, 'air');
+
+        scaledSub = clamp(Math.pow(subNorm, 0.82) * sensitivity, 0, 1);
+        scaledKick = clamp(Math.pow(kickNorm, 0.82) * sensitivity, 0, 1);
+        scaledMid = clamp(midNorm * sensitivity, 0, 1);
+        scaledAir = clamp(airNorm * sensitivity, 0, 1);
       }
 
+      // Multi-band half-wave rectified positive spectral flux beat detector
+      let lowFlux = 0;
+      let lowCount = 0;
+      let percFlux = 0;
+      let percCount = 0;
+      const lowStart = Math.max(0, Math.floor(35 / hzPerBin));
+      const lowEnd = Math.min(this.freqBins.length - 1, Math.ceil(220 / hzPerBin));
+      const percStart = Math.max(0, Math.floor(2200 / hzPerBin));
+      const percEnd = Math.min(this.freqBins.length - 1, Math.ceil(11000 / hzPerBin));
+
+      if (this.prevFreqBins) {
+        for (let i = 0; i < this.freqBins.length; i++) {
+          const curr = this.freqBins[i] / 255;
+          const diff = curr - this.prevFreqBins[i];
+          this.prevFreqBins[i] = curr;
+          if (diff > 0) {
+            if (i >= lowStart && i <= lowEnd) {
+              lowFlux += diff;
+            } else if (i >= percStart && i <= percEnd) {
+              percFlux += diff;
+            }
+          }
+        }
+        lowCount = Math.max(1, lowEnd - lowStart + 1);
+        percCount = Math.max(1, percEnd - percStart + 1);
+        lowFlux /= lowCount;
+        percFlux /= percCount;
+      }
+
+      const beatFlux = lowFlux * 0.72 + percFlux * 0.28;
+      const fluxAlpha = 1 - Math.exp(-dtMs / 420);
+      this.avgBeatFlux += (beatFlux - this.avgBeatFlux) * fluxAlpha;
+
+      const refractoryPassed = now - this.lastOnsetMs > 125;
+      const onsetThreshold = Math.max(0.016, this.avgBeatFlux * 1.38);
+      if (refractoryPassed && beatFlux > onsetThreshold && (scaledKick > 0.14 || scaledAir > 0.16)) {
+        this.frame.onset = 1.0;
+        this.beatPulse = 1.0;
+        this.lastOnsetMs = now;
+        // Crisp physical kick impulse when low-band flux triggers
+        if (lowFlux * 0.72 >= percFlux * 0.28 * 0.85) {
+          scaledKick = clamp(scaledKick + 0.26, 0, 1);
+        }
+      } else {
+        this.frame.onset *= Math.exp(-dtMs / 115);
+        this.beatPulse *= Math.exp(-dtMs / 160);
+        if (this.frame.onset < 0.002) this.frame.onset = 0;
+        if (this.beatPulse < 0.002) this.beatPulse = 0;
+      }
+      this.prevRawKick = scaledKick;
+
+      // Rolling spectrum peak tracker with perceptual pink-noise tilt
       const spec = this.frame.spectrum;
       const minLog = Math.log(24);
       const maxLog = Math.log(Math.min(16000, nyquist));
+      let frameMaxBin = 0;
       for (let i = 0; i < SPECTRUM_BINS; i++) {
+        const u = i / (SPECTRUM_BINS - 1);
         const f0 = Math.exp(minLog + ((maxLog - minLog) * i) / SPECTRUM_BINS);
         const f1 = Math.exp(minLog + ((maxLog - minLog) * (i + 1)) / SPECTRUM_BINS);
-        const rawBin = clamp(readBandEnergy(this.freqBins, f0, f1, hzPerBin) * sensitivity, 0, 1);
+        const tilt = (1.0 + u * 0.55) * (isMic && u < 0.28 ? 1.35 : 1.0);
+        const tiltedBin = readBandEnergy(this.freqBins, f0, f1, hzPerBin) * tilt;
+        if (tiltedBin > frameMaxBin) frameMaxBin = tiltedBin;
+      }
+
+      const specPeakTau = frameMaxBin > this.peakSpec ? 120 : 3500;
+      this.peakSpec += (frameMaxBin - this.peakSpec) * (1 - Math.exp(-dtMs / specPeakTau));
+      if (this.peakSpec < 0.26) this.peakSpec = 0.26;
+
+      for (let i = 0; i < SPECTRUM_BINS; i++) {
+        const u = i / (SPECTRUM_BINS - 1);
+        const f0 = Math.exp(minLog + ((maxLog - minLog) * i) / SPECTRUM_BINS);
+        const f1 = Math.exp(minLog + ((maxLog - minLog) * (i + 1)) / SPECTRUM_BINS);
+        const tilt = (1.0 + u * 0.55) * (isMic && u < 0.28 ? 1.35 : 1.0);
+        const tiltedBin = readBandEnergy(this.freqBins, f0, f1, hzPerBin) * tilt;
+        const normalizedBin =
+          this.source === 'demo' ? tiltedBin : tiltedBin / this.peakSpec;
+        const rawBin = clamp(normalizedBin * sensitivity, 0, 1);
         spec[i] = smoothAsymmetric(spec[i], rawBin, dtMs, attackMs, releaseMs);
       }
 
@@ -657,23 +824,6 @@ export class AudioEngine {
       for (let i = 0; i < WAVEFORM_SAMPLES; i++) {
         wave[i] = (this.timeBins[i * stride] - 128) / 128;
       }
-    }
-
-    const scaledSub = clamp(rawSub * sensitivity, 0, 1);
-    const scaledKick = clamp(rawKick * sensitivity, 0, 1);
-    const scaledMid = clamp(rawMid * sensitivity, 0, 1);
-    const scaledAir = clamp(rawAir * sensitivity, 0, 1);
-
-    // Kick onset detector with 150ms refractory period
-    const kickFlux = scaledKick - this.prevRawKick;
-    this.prevRawKick = scaledKick;
-    const refractoryPassed = now - this.lastOnsetMs > 150;
-    if (refractoryPassed && scaledKick > 0.42 && kickFlux > 0.08) {
-      this.frame.onset = 1.0;
-      this.lastOnsetMs = now;
-    } else {
-      this.frame.onset *= Math.exp(-dtMs / 115);
-      if (this.frame.onset < 0.002) this.frame.onset = 0;
     }
 
     // Asymmetric attack/release smoothing
@@ -701,11 +851,60 @@ export class AudioEngine {
     );
 
     const instantEnergy =
-      scaledSub * 0.3 + scaledKick * 0.32 + scaledMid * 0.24 + scaledAir * 0.14;
+      scaledSub * 0.3 + scaledKick * 0.34 + scaledMid * 0.2 + scaledAir * 0.16;
     const energyAlpha = 1 - Math.exp(-dtMs / 2400);
     this.frame.energy += (instantEnergy - this.frame.energy) * energyAlpha;
 
     this.frame.beatPhase = beatPhase;
+  }
+
+  private updateAdaptiveBand(
+    raw: number,
+    dtMs: number,
+    band: 'sub' | 'kick' | 'mid' | 'air'
+  ): number {
+    let peak =
+      band === 'sub'
+        ? this.peakSub
+        : band === 'kick'
+          ? this.peakKick
+          : band === 'mid'
+            ? this.peakMid
+            : this.peakAir;
+    let floor =
+      band === 'sub'
+        ? this.floorSub
+        : band === 'kick'
+          ? this.floorKick
+          : band === 'mid'
+            ? this.floorMid
+            : this.floorAir;
+
+    const peakTau = raw > peak ? 90 : 3800;
+    peak += (raw - peak) * (1 - Math.exp(-dtMs / peakTau));
+    if (peak < 0.18) peak = 0.18;
+
+    const floorTau = raw < floor ? 250 : 5000;
+    floor += (raw - floor) * (1 - Math.exp(-dtMs / floorTau));
+    if (floor > 0.35) floor = 0.35;
+    if (floor < 0) floor = 0;
+
+    if (band === 'sub') {
+      this.peakSub = peak;
+      this.floorSub = floor;
+    } else if (band === 'kick') {
+      this.peakKick = peak;
+      this.floorKick = floor;
+    } else if (band === 'mid') {
+      this.peakMid = peak;
+      this.floorMid = floor;
+    } else {
+      this.peakAir = peak;
+      this.floorAir = floor;
+    }
+
+    const base = floor * 0.55;
+    return clamp((raw - base) / Math.max(0.2, peak - base), 0, 1);
   }
 }
 
