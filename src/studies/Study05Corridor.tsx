@@ -70,7 +70,21 @@ const CELL_INSET = 1.0;
 // World-anchored cell field pool sizes
 const MAX_CELL_ENTRIES = 96;
 const MAX_CELL_RUNNERS = 10;
-const MAX_ALPHA_STEP_DELTA = 0.16;
+const MAX_ALPHA_STEP_DELTA = 0.34;
+
+/**
+ * Forward pace within one beat: surges on the beat, settles before the next.
+ * Averages 1 across the beat, so a base speed of one bay per beat covers exactly one bay.
+ */
+const SURGE_DECAY = 4;
+const SURGE_BASE = 0.3;
+function beatSurge(phase: number): number {
+  const burst = (SURGE_DECAY * Math.exp(-SURGE_DECAY * phase)) / (1 - Math.exp(-SURGE_DECAY));
+  return SURGE_BASE + (1 - SURGE_BASE) * burst;
+}
+
+/** Share of tile brightness that comes and goes with the kick. */
+const TILE_KICK_SHARE = 0.55;
 
 interface Study05Telemetry {
   shape: CorridorShape;
@@ -223,6 +237,7 @@ uniform float u_fogDensity;
 uniform float u_isLight;
 uniform float u_tileOpacity;
 uniform float u_bass;
+uniform float u_kickLight;
 
 varying vec2 vUv;
 varying float vAlpha;
@@ -239,7 +254,7 @@ void main() {
   float sheen = 0.94 + 0.10 * sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159) + u_bass * 0.08;
   col = clamp(col * sheen, 0.0, 1.0);
   float nearFade = smoothstep(0.3, 2.6, vViewZ);
-  float litMix = clamp(vAlpha * u_tileOpacity * edge * nearFade, 0.0, 1.0);
+  float litMix = clamp(vAlpha * u_tileOpacity * u_kickLight * edge * nearFade, 0.0, 1.0);
   vec3 surfaceCol = mix(u_fogColor, col, litMix);
   vec3 finalCol = applyExp2Fog(surfaceCol, u_fogColor, u_fogDensity, vViewZ);
   gl_FragColor = vec4(finalCol, 1.0);
@@ -569,10 +584,10 @@ class CorridorCellField {
     this.silenceTimer += dtSec;
 
     const beatWrap = this.prevBeatPhase > 0.72 && frame.beatPhase < 0.28;
-    const kickEdge =
-      frame.kickPulse > 0.42 && this.prevKickPulse <= 0.42 && frame.beatConfidence < 0.45;
+    const kickEdge = frame.kickPulse > 0.2 && this.prevKickPulse <= 0.2;
     const bassEdge = frame.bassPunch > 0.45 && this.prevBassPunch <= 0.45;
-    const beatTriggered = (beatWrap || kickEdge) && this.timeSinceTrigger >= 0.30;
+    // Follow heard kicks; fall back to the predicted beat only when there are none
+    const beatTriggered = (frame.kickPresence > 0.3 ? kickEdge : beatWrap) && this.timeSinceTrigger >= 0.30;
     const bassBurstTriggered = bassEdge && bassMul > 0.05 && this.timeSinceTrigger >= 0.14;
 
     this.prevBeatPhase = frame.beatPhase;
@@ -628,7 +643,7 @@ class CorridorCellField {
         let launched = 0;
 
         for (let c = 0; c < count; c++) {
-          const bayOffset = 2 + Math.floor(this.rand() * 4); // baseBay + 2 .. baseBay + 5
+          const bayOffset = 1 + Math.floor(this.rand() * 3); // near enough to see: baseBay + 1 .. + 3
           const bay = baseBay + bayOffset;
           const sector = Math.floor(this.rand() * sectors);
           const colorT = (this.baseColorT + c * 0.11) % 1;
@@ -639,7 +654,7 @@ class CorridorCellField {
             alphaBase,
             colorT,
             holdSec,
-            0.08,
+            0.03,
             0.62,
             sectors
           );
@@ -739,6 +754,7 @@ function createCellUniforms(tokens: PaletteModeTokens, isLight: boolean) {
     u_isLight: { value: isLight ? 1 : 0 },
     u_tileOpacity: { value: 1.0 },
     u_bass: { value: 0.0 },
+    u_kickLight: { value: 1.0 },
   };
 }
 
@@ -1461,9 +1477,9 @@ export function Study05Corridor({
         if (isSilent) {
           targetSpeed = 2.35;
         } else {
-          const grooveSpeed =
-            (frame.bpm / 125) * 6.8 * (0.85 + frame.energy * 0.42) +
-            (frame.bassPunch * 2.8 + frame.kickPulse * 1.4) * bassMul;
+          // One bay per beat, surging on the beat while there is a kick to follow
+          const surge = 1 + (beatSurge(frame.beatPhase) - 1) * frame.kickPresence * Math.min(1, bassMul);
+          const grooveSpeed = BAY_SPACING * (frame.bpm / 60) * surge;
           targetSpeed = 2.35 * frame.calmIdle + grooveSpeed * (1 - frame.calmIdle);
           targetSpeed = targetSpeed * (1 - frame.breakdownMix) + 3.0 * frame.breakdownMix;
           targetSpeed += frame.buildMix * (1.4 + frame.sceneTension * 1.6);
@@ -1472,7 +1488,9 @@ export function Study05Corridor({
         targetSpeed *= speedMul;
         if (targetSpeed < 1.5 * speedMul) targetSpeed = 1.5 * speedMul;
         targetSpeed *= micActive;
-        scrollMomentum.step(targetSpeed, dtSec, 2.2);
+        // Respond fast enough to feel each surge while kicks are present, glide otherwise
+        const response = 2.2 + 26 * frame.kickPresence * (1 - frame.calmIdle);
+        scrollMomentum.step(targetSpeed, dtSec, response);
 
         // 2. Curvature scale (straightens completely to 0 in mic silence)
         let targetCurv = isSilent
@@ -1558,6 +1576,9 @@ export function Study05Corridor({
       rig.primaryLineMat.opacity = wireOpacity;
       rig.cellMat.uniforms.u_tileOpacity.value = tileOpacity;
       rig.cellMat.uniforms.u_bass.value = finiteClamp(frame.bassPunch * bassMul, 0, 2.5, 0);
+      // Lit tiles flash together on the kick; steady when there is no kick or motion is reduced
+      const kickShare = rm ? 0 : TILE_KICK_SHARE * frame.kickPresence * Math.min(1, bassMul);
+      rig.cellMat.uniforms.u_kickLight.value = 1 - kickShare * (1 - frame.flashPulse);
       rig.cellMat.uniforms.u_fogDensity.value = dynFogDensity;
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.density = dynFogDensity;

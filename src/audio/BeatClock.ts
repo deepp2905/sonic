@@ -8,10 +8,13 @@
  * - Phase-Locked Loop (PLL) predicting upcoming beat timestamps & beat phase
  * - Breakdown tempo hold: preserves locked BPM & predicted phase when kicks pause
  * - Smooth tempo-jump phase blending (never jumps phase on tempo shift)
+ * - Rhythm assist: when kicks alone are unclear (quiet rooms, laptop mics, syncopated drums),
+ *   follows the repeat of the whole drum pattern from RhythmTracker across 82–180 BPM
  * - Tap Tempo, Resync (downbeat 0.0), and Latency Offset (-120ms to +120ms)
  */
 
 import type { SignalFeatures, SignalSourceType } from './SignalAnalyzer';
+import { RHYTHM_MAX_BPM, RHYTHM_MIN_BPM, RhythmTracker } from './RhythmTracker';
 import { shortestPhaseDelta, wrapPhase01 } from '../motion/SpringPrimitives';
 
 export interface BeatClockState {
@@ -36,15 +39,27 @@ export interface BeatClockState {
   snareOnset: number;
   /** Discrete hi-hat onset impulse this frame (0 or 1) */
   hatOnset: number;
+  /** Predicted beat while the rhythm assist is keeping time and no kick was heard for it (0 or 1) */
+  assistedBeat: number;
   /** Smoothed kicks-per-second rate relative to locked tempo (0..1.5) */
   kickRate: number;
   /** Latency offset in ms (-120..+120) */
   latencyOffsetMs: number;
 }
 
+/** Kick-interval histogram range */
 const MIN_BPM = 90;
 const MAX_BPM = 165;
 const BPM_BINS = MAX_BPM - MIN_BPM + 1; // 76 integer BPM bins (90..165)
+/** Rhythm strength needed to take over from unclear kicks, and to keep going once it has */
+const ASSIST_START = 0.24;
+const ASSIST_KEEP = 0.13;
+/** Estimates (0.5 s apart) that must agree before the assist starts, or changes tempo */
+const ASSIST_START_VOTES = 2;
+const ASSIST_CHANGE_VOTES = 4;
+const ASSIST_MAX_KICK_CONFIDENCE = 0.6;
+const ASSIST_GIVE_UP = 6;
+const KICK_GRID_WINDOW_MS = 65;
 const MAX_ONSETS = 28;
 const MAX_TAPS = 6;
 const TAP_RESET_MS = 2200;
@@ -81,6 +96,17 @@ export class BeatClock {
   private candidateBpm = 125;
   private candidateVotes = 0;
 
+  // Consecutive kicks landing at the same wrong phase (locked to the wrong part of the beat)
+  private offPhaseVotes = 0;
+  private lastOffPhaseErr = 0;
+
+  // Rhythm assist
+  private readonly rhythm = new RhythmTracker();
+  private assisted = false;
+  private assistVotes = 0;
+  private assistCandidate = 0;
+  private assistMisses = 0;
+
   // Pre-allocated histogram buffer (zero per-frame GC)
   private readonly bpmHistogram = new Float32Array(BPM_BINS);
 
@@ -100,6 +126,7 @@ export class BeatClock {
     kickOnset: 0,
     snareOnset: 0,
     hatOnset: 0,
+    assistedBeat: 0,
     kickRate: 0,
     latencyOffsetMs: 0,
   };
@@ -112,7 +139,7 @@ export class BeatClock {
   }
 
   public setManualBpm(bpm: number): void {
-    const next = clamp(bpm, MIN_BPM, MAX_BPM);
+    const next = clamp(bpm, RHYTHM_MIN_BPM, RHYTHM_MAX_BPM);
     this.bpm = next;
     this.targetBpm = next;
     this.candidateBpm = next;
@@ -152,7 +179,7 @@ export class BeatClock {
         }
       }
       if (count > 0) {
-        const estBpm = clamp(60000 / (sum / count), MIN_BPM, MAX_BPM);
+        const estBpm = clamp(60000 / (sum / count), RHYTHM_MIN_BPM, RHYTHM_MAX_BPM);
         this.blendTempoTo(estBpm, this.phase);
         this.bpm = estBpm;
         this.targetBpm = estBpm;
@@ -193,6 +220,7 @@ export class BeatClock {
     this.peakKickEnergy = Math.max(0.12, this.peakKickEnergy * 0.5);
     this.avgSnareFlux = 0.04;
     this.avgHatFlux = 0.04;
+    this.resetAssist();
     this.ambiguousTempo = false;
     this.holdingTempo = true;
     this.confidence = Math.min(this.confidence, 0.55);
@@ -206,16 +234,82 @@ export class BeatClock {
     this.candidateVotes = 0;
     this.peakKickFlux = Math.max(0.14, this.peakKickFlux * 0.45);
     this.peakKickEnergy = Math.max(0.12, this.peakKickEnergy * 0.45);
+    this.resetAssist();
     this.ambiguousTempo = false;
     this.holdingTempo = true;
     this.confidence *= 0.45;
+  }
+
+  private resetAssist(): void {
+    this.rhythm.reset();
+    this.assisted = false;
+    this.assistVotes = 0;
+    this.assistMisses = 0;
+  }
+
+  /** Let the whole drum pattern keep time when kicks alone cannot. */
+  private updateAssist(): void {
+    const { strength } = this.rhythm.estimate;
+    let { bpm, phase } = this.rhythm.estimate;
+    if (this.assisted) {
+      // Half and double time are the same groove: stay in the octave the visuals already follow
+      const ratio = bpm / this.targetBpm;
+      if (Math.abs(ratio - 0.5) < 0.02) {
+        bpm *= 2;
+        phase = wrapPhase01(phase * 2);
+      } else if (Math.abs(ratio - 2) < 0.08) {
+        bpm *= 0.5;
+        phase *= 0.5;
+        if (Math.abs(shortestPhaseDelta(this.phase, phase)) > 0.25) phase = wrapPhase01(phase + 0.5);
+      }
+    }
+    if (!this.assisted) {
+      const wanted = strength >= ASSIST_START && this.confidence < ASSIST_MAX_KICK_CONFIDENCE;
+      const agrees = Math.abs(bpm - this.assistCandidate) < 3;
+      this.assistCandidate = bpm;
+      this.assistVotes = !wanted ? 0 : agrees ? this.assistVotes + 1 : 1;
+      if (this.assistVotes < ASSIST_START_VOTES) return;
+      this.assistVotes = 0;
+      this.assisted = true;
+      this.assistMisses = 0;
+      this.blendTempoTo(bpm, phase);
+    } else if (
+      strength < ASSIST_KEEP ||
+      (strength < ASSIST_START && Math.abs(bpm - this.targetBpm) > 4)
+    ) {
+      // Pattern thinned out, or a weak guess at another tempo: coast on the last tempo for ~3 s, then hand back to the kicks
+      this.confidence *= 0.9;
+      if (++this.assistMisses >= ASSIST_GIVE_UP) {
+        this.assisted = false;
+        this.assistVotes = 0;
+        this.onsetHistory.length = 0;
+      }
+      return;
+    } else {
+      this.assistMisses = 0;
+      if (Math.abs(bpm - this.targetBpm) > 4) {
+        this.assistVotes = Math.abs(bpm - this.assistCandidate) < 3 ? this.assistVotes + 1 : 1;
+        this.assistCandidate = bpm;
+        if (this.assistVotes < ASSIST_CHANGE_VOTES) return;
+        this.assistVotes = 0;
+        this.blendTempoTo(bpm, phase);
+      } else {
+        this.assistVotes = 0;
+        this.targetBpm += (bpm - this.targetBpm) * 0.35;
+        const err = shortestPhaseDelta(this.phase, phase);
+        if (Math.abs(err) > 0.2) this.blendTempoTo(this.targetBpm, phase);
+        else this.phase = wrapPhase01(this.phase + err * 0.35);
+      }
+    }
+    this.confidence += (clamp(strength * 2.2, 0, 0.92) - this.confidence) * 0.5;
+    this.ambiguousTempo = false;
   }
 
   /**
    * Blend tempo smoothly while absorbing any phase difference via shortest circular angle.
    */
   private blendTempoTo(nextBpm: number, targetPhase: number): void {
-    this.targetBpm = clamp(nextBpm, MIN_BPM, MAX_BPM);
+    this.targetBpm = clamp(nextBpm, RHYTHM_MIN_BPM, RHYTHM_MAX_BPM);
     const oldDisplayPhase = wrapPhase01(this.phase + this.phaseBlendOffset);
     const delta = shortestPhaseDelta(targetPhase, oldDisplayPhase);
     this.phaseBlendOffset = clamp(delta, -0.5, 0.5);
@@ -241,6 +335,7 @@ export class BeatClock {
     s.kickOnset = 0;
     s.snareOnset = 0;
     s.hatOnset = 0;
+    s.assistedBeat = 0;
 
     // ------------------------------------------------------------------
     // Silent Demo Mode: lock cleanly to deterministic demo synth grid
@@ -277,7 +372,7 @@ export class BeatClock {
     // ------------------------------------------------------------------
     // Live DSP Mode (Demo Audible Synth / Device / Mic)
     // ------------------------------------------------------------------
-    const beatPeriodMs = 60000 / Math.max(MIN_BPM, this.bpm);
+    const beatPeriodMs = 60000 / Math.max(RHYTHM_MIN_BPM, this.bpm);
 
     // 1. Advance continuous predicted oscillator
     const prevPhase = this.phase;
@@ -285,6 +380,9 @@ export class BeatClock {
     this.phase = wrapPhase01(this.phase + dtSec * (this.bpm / 60));
     if (this.phase < prevPhase) {
       this.beatIndex++;
+      if (this.assisted && this.assistMisses === 0 && nowMs - this.lastKickOnsetMs > beatPeriodMs * 0.3) {
+        s.assistedBeat = 1;
+      }
     }
 
     // Decay smooth phase blend offset (~420ms time constant — zero jarring jump)
@@ -313,6 +411,13 @@ export class BeatClock {
       this.peakKickEnergy = Math.max(0.12, this.peakKickEnergy + (kEnergy - this.peakKickEnergy) * peAlpha);
     }
 
+    const freshRhythm = this.rhythm.push(
+      safeDtMs,
+      isAudible ? kFlux : 0,
+      isAudible ? snFlux : 0,
+      isAudible ? htFlux : 0
+    );
+
     const sAlpha = 1 - Math.exp(-safeDtMs / (snFlux > this.avgSnareFlux ? 700 : 280));
     this.avgSnareFlux += (snFlux - this.avgSnareFlux) * sAlpha;
 
@@ -332,7 +437,16 @@ export class BeatClock {
       kFlux > Math.max(0.22, this.peakKickFlux * 0.54) &&
       kEnergy > Math.max(0.22, this.peakKickEnergy * 0.64);
 
-    if (isAudible && (isNormalKick || isStrongOverride)) {
+    // While the drum pattern is locked, bass notes and voices between beats are not kicks.
+    // Below 110 BPM the half beat counts too, since half-time tracks often kick there.
+    let onGrid = true;
+    if (this.assisted && this.assistMisses === 0 && this.confidence > 0.5) {
+      const grid = this.bpm < 110 ? 2 : 1;
+      const off = Math.abs(shortestPhaseDelta(wrapPhase01(this.phase * grid), 0));
+      onGrid = off * (beatPeriodMs / grid) < KICK_GRID_WINDOW_MS;
+    }
+
+    if (isAudible && onGrid && (isNormalKick || isStrongOverride)) {
       s.kickOnset = 1;
       this.lastKickOnsetMs = nowMs;
       this.registerKickOnset(nowMs);
@@ -358,6 +472,8 @@ export class BeatClock {
       this.lastHatOnsetMs = nowMs;
     }
 
+    if (freshRhythm && isAudible) this.updateAssist();
+
     // 3. Silence / Breakdown tempo-hold handling
     const timeSinceKickMs = nowMs - this.lastKickOnsetMs;
     const recentWindowMs = Math.max(1800, beatPeriodMs * 4.0);
@@ -377,6 +493,8 @@ export class BeatClock {
       this.holdingTempo = true;
       this.ambiguousTempo = false;
       this.confidence *= Math.exp(-safeDtMs / 950);
+    } else if (this.assisted) {
+      this.holdingTempo = this.assistMisses > 0;
     } else if (timeSinceKickMs > beatPeriodMs * 1.85) {
       // Breakdown (audio present, kicks paused): HOLD BPM & predicted phase!
       this.holdingTempo = true;
@@ -394,6 +512,8 @@ export class BeatClock {
   }
 
   private registerKickOnset(nowMs: number): void {
+    // The assist owns tempo and phase while active; irregular kicks must not pull it around
+    if (this.assisted) return;
     this.onsetHistory.push(nowMs);
     // Keep only last 28 onsets and discard anything older than 12 seconds
     while (
@@ -497,7 +617,10 @@ export class BeatClock {
     } else if (bpmDiffPct <= 0.04) {
       // Same tempo cluster: refine target gently + run PLL phase lock
       this.candidateVotes = 0;
-      this.targetBpm += (bestBpm - this.targetBpm) * 0.22;
+      // Histogram bins are 1 BPM wide: inside that resolution, let the phase trim refine tempo
+      if (Math.abs(bestBpm - this.targetBpm) > 1.5) {
+        this.targetBpm += (bestBpm - this.targetBpm) * 0.22;
+      }
 
       const phaseErr = shortestPhaseDelta(this.phase, 0);
       if (Math.abs(phaseErr) < 0.24) {
@@ -505,7 +628,17 @@ export class BeatClock {
         const gain = this.confidence > 0.65 ? 0.24 : 0.46;
         this.phase = wrapPhase01(this.phase + phaseErr * gain);
         // Integral tempo micro-trim keeps predicted grid dead-on
-        this.targetBpm = clamp(this.targetBpm - phaseErr * 1.1, MIN_BPM, MAX_BPM);
+        this.targetBpm = clamp(this.targetBpm + phaseErr * 1.1, MIN_BPM, MAX_BPM);
+        this.offPhaseVotes = 0;
+      } else {
+        // Right tempo, wrong phase: once 3 kicks agree, blend onto them instead of waiting
+        const agrees = Math.abs(shortestPhaseDelta(this.lastOffPhaseErr, phaseErr)) < 0.1;
+        this.offPhaseVotes = agrees ? this.offPhaseVotes + 1 : 1;
+        this.lastOffPhaseErr = phaseErr;
+        if (this.offPhaseVotes >= 3) {
+          this.blendTempoTo(this.targetBpm, 0);
+          this.offPhaseVotes = 0;
+        }
       }
 
       const phaseAgree = clamp(1 - Math.abs(phaseErr) / 0.28, 0, 1);
@@ -532,7 +665,7 @@ export class BeatClock {
 
   private syncOutputState(): void {
     const s = this.state;
-    const beatPeriodMs = 60000 / Math.max(MIN_BPM, this.bpm);
+    const beatPeriodMs = 60000 / Math.max(RHYTHM_MIN_BPM, this.bpm);
     const displayPhase = wrapPhase01(this.phase + this.phaseBlendOffset);
     const compensated = wrapPhase01(displayPhase + this.latencyOffsetMs / beatPeriodMs);
 

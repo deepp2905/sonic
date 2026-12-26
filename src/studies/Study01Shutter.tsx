@@ -170,6 +170,7 @@ export function Study01Shutter({
       const subWeight = clamp(safeNum(frame.subWeight, 0), 0, 1);
       const kickPulse = clamp(safeNum(frame.kickPulse, 0), 0, 1);
       const snarePulse = clamp(safeNum(frame.snarePulse, 0), 0, 1);
+      const hatPulse = clamp(safeNum(frame.hatPulse, 0), 0, 1);
       const beatPulse = clamp(safeNum(frame.beatPulse, 0), 0, 1);
       const energy = clamp(safeNum(frame.energy, 0), 0, 1);
       const sceneTension = clamp(safeNum(frame.sceneTension, 0), 0, 1);
@@ -186,10 +187,10 @@ export function Study01Shutter({
 
       const vpScale = safeNum(vpScaleRef.current, 1);
       const frameScale = Math.min(1, dtSec / (1 / 60));
-      const maxDxDelta = 18.0 * frameScale;
-      const maxScaleDelta = 0.055 * frameScale;
-      const dxEase = 0.28 * frameScale;
-      const scaleEase = 0.24 * frameScale;
+      const maxDxDelta = 44.0 * frameScale;
+      const maxScaleDelta = 0.12 * frameScale;
+      const dxEase = 0.5 * frameScale;
+      const scaleEase = 0.5 * frameScale;
 
       const idleWeight = playing ? calmIdle : 1;
       const activityScale = 1 - 0.65 * idleWeight;
@@ -249,13 +250,12 @@ export function Study01Shutter({
       const slats = slatRefs.current;
       const baseWaveSpeed =
         (1.15 + buildOsc * 0.55 - breakdownMix * 0.35) *
-        speedMul *
-        (1 + bassPunch * 0.45 * bassMul);
+        speedMul;
       const cosAmp = 0.38 - breakdownMix * 0.12;
       const rawAmpBase =
         (32 +
           (bassPunch * 92 + kickPulse * 56 + subWeight * 44) * bassMul +
-          (beatPulse * 28 + energy * 34 + snarePulse * 24 + buildOsc * 20) * reactMul) *
+          (beatPulse * 20 + energy * 34 + buildOsc * 20) * reactMul) *
         travelMul *
         activityScale *
         structureSpread *
@@ -289,9 +289,7 @@ export function Study01Shutter({
             Math.sin(
               geo.t * Math.PI * 3.0 +
                 driftTime * baseWaveSpeed +
-                kickPulse * 1.15 +
-                bassPunch * 0.85 * bassMul +
-                snarePulse * 0.35 +
+                snarePulse * 0.9 * reactMul +
                 buildOsc * 0.65
             ) *
               0.62 +
@@ -299,8 +297,13 @@ export function Study01Shutter({
               cosAmp +
             dropSCurve * dropMix * 0.55;
 
+          const hatJitter = (i % 2 === 0 ? 1 : -1) * hatPulse * 9 * reactMul * vpScale;
           const targetDx =
-            clamp(wave * 0.62 * (rawAmpBase + spec * specAmpScale), -maxTargetDx, maxTargetDx) *
+            clamp(
+              wave * 0.62 * (rawAmpBase + spec * specAmpScale) + hatJitter,
+              -maxTargetDx,
+              maxTargetDx
+            ) *
             micActive;
           const currDx = Number.isFinite(prevDx[i]) ? prevDx[i] : 0;
           const dx = currDx + clamp((targetDx - currDx) * dxEase, -maxDxDelta, maxDxDelta);

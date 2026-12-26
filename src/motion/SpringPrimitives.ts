@@ -239,3 +239,19 @@ export function curlFlow3D(
   out[1] = (dFx_dz - dFz_dx) * 0.5;
   out[2] = (dFy_dx - dFx_dy) * 0.5;
 }
+
+/**
+ * Rounds a drum hit for shapes that move as one piece, where a direct hit reads as a jolt:
+ * it swells in, crests without a corner and settles slowly. Peaks stay a little below the input.
+ */
+export class EasedHit {
+  public value = 0;
+  private stage = 0;
+
+  public step(input: number, dtMs: number): number {
+    const target = finiteClamp(input, 0, 1, 0);
+    this.stage += (target - this.stage) * expAlpha(dtMs, target > this.stage ? 45 : 170);
+    this.value += (this.stage - this.value) * expAlpha(dtMs, this.stage > this.value ? 35 : 120);
+    return this.value;
+  }
+}

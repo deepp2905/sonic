@@ -6,9 +6,11 @@
  *
  * Guarantees:
  * - Calm, always-moving, never sharp, never static (Study 05 reference).
- * - Pre-beat anticipation (~100 ms lead) so soft peaks land ON the predicted beat.
- * - Percussion attack eases over ~80–120 ms (tauAttack 42–48 ms) with a smooth
- *   ~500–700 ms release (tauRelease 240–275 ms) — zero 1-frame snaps.
+ * - Pre-beat anticipation (~100 ms lead) on `beatPulse` only, so it peaks ON the predicted beat.
+ * - `kickPulse`, `bassPunch`, `snarePulse` and `hatPulse` are clean hits: they swell on each
+ *   detected transient and fall back near zero. Sustained loudness belongs to `subWeight`,
+ *   `midBody`, `airShimmer` and `energy`.
+ * - `driftTime` surges on each kick and settles before the next, averaging its normal pace.
  * - Energy, color, camera, scene & structure weights: velocity-preserving damped springs
  *   that can be interrupted at any frame without jumping or losing momentum.
  * - Always-advancing `driftTime` and `idleBreath` for slow alive drift during silence.
@@ -27,6 +29,8 @@ export const MOTION_SPECTRUM_BINS = 64;
 export const MOTION_WAVEFORM_SAMPLES = 128;
 
 export interface MotionLayerInput {
+  /** 0..1 strength of every drum hit (default 1) */
+  hitGain?: number;
   rawSub: number;
   rawKick: number;
   rawMid: number;
@@ -53,6 +57,33 @@ export interface MotionLayerInput {
   timestamp: number;
 }
 
+/**
+ * Softness of every hit: 18 ms swells to a rounded peak ~40 ms after the drum, then falls back
+ * near zero inside one beat. Lower snaps harder; higher starts to feel late.
+ */
+const HIT_ATTACK_MS = 18;
+const KICK_HIT_DECAY_MS = 140;
+const BASS_HIT_DECAY_MS = 180;
+const SNARE_HIT_DECAY_MS = 130;
+const HAT_HIT_DECAY_MS = 70;
+const FLASH_HIT_DECAY_MS = 170;
+/** Brief hits read as flicker at full size, so the shorter the drum, the smaller its largest hit. */
+const SNARE_HIT_SIZE = 0.85;
+const HAT_HIT_SIZE = 0.6;
+/** Crowded hits shrink too: full size when this far apart (a 125 BPM kick)... */
+const HIT_FULL_GAP_MS = 480;
+/** ...easing down to `HIT_CROWDED_SIZE` of that when this close together. */
+const HIT_CROWDED_GAP_MS = 200;
+const HIT_CROWDED_SIZE = 0.5;
+/** Large-area flashes stay under 3 per second (WCAG 2.3.1), however fast kicks arrive. */
+const MIN_FLASH_GAP_MS = 345;
+/** How long visuals keep treating the music as kick-driven after the last kick. */
+const KICK_PRESENCE_FADE_MS = 1500;
+/** Between kicks, `bassPunch` follows only bass rising above its own recent average. */
+const BASS_AVERAGE_MS = 600;
+const BASS_RISE_GAIN = 1.6;
+const BASS_RISE_MAX = 0.5;
+
 export interface MotionFrame {
   // Timing (strictly capped)
   dtSec: number;
@@ -68,6 +99,10 @@ export interface MotionFrame {
   kickPulse: number;
   snarePulse: number;
   hatPulse: number;
+  /** Rate-limited kick flash, safe for lighting large areas */
+  flashPulse: number;
+  /** 0..1 how kick-driven the music is right now; 0 when there is no kick to follow */
+  kickPresence: number;
   beatPulse: number;
   /** 0..1 smooth anticipation ramp rising ~100ms before the predicted beat */
   anticipation: number;
@@ -114,16 +149,53 @@ export interface MotionFrame {
   timestamp: number;
 }
 
+/** One-shot envelope: swells to a rounded peak when triggered, then decays to zero. */
+class HitEnvelope {
+  public value = 0;
+  private source = 0;
+  private msSinceHit = 1000;
+  private averageGapMs = HIT_FULL_GAP_MS;
+  /** Restores the height lost to rounding, so a full hit still peaks at 1 */
+  private readonly makeup: number;
+
+  constructor(
+    private readonly attackMs: number,
+    private readonly decayMs: number,
+    /** Peak of a hit with plenty of room around it */
+    private readonly size = 1
+  ) {
+    const peakMs = ((attackMs * decayMs) / (decayMs - attackMs)) * Math.log(decayMs / attackMs);
+    this.makeup = Math.exp(peakMs / decayMs);
+  }
+
+  public trigger(peak: number): void {
+    this.averageGapMs += (this.msSinceHit - this.averageGapMs) * 0.4;
+    const room = Math.min(this.msSinceHit, this.averageGapMs);
+    this.msSinceHit = 0;
+    const spread = finiteClamp((room - HIT_CROWDED_GAP_MS) / (HIT_FULL_GAP_MS - HIT_CROWDED_GAP_MS), 0, 1, 1);
+    const size = this.size * (HIT_CROWDED_SIZE + (1 - HIT_CROWDED_SIZE) * spread);
+    this.source = Math.max(this.source, peak * size * this.makeup);
+  }
+
+  public step(dtMs: number): number {
+    this.msSinceHit = Math.min(1000, this.msSinceHit + dtMs);
+    this.value += (this.source - this.value) * expAlpha(dtMs, this.attackMs);
+    this.source *= Math.exp(-dtMs / this.decayMs);
+    return this.value;
+  }
+}
+
 export class MotionLayer {
   // Responsive percussion followers (two-stage cascade eliminates 1-frame snaps)
-  private bassStage1 = 0;
-  private bassEnv = 0;
-  private kickStage1 = 0;
-  private kickEnv = 0;
-  private snareStage1 = 0;
-  private snareEnv = 0;
-  private hatStage1 = 0;
-  private hatEnv = 0;
+  private readonly kickHit = new HitEnvelope(HIT_ATTACK_MS, KICK_HIT_DECAY_MS);
+  private readonly bassHit = new HitEnvelope(HIT_ATTACK_MS, BASS_HIT_DECAY_MS);
+  private bassAverage = 0;
+  private bassRise = 0;
+  private readonly snareHit = new HitEnvelope(HIT_ATTACK_MS, SNARE_HIT_DECAY_MS, SNARE_HIT_SIZE);
+  private readonly hatHit = new HitEnvelope(HIT_ATTACK_MS, HAT_HIT_DECAY_MS, HAT_HIT_SIZE);
+  private readonly flashHit = new HitEnvelope(HIT_ATTACK_MS, FLASH_HIT_DECAY_MS);
+  private msSinceFlash = 1000;
+  private kickPresence = 0;
   private beatStage1 = 0;
   private beatEnv = 0;
   private anticipationEnv = 0;
@@ -172,6 +244,8 @@ export class MotionLayer {
     kickPulse: 0,
     snarePulse: 0,
     hatPulse: 0,
+    flashPulse: 0,
+    kickPresence: 0,
     beatPulse: 0,
     anticipation: 0,
     micSilenceMix: 0,
@@ -256,7 +330,7 @@ export class MotionLayer {
     const inSnareOnset = playing ? finiteClamp(input.snareOnset, 0, 1, 0) * micActive : 0;
     const inHatOnset = playing ? finiteClamp(input.hatOnset, 0, 1, 0) * micActive : 0;
     const inBeatPhase = wrapPhase01(input.beatPhase);
-    const inBpm = finiteClamp(input.bpm, 90, 165, 125);
+    const inBpm = finiteClamp(input.bpm, 82, 180, 125);
     const inNextBeatMs = finiteClamp(input.nextBeatMs, 0, 2000, 480);
     const inConf = playing ? finiteClamp(input.beatConfidence, 0, 1, 0) : 0;
     const inStructConf = playing ? finiteClamp(input.structureConfidence, 0, 1, 0) : 0;
@@ -273,7 +347,10 @@ export class MotionLayer {
 
     // Always-moving slow drift clock & breathing cycle (stays alive even in non-mic silence)
     const driftSpeed = playing && !isSilence ? 0.48 + this.prevEnergyOut * 0.62 : 0.35;
-    this.driftTime += dtSec * driftSpeed;
+    this.kickPresence *= Math.exp(-dtMs / KICK_PRESENCE_FADE_MS);
+    if (inKickOnset > 0.35) this.kickPresence = 1;
+    const surge = 1 + this.kickPresence * (this.kickHit.value * 1.4 - 0.55);
+    this.driftTime += dtSec * driftSpeed * surge;
     const idleBreath = 0.5 + 0.5 * Math.sin(this.driftTime * 0.92);
 
     // 3. Pre-beat anticipation: start rising ~160 ms before the predicted beat
@@ -295,62 +372,33 @@ export class MotionLayer {
     const aTau = rawAntic * micActive > this.anticipationEnv ? 28 : 150;
     this.anticipationEnv += (rawAntic * cutSoftener * micActive - this.anticipationEnv) * expAlpha(dtMs, aTau);
 
-    // 4. Punchy bass & responsive percussion followers (smooth two-stage cascade)
-    const micBassBoost = input.source === 'mic' ? 1.25 : 1.0;
-    const bassRaw = finiteClamp(
-      Math.max(
-        inSub * 1.15 * micBassBoost,
-        inKick * 1.38 * micBassBoost,
-        inKickOnset > 0.35 ? 1.0 : 0,
-        this.anticipationEnv * 0.9
-      ) *
-        cutSoftener *
-        micActive,
-      0,
-      1,
-      0
-    );
-    const bassTarget = Math.pow(bassRaw, 0.72) * micActive;
-    const ba1 = expAlpha(dtMs, bassTarget > this.bassStage1 ? 14 : 125);
-    this.bassStage1 += (bassTarget - this.bassStage1) * ba1;
-    const ba2 = expAlpha(dtMs, this.bassStage1 > this.bassEnv ? 18 : 165);
-    this.bassEnv += (this.bassStage1 - this.bassEnv) * ba2;
+    const hitLevel = cutSoftener * finiteClamp(input.hitGain ?? 1, 0, 1, 1);
 
-    const kickTarget = finiteClamp(
-      Math.max(inKick * 1.28, inKickOnset > 0.35 ? 1.0 : 0, this.anticipationEnv * 0.92) *
-        cutSoftener *
-        micActive,
-      0,
-      1,
-      0
-    );
-    const snareTarget = finiteClamp(
-      Math.max(inMid * 0.75, inSnareOnset > 0.35 ? 0.98 : 0) * cutSoftener * micActive,
-      0,
-      1,
-      0
-    );
-    const hatTarget = finiteClamp(
-      Math.max(inAir * 0.88, inHatOnset > 0.35 ? 0.95 : 0) * cutSoftener * micActive,
-      0,
-      1,
-      0
-    );
+    // 4. Clean hits for each drum, plus a smooth two-stage follower for the predicted beat
+    if (inKickOnset > 0.35) {
+      this.kickHit.trigger(inKickOnset * hitLevel);
+      this.bassHit.trigger(inKickOnset * hitLevel);
+    }
+    this.msSinceFlash += dtMs;
+    if (inKickOnset > 0.35 && this.msSinceFlash >= MIN_FLASH_GAP_MS) {
+      this.flashHit.trigger(inKickOnset * hitLevel);
+      this.msSinceFlash = 0;
+    }
+    const flashPulse = this.flashHit.step(dtMs);
+    if (inSnareOnset > 0.35) this.snareHit.trigger(inSnareOnset * hitLevel);
+    if (inHatOnset > 0.35) this.hatHit.trigger(inHatOnset * hitLevel);
+    const snarePulse = this.snareHit.step(dtMs);
+    const hatPulse = this.hatHit.step(dtMs);
+    const kickPulse = this.kickHit.step(dtMs);
 
-    const kA1 = expAlpha(dtMs, kickTarget > this.kickStage1 ? 18 : 110);
-    this.kickStage1 += (kickTarget - this.kickStage1) * kA1;
-    const kA2 = expAlpha(dtMs, this.kickStage1 > this.kickEnv ? 20 : 135);
-    this.kickEnv += (this.kickStage1 - this.kickEnv) * kA2;
-
-    const sA1 = expAlpha(dtMs, snareTarget > this.snareStage1 ? 20 : 105);
-    this.snareStage1 += (snareTarget - this.snareStage1) * sA1;
-    const sA2 = expAlpha(dtMs, this.snareStage1 > this.snareEnv ? 22 : 120);
-    this.snareEnv += (this.snareStage1 - this.snareEnv) * sA2;
-
-    const hA1 = expAlpha(dtMs, hatTarget > this.hatStage1 ? 16 : 80);
-    this.hatStage1 += (hatTarget - this.hatStage1) * hA1;
-    const hA2 = expAlpha(dtMs, this.hatStage1 > this.hatEnv ? 18 : 95);
-    this.hatEnv += (this.hatStage1 - this.hatEnv) * hA2;
+    // Bass notes between kicks (or music with no kick) still register, but held bass does not
+    const bassLevel = Math.max(inSub, inKick);
+    this.bassAverage += (bassLevel - this.bassAverage) * expAlpha(dtMs, BASS_AVERAGE_MS);
+    const bassRiseTarget =
+      finiteClamp((bassLevel - this.bassAverage) * BASS_RISE_GAIN, 0, BASS_RISE_MAX, 0) * cutSoftener;
+    this.bassRise +=
+      (bassRiseTarget - this.bassRise) * expAlpha(dtMs, bassRiseTarget > this.bassRise ? 14 : 90);
+    const bassPunch = Math.max(this.bassHit.step(dtMs), this.bassRise);
 
     const beatTarget =
       Math.max(
@@ -426,7 +474,7 @@ export class MotionLayer {
       micActive;
     const targetLum =
       finiteClamp(
-        inDrop * 0.45 + dropMix * 0.32 + this.kickEnv * 0.14 * (1 - calmIdle * 0.7),
+        inDrop * 0.45 + dropMix * 0.32 + kickPulse * 0.14 * (1 - calmIdle * 0.7),
         0,
         1,
         0
@@ -488,17 +536,17 @@ export class MotionLayer {
     this.prevColorOut = safeColor;
     this.prevLumOut = safeLum;
 
-    // 7. Sanitize & responsively smooth spectrum[64] (20ms attack / 150ms release) and waveform[128]
+    // 7. Sanitize spectrum[64] and waveform[128]. The engine's Attack/Release already smooths the
+    //    spectrum, so only a brief de-step is applied here.
     const specOut = this.frame.spectrum;
     const specIn = input.spectrum;
     const sCount = Math.min(MOTION_SPECTRUM_BINS, specIn ? specIn.length : 0);
     for (let i = 0; i < MOTION_SPECTRUM_BINS; i++) {
-      const raw = i < sCount && playing ? finiteClamp(specIn[i] * 1.28, 0, 1, 0) * micActive : 0;
+      const raw = i < sCount && playing ? finiteClamp(specIn[i], 0, 1, 0) * micActive : 0;
       const idleWave = (0.04 + 0.035 * Math.sin(this.driftTime * 0.85 + i * 0.2)) * micActive;
       const target =
         Math.max(raw * (1 - calmDamp * 0.45), idleWave * (0.35 + calmDamp * 0.65)) * micActive;
-      const tau = target > specOut[i] ? 20 : 150;
-      specOut[i] = finiteClamp(specOut[i] + (target - specOut[i]) * expAlpha(dtMs, tau), 0, 1, 0);
+      specOut[i] = finiteClamp(specOut[i] + (target - specOut[i]) * expAlpha(dtMs, 8), 0, 1, 0);
     }
 
     const waveOut = this.frame.waveform;
@@ -521,10 +569,12 @@ export class MotionLayer {
     f.driftTime = this.driftTime;
     f.idleBreath = finiteClamp(idleBreath, 0, 1, 0.5);
 
-    f.bassPunch = finiteClamp(this.bassEnv, 0, 1, 0);
-    f.kickPulse = finiteClamp(this.kickEnv, 0, 1, 0);
-    f.snarePulse = finiteClamp(this.snareEnv, 0, 1, 0);
-    f.hatPulse = finiteClamp(this.hatEnv, 0, 1, 0);
+    f.bassPunch = finiteClamp(bassPunch, 0, 1, 0);
+    f.kickPulse = finiteClamp(kickPulse, 0, 1, 0);
+    f.snarePulse = finiteClamp(snarePulse, 0, 1, 0);
+    f.hatPulse = finiteClamp(hatPulse, 0, 1, 0);
+    f.flashPulse = finiteClamp(flashPulse, 0, 1, 0);
+    f.kickPresence = finiteClamp(this.kickPresence, 0, 1, 0);
     f.beatPulse = finiteClamp(this.beatEnv, 0, 1, 0);
     f.anticipation = finiteClamp(this.anticipationEnv, 0, 1, 0);
     f.micSilenceMix = finiteClamp(micSilenceMix, 0, 1, 0);

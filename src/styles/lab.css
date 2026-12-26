@@ -167,12 +167,15 @@
 }
 
 .floating-dock {
+  /* Concentric: outer radius = control radius + padding, with equal padding on all sides */
+  --dock-pad: 10px;
+  --dock-control: 28px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 8px;
+  padding: var(--dock-pad);
   border: none;
-  border-radius: var(--radius-pill);
+  border-radius: calc(var(--dock-control) / 2 + var(--dock-pad));
   background-color: var(--surface-dock);
   backdrop-filter: blur(22px) saturate(140%);
   -webkit-backdrop-filter: blur(22px) saturate(140%);
@@ -212,10 +215,10 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 28px;
-  min-width: 28px;
+  height: var(--dock-control);
+  min-width: var(--dock-control);
   padding: 0 9px;
-  border-radius: var(--radius-pill);
+  border-radius: calc(var(--dock-control) / 2);
   font-size: 11px;
   font-weight: 400;
   letter-spacing: 0.06em;
@@ -237,9 +240,9 @@
 }
 
 .dock-source-btn {
-  height: 26px;
+  height: var(--dock-control);
   padding: 0 9px;
-  border-radius: var(--radius-pill);
+  border-radius: calc(var(--dock-control) / 2);
   font-size: 10px;
   letter-spacing: 0.09em;
   color: var(--ink-muted);
@@ -256,10 +259,10 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 26px;
-  min-width: 26px;
+  height: var(--dock-control);
+  min-width: var(--dock-control);
   padding: 0 7px;
-  border-radius: var(--radius-pill);
+  border-radius: calc(var(--dock-control) / 2);
   color: var(--ink-muted);
 }
 
@@ -334,21 +337,10 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--panel-border) transparent;
 }
 
 .popover-body::-webkit-scrollbar {
-  width: 5px;
-}
-
-.popover-body::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.popover-body::-webkit-scrollbar-thumb {
-  background-color: var(--panel-border);
-  border-radius: 999px;
+  display: none;
 }
 
 .tuning-popover.is-open {
@@ -377,7 +369,8 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
-  padding: 10px 14px 12px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--hairline);
 }
 
 .popover-title {
@@ -404,6 +397,76 @@
   padding: 0;
   margin: 0;
   border-bottom: none;
+}
+
+/* Collapsible Panel Sections */
+.popover-body {
+  gap: 0;
+  padding: 0;
+  /* No scrollbar gutter: dividers reach both edges and controls never shift sideways */
+  scrollbar-width: none;
+}
+
+.panel-section {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+/* Tuck the last divider under the footer's own when scrolled to the end */
+.panel-section:last-child {
+  margin-bottom: -1px;
+}
+
+.panel-section-heading {
+  margin: 0;
+  font: inherit;
+}
+
+.panel-section-toggle {
+  width: 100%;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 14px;
+  color: var(--ink);
+}
+
+.panel-section-toggle:focus-visible {
+  outline-offset: -3px;
+}
+
+.panel-section-chevron {
+  color: var(--ink-muted);
+  transition: transform var(--dur-popover-in) var(--ease-out);
+}
+
+.panel-section.is-open .panel-section-chevron {
+  transform: rotate(180deg);
+}
+
+.panel-section-clip {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--dur-popover-out) var(--ease-out),
+    opacity var(--dur-popover-out) var(--ease-out);
+}
+
+.panel-section.is-open .panel-section-clip {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition-duration: var(--dur-popover-in);
+}
+
+.panel-section-inner {
+  min-height: 0;
+  overflow: hidden;
+  padding-inline: 14px;
+}
+
+.panel-section-inner > .popover-section {
+  padding-block: 2px 16px;
 }
 
 .popover-row-between {
@@ -696,6 +759,17 @@
   border-color: var(--accent);
 }
 
+/* Appears only if the browser is really asking; an already-allowed mic starts before this shows */
+.status-banner.is-waiting {
+  animation: status-wait-in 180ms ease-out 400ms backwards;
+}
+
+@keyframes status-wait-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .banner-dismiss {
   font-size: 14px;
   line-height: 1;
@@ -745,10 +819,20 @@
     transform: translate3d(0, 0, 0) scale(1) !important;
   }
 
+  .panel-section-clip,
+  .panel-section-chevron {
+    transition: none !important;
+  }
+
   .stage-loader-fill {
     animation: none;
     transform: scaleX(0.65);
   }
+}
+
+:root[data-reduced-motion='true'] .panel-section-clip,
+:root[data-reduced-motion='true'] .panel-section-chevron {
+  transition: none !important;
 }
 
 :root[data-reduced-motion='true'] .dock-anchor,
@@ -791,8 +875,8 @@
 
 @media (max-width: 560px) {
   .floating-dock {
+    --dock-pad: 7px;
     gap: 4px;
-    padding: 4px 6px;
   }
   .dock-study-btn {
     min-width: 24px;

@@ -462,11 +462,11 @@ export class PhraseBendScheduler {
         let delta = frame.beatPhase - this.prevBeatPhase;
         if (delta < -0.5) delta += 1;
         if (delta > 0.5 || delta < 0) {
-          delta = dtSec * (finiteClamp(frame.bpm, 90, 165, 125) / 60);
+          delta = dtSec * (finiteClamp(frame.bpm, 82, 180, 125) / 60);
         }
         this.totalBeats += delta;
       } else {
-        this.totalBeats += dtSec * (finiteClamp(frame.bpm, 90, 165, 125) / 60);
+        this.totalBeats += dtSec * (finiteClamp(frame.bpm, 82, 180, 125) / 60);
       }
       this.prevBeatPhase = frame.beatPhase;
     } else {

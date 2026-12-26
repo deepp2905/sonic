@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef } from 'react';
 import { useMotionValue, useSpring } from 'motion/react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
+import { EasedHit } from '../motion/SpringPrimitives';
 import { DEFAULT_STUDY_TWEAKS, type RibbonTweaks } from './studyTweaks';
 import './Study06Ribbon.css';
 
@@ -78,12 +79,9 @@ export function Study06Ribbon({
   tweaksRef.current = tweaks;
 
   // Responsive harmonic MotionValues & springs (zero React re-renders per frame)
-  const bassMV = useMotionValue(0.28);
   const subMV = useMotionValue(0.25);
-  const kickMV = useMotionValue(0.32);
   const midMV = useMotionValue(0.22);
   const airMV = useMotionValue(0.14);
-  const beatMV = useMotionValue(0);
   const energyMV = useMotionValue(0.32);
   const breakMV = useMotionValue(0);
   const buildMV = useMotionValue(0);
@@ -93,12 +91,9 @@ export function Study06Ribbon({
   const calmMV = useMotionValue(0);
   const micSilenceMV = useMotionValue(0);
 
-  const bassS = useSpring(bassMV, RIBBON_SPRING);
   const subS = useSpring(subMV, RIBBON_SPRING);
-  const kickS = useSpring(kickMV, RIBBON_SPRING);
   const midS = useSpring(midMV, RIBBON_SPRING);
   const airS = useSpring(airMV, RIBBON_SPRING);
-  const beatS = useSpring(beatMV, RIBBON_SPRING);
   const energyS = useSpring(energyMV, RIBBON_SPRING);
   const breakS = useSpring(breakMV, RIBBON_SPRING);
   const buildS = useSpring(buildMV, RIBBON_SPRING);
@@ -110,6 +105,10 @@ export function Study06Ribbon({
 
   useEffect(() => {
     let phase = 0;
+    const bassHit = new EasedHit();
+    const kickHit = new EasedHit();
+    const snareHit = new EasedHit();
+    const hatHit = new EasedHit();
     let lastDriftTime = engine.getMotionFrame().driftTime;
 
     // Pre-allocated buffers — zero GC allocations per frame
@@ -130,12 +129,9 @@ export function Study06Ribbon({
       const flowMul = clamp(t.flowSpeed, 0.2, 2.5);
 
       // Feed authoritative MotionLayer envelopes into target MotionValues
-      bassMV.set(frame.bassPunch);
       subMV.set(frame.subWeight);
-      kickMV.set(frame.kickPulse);
       midMV.set(frame.midBody);
       airMV.set(frame.airShimmer);
-      beatMV.set(frame.beatPulse);
       energyMV.set(frame.energy);
       breakMV.set(frame.breakdownMix);
       buildMV.set(frame.buildMix);
@@ -145,13 +141,15 @@ export function Study06Ribbon({
       calmMV.set(frame.calmIdle);
       micSilenceMV.set(frame.micSilenceMix);
 
-      // Read spring-damped values directly and clamp to [0, 1] to prevent overshoot
-      const sBass = clamp01(bassS.get());
+      // Drum hits use a quick ease so the whole ribbon swells with them instead of jumping
+      const sBass = bassHit.step(frame.bassPunch, frame.dtMs);
+      const sSnare = snareHit.step(frame.snarePulse, frame.dtMs);
+      const sHat = hatHit.step(frame.hatPulse, frame.dtMs);
       const sSub = clamp01(subS.get());
-      const sKick = clamp01(kickS.get());
+      const sKick = kickHit.step(frame.kickPulse, frame.dtMs);
       const sMid = clamp01(midS.get());
       const sAir = clamp01(airS.get());
-      const sBeat = clamp01(beatS.get());
+      const sBeat = clamp01(frame.beatPulse);
       const sEnergy = clamp01(energyS.get());
       const sBreak = clamp01(breakS.get());
       const sBuild = clamp01(buildS.get());
@@ -172,7 +170,6 @@ export function Study06Ribbon({
           driftDelta *
           (1.4 +
             sEnergy * 1.6 * reactMul +
-            sBass * 0.9 * bassMul +
             sBuild * sTension * 0.8 +
             sDrop * 0.65 -
             sBreak * 0.35) *
@@ -189,19 +186,19 @@ export function Study06Ribbon({
       const ampScale = (isReduced ? 0.22 : structureAmp) * silenceActive;
 
       const baseAmp =
-        (34 + (sBass * 92 + sSub * 42 + sKick * 48) * bassMul + sBeat * 24 * reactMul) *
+        (44 + (sBass * 60 + sSub * 42 + sKick * 30) * bassMul + sBeat * 14 * reactMul) *
         ampMul *
         ampScale;
       const midHarmonic =
         (8 + sMid * 42 + sBuild * sTension * 24) * reactMul * ampMul * ampScale;
-      const airRipple = (3 + sAir * 18 + sDrop * 10) * reactMul * ampScale;
+      const airRipple = (3 + sAir * 12 + sHat * 9 + sDrop * 10) * reactMul * ampScale;
 
       const twistStrength =
         Math.max(
           0.04,
           (0.28 +
             sMid * 0.28 * reactMul +
-            sBass * 0.16 * bassMul -
+            sSnare * 0.22 * reactMul -
             sBreak * 0.14 +
             sBuild * (0.2 + sTension * 0.32) +
             sDrop * 0.16) *
@@ -262,12 +259,9 @@ export function Study06Ribbon({
     return engine.subscribeMotion(renderPaths);
   }, [
     engine,
-    bassMV,
     subMV,
-    kickMV,
     midMV,
     airMV,
-    beatMV,
     energyMV,
     breakMV,
     buildMV,
@@ -276,12 +270,9 @@ export function Study06Ribbon({
     lumMV,
     calmMV,
     micSilenceMV,
-    bassS,
     subS,
-    kickS,
     midS,
     airS,
-    beatS,
     energyS,
     breakS,
     buildS,

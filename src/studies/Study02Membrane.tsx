@@ -53,31 +53,35 @@ function clamp01(v: number): number {
   return v;
 }
 
+/** Each column's recent spectrum range, so it moves through its full height at any loudness. */
+interface ColumnRange {
+  low: Float32Array;
+  high: Float32Array;
+}
+
+/** Smallest range a column is stretched from; keeps near-silent bands from flickering. */
+const MIN_COLUMN_RANGE = 0.16;
+
 /**
- * Maps 64 smoothed motion spectrum bins + bass/mid/air envelopes and
- * song-structure weights onto the 20 sculptural columns.
- *
- * Calibrated for high musicality (3x overall reactivity, 5x bass response,
- * zero flat soft-knee ceiling):
- * - Bass columns slam powerfully up to 0.92–1.0 on kicks/sub
- * - Mid & air columns dance dynamically across 0.30–0.92
- * - Breakdown pulls energy down gracefully; build lifts upper mids/air; drop opens fully
- * - Mic silence smoothly converges all columns onto the single origin baseline (row 0)
+ * Maps the 64 spectrum bins and drum hits onto the 20 columns.
+ * - Spectrum sets each column's resting level, always leaving headroom above it.
+ * - Kick, snare and hat fill part of that headroom on the low, middle and high columns.
+ * - Mic silence smoothly converges all columns onto the single origin baseline (row 0).
  */
 function mapSpectrumToColumns(
   frame: Readonly<MotionFrame>,
   tweaks: Readonly<MembraneTweaks>,
+  range: ColumnRange,
   out: Float32Array
 ): void {
   const spec = frame.spectrum;
   const specLen = spec.length;
   const {
     bassPunch,
-    subWeight,
     kickPulse,
-    midBody,
-    airShimmer,
-    beatPulse,
+    snarePulse,
+    hatPulse,
+    dtSec,
     energy,
     breakdownMix,
     buildMix,
@@ -115,20 +119,17 @@ function mapSpectrumToColumns(
     }
     const specVal = count > 0 ? specSum / count : 0;
 
-    // 5x bass response on low columns
-    const bassDrive =
-      (bassPunch * 1.45 * W_BASS[c] +
-        subWeight * 0.9 * W_SUB[c] +
-        (kickPulse * 0.95 + beatPulse * 0.22) * W_KICK[c]) *
-      bassMul;
+    range.high[c] += (specVal - range.high[c]) * (1 - Math.exp(-dtSec / (specVal > range.high[c] ? 0.06 : 5)));
+    range.low[c] += (specVal - range.low[c]) * (1 - Math.exp(-dtSec / (specVal < range.low[c] ? 0.12 : 5)));
+    const spread = Math.max(MIN_COLUMN_RANGE, range.high[c] - range.low[c]);
+    const norm = clamp01((specVal - range.low[c]) / spread);
+    const present = clamp01(specVal * 5);
 
-    // 3x overall reactivity on mids, air, and spectrum (no flat soft-knee ceiling)
-    const reactDrive =
-      (specVal * 1.15 +
-        midBody * 1.05 * W_MID[c] +
-        airShimmer * 1.1 * W_AIR[c] +
-        energy * 0.35) *
-      reactMul;
+    const body = Math.min(0.72, (0.1 + 0.42 * norm + energy * 0.12) * present * reactMul);
+    const hit = clamp01(
+      Math.max(bassPunch * W_BASS[c], kickPulse * W_KICK[c]) * 0.85 * bassMul +
+        (snarePulse * 0.6 * W_MID[c] + hatPulse * 0.6 * W_AIR[c]) * reactMul
+    );
 
     const contour = 0.93 + 0.07 * Math.sin(c * 0.92 + 0.35 + driftTime * 0.26);
 
@@ -136,8 +137,9 @@ function mapSpectrumToColumns(
     const upperFocus = clamp01((u - 0.28) / 0.72);
     const buildLift = buildMix * sceneTension * (0.1 + 0.32 * upperFocus) * reactMul;
 
-    const structured = ((bassDrive + reactDrive) * contour * breakdownFactor + buildLift) * dropGain;
-    const activeLevel = Math.max(activeFloor, structured);
+    const structured = (body * contour * breakdownFactor + buildLift) * dropGain;
+    const resting = clamp01(Math.max(activeFloor, structured));
+    const activeLevel = resting + (1 - resting) * hit;
 
     // Gentle living wave during non-mic calm idle
     const idleWave =
@@ -215,6 +217,7 @@ function MatrixStage({
   // Subscribe to authoritative MotionLayer stream — zero React re-renders per frame
   useEffect(() => {
     const targetLevels = new Float32Array(COLS);
+    const range: ColumnRange = { low: new Float32Array(COLS), high: new Float32Array(COLS) };
     const heldPeaks = new Float32Array(COLS);
     const holdTimers = new Float32Array(COLS);
 
@@ -230,7 +233,7 @@ function MatrixStage({
 
     // Seed initial state from current frame so first render is immediate
     const initial = engine.getMotionFrame();
-    mapSpectrumToColumns(initial, tweaksRef.current, targetLevels);
+    mapSpectrumToColumns(initial, tweaksRef.current, range, targetLevels);
     for (let c = 0; c < COLS; c++) {
       pos[c] = targetLevels[c];
       peakPos[c] = targetLevels[c];
@@ -399,14 +402,14 @@ function MatrixStage({
       const micActive = 1 - micSilenceMix;
       lastMicSilenceMix = micSilenceMix;
 
-      mapSpectrumToColumns(frame, t, targetLevels);
+      mapSpectrumToColumns(frame, t, range, targetLevels);
 
       // Liquid peak decay: slower in breakdown, brisker in groove
-      const peakFallRate = 0.42 - frame.breakdownMix * 0.16;
+      const peakFallRate = 0.9 - frame.breakdownMix * 0.16;
 
       // Dynamic spring constants driven live by tweaks.springTension
-      const levelK = (isReduced ? 110 : 190) * tension;
-      const levelZeta = isReduced ? 1.0 : 0.78;
+      const levelK = (isReduced ? 110 : 520) * tension;
+      const levelZeta = isReduced ? 1.0 : 0.85;
       const levelC = 2 * Math.sqrt(levelK) * levelZeta;
 
       const peakK = 120 * tension;

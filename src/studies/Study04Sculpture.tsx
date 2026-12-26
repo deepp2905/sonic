@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import {
   DampedSpring,
+  EasedHit,
   FixedTimestepStepper,
   MomentumScalar,
 } from '../motion/SpringPrimitives';
@@ -87,7 +88,7 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
     float midDrive = uMid * uReactivity * activeMotion;
 
     vec3 flowP = baseDir * (1.15 + midDrive * 0.24) + vec3(uTime * 0.16, -uTime * 0.12, uTime * 0.09);
-    vec3 curl = sampleCurlField3D(flowP, uTime + kickDrive * 0.9 + bassDrive * 1.15);
+    vec3 curl = sampleCurlField3D(flowP, uTime + kickDrive * 0.3 + bassDrive * 0.4);
 
     // Divergence-free tangential eddy (project curl onto sphere tangent plane)
     vec3 tangCurl = curl - baseDir * dot(curl, baseDir);
@@ -159,6 +160,9 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
     return n;
   }
 `;
+
+/** Share of a kick or bass hit that reaches fold depth, dot size and brightness, on top of the swell. */
+const SHAPE_HIT_SHARE = 0.7;
 
 const STIPPLE_VERTEX_SHADER = /* glsl */ `
   attribute float aSeed;
@@ -664,10 +668,15 @@ export function Study04Sculpture({
 
     // Fixed-timestep (1/60s, maxSubSteps 4) springs & momentum (allocated once per mount)
     const stepper = new FixedTimestepStepper(1 / 60, 4);
-    const swellSpring = new DampedSpring(1.0, 26, 8.6, 0.84, 1.24);
+    const swellSpring = new DampedSpring(1.0, 260, 30, 0.84, 1.3);
     const curlSpring = new DampedSpring(1.0, 14, 7.2, 0.0, 2.6);
     const tiltXSpring = new DampedSpring(0.14, 12, 6.2, -0.58, 0.78);
     const camZSpring = new DampedSpring(CAMERA_Z, 12, 6.8, 6.5, 9.0);
+    // Hits swell and settle; the raw envelopes made the whole cloud jolt
+    const kickHit = new EasedHit();
+    const bassHit = new EasedHit();
+    const snareHit = new EasedHit();
+    const hatHit = new EasedHit();
     const orbitSpin = new MomentumScalar(0.42, 2.8, 2.2);
 
     let stepFrame: Readonly<MotionFrame> = engine.getMotionFrame();
@@ -692,8 +701,8 @@ export function Study04Sculpture({
       // 5x bass swell (easing smoothly back to 1.0 in mic silence, framed cleanly)
       const rawSwell =
         1.0 +
-        (stepFrame.bassPunch * 0.14 +
-          stepFrame.kickPulse * 0.07 +
+        (bassHit.value * 0.08 +
+          kickHit.value * 0.09 +
           stepFrame.subWeight * 0.04) *
           bassMul +
         stepFrame.dropMix * 0.10 -
@@ -705,7 +714,7 @@ export function Study04Sculpture({
       const rawCurl =
         (0.85 +
           stepFrame.energy * 0.45 * reactMul +
-          stepFrame.bassPunch * 0.45 * bassMul +
+          bassHit.value * 0.32 * bassMul +
           stepFrame.buildMix * 0.42 +
           stepFrame.dropMix * 0.62 -
           stepFrame.breakdownMix * 0.22) *
@@ -716,7 +725,7 @@ export function Study04Sculpture({
       const rawTilt =
         0.14 +
         Math.sin(stepFrame.driftTime * 0.52) *
-          (0.16 + stepFrame.energy * 0.12 * reactMul + stepFrame.bassPunch * 0.10 * bassMul) +
+          (0.16 + stepFrame.energy * 0.12 * reactMul ) +
         stepFrame.cameraSway * 0.14 * reactMul;
       const tiltTarget = stepReduced ? 0.14 : 0.14 + (rawTilt - 0.14) * micActive;
 
@@ -726,7 +735,7 @@ export function Study04Sculpture({
         stepFrame.breakdownMix * 0.48 -
         stepFrame.dropMix * 0.55 -
         stepFrame.buildMix * 0.20 -
-        stepFrame.bassPunch * 0.28 * bassMul;
+        bassHit.value * 0.2 * bassMul;
       const camZTarget = stepReduced ? CAMERA_Z : CAMERA_Z + (rawCamZ - CAMERA_Z) * micActive;
 
       // Boosted orbit spin speed (easing smoothly to 0 in mic silence)
@@ -734,7 +743,6 @@ export function Study04Sculpture({
         ? 0
         : (0.22 +
             stepFrame.energy * 0.42 * reactMul +
-            stepFrame.bassPunch * 0.35 * bassMul +
             stepFrame.midBody * 0.25 * reactMul +
             stepFrame.buildMix * 0.20 +
             stepFrame.dropMix * 0.24 -
@@ -762,9 +770,14 @@ export function Study04Sculpture({
       if (!isReduced) {
         animTime +=
           deltaDrift *
-          (1.0 + frame.energy * 0.8 + frame.bassPunch * 0.9 * currentTweaks.bassPunch) *
+          (1.0 + frame.energy * 0.8) *
           micActive;
       }
+
+      kickHit.step(frame.kickPulse, frame.dtMs);
+      bassHit.step(frame.bassPunch, frame.dtMs);
+      snareHit.step(frame.snarePulse, frame.dtMs);
+      hatHit.step(frame.hatPulse, frame.dtMs);
 
       const alpha = stepper.advance(frame.dtSec, stepSimulation);
       const swellVal = isReduced ? 1.0 : swellSpring.interpolated(alpha);
@@ -788,10 +801,10 @@ export function Study04Sculpture({
         const u = allMaterials[i].uniforms;
         u.u_time.value = animTime;
         u.u_sub.value = frame.subWeight;
-        u.u_kick.value = frame.kickPulse;
-        u.u_bass.value = frame.bassPunch;
-        u.u_mid.value = frame.midBody;
-        u.u_air.value = frame.airShimmer;
+        u.u_kick.value = kickHit.value * SHAPE_HIT_SHARE;
+        u.u_bass.value = bassHit.value * SHAPE_HIT_SHARE;
+        u.u_mid.value = Math.max(frame.midBody, snareHit.value * 0.7);
+        u.u_air.value = Math.max(frame.airShimmer, hatHit.value * 0.7);
         u.u_onset.value = frame.beatPulse;
         u.u_energy.value = frame.energy;
         u.u_motion.value = isReduced

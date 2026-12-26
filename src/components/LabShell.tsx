@@ -190,6 +190,8 @@ export function LabShell({
       }
 
       if (e.code === 'Space' || e.key === ' ') {
+        // Let Space open and close a focused panel section instead of muting
+        if (target?.closest('.panel-section-toggle')) return;
         e.preventDefault();
         void engine.togglePlayOrMute();
         return;
@@ -297,6 +299,12 @@ export function LabShell({
           >
             ×
           </button>
+        </div>
+      )}
+
+      {audioState.awaitingMic && (
+        <div className="status-banner tabular is-waiting" role="status">
+          <span>Allow the mic in your browser to start</span>
         </div>
       )}
 

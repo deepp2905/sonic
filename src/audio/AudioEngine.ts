@@ -132,13 +132,35 @@ export interface AudioEngineState {
   /** 0..1 structure confidence */
   structureConfidence: number;
   error: string | null;
+  /** True while the browser is waiting for the user to allow the microphone */
+  awaitingMic: boolean;
 }
 
 type MotionListener = (frame: Readonly<MotionFrame>) => void;
 type StateListener = (state: Readonly<AudioEngineState>) => void;
 
+/** How long Gain looks back to find the level it swings around */
+const GAIN_AVERAGE_MS = 900;
 const SPECTRUM_BINS = 64;
 const WAVEFORM_SAMPLES = 128;
+
+function describeMicError(err: unknown): string {
+  const name = err instanceof Error ? err.name : '';
+  if (name === 'NotAllowedError') {
+    return 'Mic blocked. Allow it in site settings, then press MIC.';
+  }
+  if (name === 'NotFoundError') return 'No mic found. Connect one, then press MIC.';
+  if (name === 'NotReadableError') {
+    return 'Mic unavailable. Another app may be using it.';
+  }
+  return 'Could not start the mic. Press MIC to try again.';
+}
+
+/** Mic auto-gain: raises quiet room music to a usable level without amplifying a silent room. */
+const MIC_BASE_GAIN = 2.4;
+const MIC_MAX_GAIN = 32;
+const MIC_TARGET_RMS = 0.14;
+const MIC_NOISE_RMS = 0.001;
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -170,7 +192,12 @@ export class AudioEngine {
   private playing = true;
   private demoAudible = false;
   private preset: GenrePreset = 'house';
+  private readonly bandAverages = new Float32Array(4);
+  private readonly spectrumAverages = new Float32Array(SPECTRUM_BINS);
   private error: string | null = null;
+  private awaitingMic = false;
+  /** Bumped on every source change so a late permission answer cannot override a newer choice */
+  private sourceRequest = 0;
   private tuning: AudioTuning = { ...GENRE_PRESETS.house.tuning };
 
   // Smoothing & telemetry state
@@ -196,6 +223,7 @@ export class AudioEngine {
   private floorKick = 0;
   private floorMid = 0;
   private floorAir = 0;
+  private micLevel = 0;
   private snarePulse = 0;
   private hatPulse = 0;
 
@@ -288,6 +316,7 @@ export class AudioEngine {
       musicalState: ss.state,
       structureConfidence: ss.confidence,
       error: this.error,
+      awaitingMic: this.awaitingMic,
     };
   }
 
@@ -406,6 +435,8 @@ export class AudioEngine {
   }
 
   public async setSource(nextSource: AudioSourceType): Promise<void> {
+    const request = ++this.sourceRequest;
+    this.awaitingMic = false;
     if (nextSource === this.source && nextSource === 'demo') {
       this.playing = true;
       this.emitState();
@@ -521,6 +552,8 @@ export class AudioEngine {
         return;
       }
 
+      this.awaitingMic = true;
+      this.emitState();
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -529,12 +562,18 @@ export class AudioEngine {
             autoGainControl: false,
           },
         });
+        if (request !== this.sourceRequest) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        this.awaitingMic = false;
 
         const ctx = this.ensureAudioContext();
         this.captureStream = stream;
         this.captureSourceNode = ctx.createMediaStreamSource(stream);
         this.micGainNode = ctx.createGain();
-        this.micGainNode.gain.value = 2.4;
+        this.micGainNode.gain.value = MIC_BASE_GAIN;
+        this.micLevel = 0;
         this.captureSourceNode.connect(this.micGainNode);
         if (this.analyser) {
           // Connect ONLY to AnalyserNodes — never to ctx.destination
@@ -563,10 +602,9 @@ export class AudioEngine {
         this.error = null;
         this.emitState();
       } catch (err) {
-        this.error =
-          err instanceof Error && err.name === 'NotAllowedError'
-            ? 'Microphone permission denied. Staying on Demo pulse.'
-            : 'Unable to access microphone. Staying on Demo pulse.';
+        if (request !== this.sourceRequest) return;
+        this.awaitingMic = false;
+        this.error = describeMicError(err);
         this.source = 'demo';
         this.playing = true;
         this.emitState();
@@ -627,8 +665,9 @@ export class AudioEngine {
     // Preserve hardware/output latency offset when switching genre feel
     const preservedLatency = this.tuning.latencyOffsetMs;
     this.tuning = { ...config.tuning, latencyOffsetMs: preservedLatency };
-    this.beatClock.setManualBpm(this.tuning.bpm);
-    this.frame.bpm = this.tuning.bpm;
+    // On live input the beat clock follows the music, not the genre
+    if (this.source === 'demo') this.beatClock.setManualBpm(this.tuning.bpm);
+    this.frame.bpm = this.beatClock.state.bpm;
     this.synth?.setPreset(preset);
     this.synth?.setBpm(this.tuning.bpm);
     this.emitState();
@@ -636,9 +675,14 @@ export class AudioEngine {
 
   public setTuning(partial: Partial<AudioTuning>): void {
     if (typeof partial.bpm === 'number') {
-      this.tuning.bpm = clampBpm(partial.bpm);
-      this.beatClock.setManualBpm(this.tuning.bpm);
-      this.synth?.setBpm(this.tuning.bpm);
+      if (this.source === 'demo') {
+        this.tuning.bpm = clampBpm(partial.bpm);
+        this.beatClock.setManualBpm(this.tuning.bpm);
+        this.synth?.setBpm(this.tuning.bpm);
+      } else {
+        // Live input: a hint for the detector. The demo keeps its own tempo.
+        this.beatClock.setManualBpm(partial.bpm);
+      }
     }
     if (typeof partial.sensitivity === 'number') {
       this.tuning.sensitivity = clamp(partial.sensitivity, 0.4, 2.5);
@@ -655,6 +699,13 @@ export class AudioEngine {
     }
     this.frame.bpm = this.beatClock.state.bpm;
     this.emitState();
+  }
+
+  /** Back to the current genre's values, with no latency offset. Live tempo tracking is left alone. */
+  public resetTuning(): void {
+    this.tuning.latencyOffsetMs = 0;
+    this.beatClock.setLatencyOffsetMs(0);
+    this.setGenrePreset(this.preset);
   }
 
   public tapTempo(): number {
@@ -738,6 +789,7 @@ export class AudioEngine {
     mi.rawKick = this.frame.kick;
     mi.rawMid = this.frame.mid;
     mi.rawAir = this.frame.air;
+    mi.hitGain = Math.min(1, this.tuning.sensitivity / GENRE_PRESETS[this.preset].tuning.sensitivity);
     mi.kickOnset = bc.kickOnset;
     mi.snareOnset = bc.snareOnset;
     mi.hatOnset = bc.hatOnset;
@@ -762,7 +814,11 @@ export class AudioEngine {
   }
 
   private updateFrame(now: number, dtMs: number): void {
-    const { sensitivity, attackMs, releaseMs, bpm } = this.tuning;
+    const { attackMs, releaseMs, bpm } = this.tuning;
+    // Bands are levelled at the genre's own gain; the Gain slider then acts relative to it
+    const sensitivity = GENRE_PRESETS[this.preset].tuning.sensitivity;
+    const gain = this.tuning.sensitivity / sensitivity;
+    const gainAlpha = 1 - Math.exp(-dtMs / GAIN_AVERAGE_MS);
     this.frame.bpm = bpm;
     this.frame.playing = this.playing;
     this.frame.source = this.source;
@@ -887,7 +943,7 @@ export class AudioEngine {
           0,
           1
         );
-        spec[i] = smoothAsymmetric(spec[i], targetBin, dtMs, attackMs, releaseMs);
+        spec[i] = smoothAsymmetric(spec[i], applyGain(targetBin, gain, this.spectrumAverages, i, gainAlpha), dtMs, attackMs * 0.5, releaseMs * 0.5);
       }
 
       const wave = this.frame.waveform;
@@ -949,6 +1005,7 @@ export class AudioEngine {
       const nyquist = this.ctx.sampleRate / 2;
       const hzPerBin = nyquist / this.freqBins.length;
       const isMic = this.source === 'mic';
+      if (isMic) this.updateMicGain(dtMs);
 
       // Shared pure-TS signal analyzer (512–1024 sample kick window + pre-AGC levels)
       const feats = this.signalAnalyzer.analyze(
@@ -1037,6 +1094,9 @@ export class AudioEngine {
           this.frame.onset = 1.0;
           scaledKick = clamp(scaledKick + (isMic ? 0.42 : 0.32), 0, 1);
           scaledSub = clamp(scaledSub + (isMic ? 0.28 : 0.18), 0, 1);
+        } else if (bc.assistedBeat > 0.5) {
+          // Beat kept by the rhythm assist but not heard as a kick: a softer hit than a real one
+          this.frame.onset = Math.max(this.frame.onset, 0.72);
         } else {
           this.frame.onset *= Math.exp(-dtMs / 115);
           if (this.frame.onset < 0.002) this.frame.onset = 0;
@@ -1089,7 +1149,7 @@ export class AudioEngine {
         const shapedBin =
           this.source === 'demo' ? normalizedBin : Math.pow(clamp(normalizedBin, 0, 1.5), 0.78);
         const rawBin = micSilent ? 0 : clamp(shapedBin * sensitivity * specDrive, 0, 1);
-        spec[i] = smoothAsymmetric(spec[i], rawBin, dtMs, attackMs, releaseMs);
+        spec[i] = smoothAsymmetric(spec[i], applyGain(rawBin, gain, this.spectrumAverages, i, gainAlpha), dtMs, attackMs * 0.5, releaseMs * 0.5);
       }
 
       const wave = this.frame.waveform;
@@ -1098,6 +1158,11 @@ export class AudioEngine {
         wave[i] = (this.timeBins[i * stride] - 128) / 128;
       }
     }
+
+    scaledSub = applyGain(scaledSub, gain, this.bandAverages, 0, gainAlpha);
+    scaledKick = applyGain(scaledKick, gain, this.bandAverages, 1, gainAlpha);
+    scaledMid = applyGain(scaledMid, gain, this.bandAverages, 2, gainAlpha);
+    scaledAir = applyGain(scaledAir, gain, this.bandAverages, 3, gainAlpha);
 
     // Asymmetric attack/release smoothing
     this.frame.sub = smoothAsymmetric(
@@ -1153,6 +1218,20 @@ export class AudioEngine {
     }
   }
 
+  /** Slowly steers mic gain toward a steady level; holds its setting when the room is silent. */
+  private updateMicGain(dtMs: number): void {
+    if (!this.micGainNode || !this.kickWindow || !this.ctx) return;
+    const gain = this.micGainNode.gain.value;
+    let sum = 0;
+    for (let i = 0; i < this.kickWindow.length; i++) sum += this.kickWindow[i] * this.kickWindow[i];
+    const inputRms = Math.sqrt(sum / this.kickWindow.length) / Math.max(0.1, gain);
+    this.micLevel += (inputRms - this.micLevel) * (1 - Math.exp(-dtMs / 700));
+    if (this.micLevel < MIC_NOISE_RMS) return;
+    const target = clamp(MIC_TARGET_RMS / this.micLevel, 1, MIC_MAX_GAIN);
+    // Back off quickly when loud, rise slowly when quiet, so beats never pump the gain
+    this.micGainNode.gain.setTargetAtTime(target, this.ctx.currentTime, target < gain ? 0.4 : 1.2);
+  }
+
   private updateAdaptiveBand(
     raw: number,
     dtMs: number,
@@ -1203,6 +1282,22 @@ export class AudioEngine {
     const base = floor * (isMic ? 0.72 : 0.55);
     return clamp((raw - base) / Math.max(isMic ? 0.08 : 0.14, peak - base), 0, 1);
   }
+}
+
+/**
+ * Gain below 1 quietens. Above 1 it widens the swing around the recent average, so peaks grow and
+ * dips deepen; plain multiplication would pin an already full signal at 1 and flatten it.
+ */
+function applyGain(
+  value: number,
+  gain: number,
+  averages: Float32Array,
+  index: number,
+  alpha: number
+): number {
+  const average = averages[index] + (value - averages[index]) * alpha;
+  averages[index] = average;
+  return clamp(gain <= 1 ? value * gain : average + (value - average) * gain, 0, 1);
 }
 
 /**

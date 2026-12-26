@@ -125,7 +125,7 @@ float spireAmplitude(float idx) {
   float bassWave = 0.11 * sin(sym * 10.5 - u_time * 4.5) * u_bass * u_bassPunch * (0.35 + 0.65 * (1.0 - sym));
 
   float bandDrive = (
-    centralCathedral * (u_kick * 0.52 + u_onset * 0.34 + u_sub * 0.20) +
+    centralCathedral * (u_kick * 0.72 + u_onset * 0.20 + u_sub * 0.12) +
     flankButtress * 1.10 * (u_mid * 0.55 + u_energy * 0.20) +
     outerWing * 1.95 * (u_air * 0.68 + u_mid * 0.16 + u_buildMix * 0.22 + u_tension * 0.10)
   ) * u_reactivity;
@@ -559,8 +559,9 @@ export function Study03Horizon({
       if (uSub) gl.uniform1f(uSub, frame.subWeight);
       if (uBass) gl.uniform1f(uBass, frame.bassPunch);
       if (uKick) gl.uniform1f(uKick, frame.kickPulse);
-      if (uMid) gl.uniform1f(uMid, frame.midBody);
-      if (uAir) gl.uniform1f(uAir, frame.airShimmer);
+      // Kick owns the centre spires, snare the flanks, hats the outer wings
+      if (uMid) gl.uniform1f(uMid, Math.max(frame.midBody, frame.snarePulse * 0.8));
+      if (uAir) gl.uniform1f(uAir, Math.max(frame.airShimmer, frame.hatPulse * 0.85));
       if (uOnset) gl.uniform1f(uOnset, frame.beatPulse * 0.65);
       if (uEnergy) gl.uniform1f(uEnergy, frame.energy);
       if (uMicSilence) gl.uniform1f(uMicSilence, frame.micSilenceMix);

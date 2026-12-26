@@ -171,6 +171,28 @@ export function createDefaultStudyTweaks(): AllStudyTweaks {
   };
 }
 
+export type TweakGroup = 'motion' | 'shape' | 'look';
+
+export const TWEAK_GROUPS: readonly { id: TweakGroup; label: string }[] = [
+  { id: 'motion', label: 'Motion' },
+  { id: 'shape', label: 'Shape' },
+  { id: 'look', label: 'Look' },
+];
+
+const SHAPE_KEYS: ReadonlySet<string> = new Set([
+  'curveIntensity', 'width', 'height', 'length', 'radius', 'cellGap', 'spireHeight', 'amplitude', 'twist',
+]);
+const LOOK_KEYS: ReadonlySet<string> = new Set([
+  'glow', 'unlitOpacity', 'colorRichness', 'colorFlow', 'coreGlow', 'particleSize',
+  'tileDensity', 'tileOpacity', 'wireOpacity',
+]);
+
+/** Panel section a control belongs to; anything not listed is motion. */
+export function getTweakGroup(key: string): TweakGroup {
+  if (SHAPE_KEYS.has(key)) return 'shape';
+  return LOOK_KEYS.has(key) ? 'look' : 'motion';
+}
+
 const CUBE_TWEAK_SCHEMA: readonly TweakControlSpec<keyof CubeTweaks>[] = [
   { kind: 'slider', key: 'curveIntensity', label: 'Curve', min: 0, max: 4.5, step: 0.05, decimals: 2 },
   { kind: 'slider', key: 'width', label: 'Width', min: 4.0, max: 20.0, step: 0.2, decimals: 1 },
