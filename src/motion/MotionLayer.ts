@@ -1,13 +1,17 @@
 /**
- * Shared Authoritative Motion Layer
+ * Shared Authoritative Motion Layer (Calm Liquid Reference — Study 05 feel)
  *
  * Single source of truth between Audio/DSP and ALL 5 visual studies.
  * Studies must NEVER read raw audio values directly.
  *
  * Guarantees:
- * - Fast percussion (kick, snare, hat): 1–2 frame attack, smooth exponential release.
+ * - Calm, always-moving, never sharp, never static (Study 05 reference).
+ * - Pre-beat anticipation (~100 ms lead) so soft peaks land ON the predicted beat.
+ * - Percussion attack eases over ~80–120 ms (tauAttack 42–48 ms) with a smooth
+ *   ~500–700 ms release (tauRelease 240–275 ms) — zero 1-frame snaps.
  * - Energy, color, camera, scene & structure weights: velocity-preserving damped springs
  *   that can be interrupted at any frame without jumping or losing momentum.
+ * - Always-advancing `driftTime` and `idleBreath` for slow alive drift during silence.
  * - Every input and every output is finite-checked (rejects NaN & Infinity) and clamped.
  * - Frame-rate independent with delta-time strictly capped at MAX_DT_SEC = 0.05s.
  * - Zero per-frame allocations (mutates pre-allocated buffers in place).
@@ -54,12 +58,18 @@ export interface MotionFrame {
   dtSec: number;
   dtMs: number;
   elapsedSec: number;
+  /** Continuously advancing drift clock (keeps slow alive motion in silence) */
+  driftTime: number;
+  /** Slow sinusoidal idle breathing scalar (0..1) */
+  idleBreath: number;
 
-  // Fast percussion (1–2 frame attack, smooth release)
+  // Calm liquid percussion (80–120ms attack, 500–700ms release, pre-beat anticipation)
   kickPulse: number;
   snarePulse: number;
   hatPulse: number;
   beatPulse: number;
+  /** 0..1 smooth anticipation ramp rising ~100ms before the predicted beat */
+  anticipation: number;
 
   // Interruptible velocity-preserving macro channels (DampedSpring outputs)
   energy: number;
@@ -98,30 +108,35 @@ export interface MotionFrame {
 }
 
 export class MotionLayer {
-  // Fast percussion targets/states (exponential 1–2 frame attack)
+  // Calm liquid percussion followers (80–120ms attack, 500–700ms release)
+  // Two-stage cascade eliminates sharp instantaneous corner slopes on hit entry.
+  private kickStage1 = 0;
   private kickEnv = 0;
+  private snareStage1 = 0;
   private snareEnv = 0;
+  private hatStage1 = 0;
   private hatEnv = 0;
+  private beatStage1 = 0;
   private beatEnv = 0;
-  private prevBeatPhase = 0;
+  private anticipationEnv = 0;
 
-  // Slow interruptible velocity-preserving springs
-  // Note: tuned slightly overdamped/critically damped for fluid club-grade elegance
-  private readonly energySpring = new DampedSpring(0.32, 16, 8.2, 0, 1);
-  private readonly subSpring = new DampedSpring(0.28, 34, 11.2, 0, 1);
-  private readonly midSpring = new DampedSpring(0.22, 42, 12.2, 0, 1);
-  private readonly airSpring = new DampedSpring(0.18, 64, 15.0, 0, 1);
-  private readonly colorSpring = new DampedSpring(0.15, 10, 6.4, 0, 1);
-  private readonly camZoomSpring = new DampedSpring(0.0, 14, 7.6, 0, 1);
-  private readonly camSwaySpring = new DampedSpring(0.0, 9, 6.0, -1, 1);
-  private readonly tensionSpring = new DampedSpring(0.0, 18, 8.5, 0, 1);
-  private readonly breakSpring = new DampedSpring(0.0, 12, 7.2, 0, 1);
-  private readonly buildSpring = new DampedSpring(0.0, 15, 7.8, 0, 1);
-  private readonly dropSpring = new DampedSpring(0.0, 26, 9.8, 0, 1);
-  private readonly idleSpring = new DampedSpring(0.0, 8, 5.8, 0, 1);
-  private readonly lumSpring = new DampedSpring(0.0, 38, 12.0, 0, 1);
+  // Slow interruptible velocity-preserving springs (Study 05 architectural elegance)
+  private readonly energySpring = new DampedSpring(0.32, 12, 7.6, 0, 1);
+  private readonly subSpring = new DampedSpring(0.28, 18, 8.8, 0, 1);
+  private readonly midSpring = new DampedSpring(0.22, 20, 9.4, 0, 1);
+  private readonly airSpring = new DampedSpring(0.18, 26, 10.6, 0, 1);
+  private readonly colorSpring = new DampedSpring(0.15, 8, 5.8, 0, 1);
+  private readonly camZoomSpring = new DampedSpring(0.0, 10, 6.8, 0, 1);
+  private readonly camSwaySpring = new DampedSpring(0.0, 6.5, 5.2, -1, 1);
+  private readonly tensionSpring = new DampedSpring(0.0, 12, 7.4, 0, 1);
+  private readonly breakSpring = new DampedSpring(0.0, 9, 6.4, 0, 1);
+  private readonly buildSpring = new DampedSpring(0.0, 11, 7.0, 0, 1);
+  private readonly dropSpring = new DampedSpring(0.0, 16, 8.2, 0, 1);
+  private readonly idleSpring = new DampedSpring(0.0, 6, 5.2, 0, 1);
+  private readonly lumSpring = new DampedSpring(0.0, 18, 9.0, 0, 1);
 
   private elapsedSec = 0;
+  private driftTime = 0;
   private lastInputDrop = 0;
   private stallFrames = 0;
   private sourceCrossfadeTimer = 0;
@@ -133,10 +148,13 @@ export class MotionLayer {
     dtSec: 1 / 60,
     dtMs: 16.67,
     elapsedSec: 0,
+    driftTime: 0,
+    idleBreath: 0.5,
     kickPulse: 0,
     snarePulse: 0,
     hatPulse: 0,
     beatPulse: 0,
+    anticipation: 0,
     energy: 0.32,
     subWeight: 0.28,
     midBody: 0.22,
@@ -179,7 +197,7 @@ export class MotionLayer {
    */
   public notifySourceSwitch(): void {
     this.stallFrames = 1;
-    this.sourceCrossfadeTimer = 0.28;
+    this.sourceCrossfadeTimer = 0.36;
   }
 
   /**
@@ -187,7 +205,7 @@ export class MotionLayer {
    * keeping springs smoothly coasting from their current value & velocity.
    */
   public notifyTrackCut(): void {
-    this.sourceCrossfadeTimer = 0.24;
+    this.sourceCrossfadeTimer = 0.32;
   }
 
   public update(rawDtMs: number, input: Readonly<MotionLayerInput>): Readonly<MotionFrame> {
@@ -223,34 +241,65 @@ export class MotionLayer {
     let cutSoftener = 1.0;
     if (this.sourceCrossfadeTimer > 0) {
       this.sourceCrossfadeTimer = Math.max(0, this.sourceCrossfadeTimer - dtSec);
-      const u = 1 - this.sourceCrossfadeTimer / 0.28;
-      cutSoftener = 0.38 + 0.62 * finiteClamp(u, 0, 1, 1);
+      const u = 1 - this.sourceCrossfadeTimer / 0.36;
+      cutSoftener = 0.42 + 0.58 * finiteClamp(u, 0, 1, 1);
     }
 
-    // 3. Fast percussion: 1–2 frame attack (tau 6–10ms), smooth release
-    //    Reaches ~90%+ within 2 frames at 60fps (~33ms) while remaining frame-rate independent.
-    const kickTarget = Math.max(inKick, inKickOnset > 0.5 ? 1.0 : 0) * cutSoftener;
-    const snareTarget = Math.max(inMid * 0.45, inSnareOnset > 0.5 ? 1.0 : 0) * cutSoftener;
-    const hatTarget = Math.max(inAir * 0.55, inHatOnset > 0.5 ? 1.0 : 0) * cutSoftener;
+    // Always-moving slow drift clock & breathing cycle (stays alive even in silence)
+    const driftSpeed = playing && !isSilence ? 0.48 + this.prevEnergyOut * 0.62 : 0.35;
+    this.driftTime += dtSec * driftSpeed;
+    const idleBreath = 0.5 + 0.5 * Math.sin(this.driftTime * 0.92);
 
-    const kTau = kickTarget > this.kickEnv ? 7.5 : 135;
-    const sTau = snareTarget > this.snareEnv ? 8.5 : 115;
-    const hTau = hatTarget > this.hatEnv ? 6.5 : 75;
+    // 3. Pre-beat anticipation: start rising ~100 ms before the predicted beat
+    //    so the soft eased peak lands ON the beat instead of reacting late.
+    const LEAD_MS = 100;
+    let rawAntic = 0;
+    if (playing && !isSilence && !input.ambiguousTempo && inConf >= 0.35) {
+      if (inNextBeatMs <= LEAD_MS) {
+        const u = finiteClamp(1 - inNextBeatMs / LEAD_MS, 0, 1, 0);
+        // Smoothstep ramp (zero slope at entry and peak)
+        rawAntic = u * u * (3 - 2 * u) * (0.55 + 0.45 * inConf);
+      } else if (inBeatPhase < 0.08) {
+        // Gentle crest carry right through the beat crossing
+        const u = finiteClamp(1 - inBeatPhase / 0.08, 0, 1, 0);
+        rawAntic = u * (0.5 + 0.35 * inConf);
+      }
+    }
+    const aTau = rawAntic > this.anticipationEnv ? 36 : 190;
+    this.anticipationEnv += (rawAntic * cutSoftener - this.anticipationEnv) * expAlpha(dtMs, aTau);
 
-    this.kickEnv += (kickTarget - this.kickEnv) * expAlpha(dtMs, kTau);
-    this.snareEnv += (snareTarget - this.snareEnv) * expAlpha(dtMs, sTau);
-    this.hatEnv += (hatTarget - this.hatEnv) * expAlpha(dtMs, hTau);
+    // 4. Calm liquid percussion: 80–120 ms attack, 500–700 ms release
+    //    Two-stage soft easing ensures zero sharp corners or single-frame snaps.
+    const kickTarget =
+      Math.max(inKick * 0.92, inKickOnset > 0.5 ? 0.92 : 0, this.anticipationEnv * 0.85) * cutSoftener;
+    const snareTarget = Math.max(inMid * 0.42, inSnareOnset > 0.5 ? 0.86 : 0) * cutSoftener;
+    const hatTarget = Math.max(inAir * 0.48, inHatOnset > 0.5 ? 0.78 : 0) * cutSoftener;
 
-    // Predicted beat crossing pulse (keeps visual pulse locked smoothly through short gaps)
-    const phaseWrapped = inBeatPhase < this.prevBeatPhase && this.prevBeatPhase - inBeatPhase > 0.5;
-    this.prevBeatPhase = inBeatPhase;
-    const predictedTarget =
-      playing && !isSilence && inConf > 0.35 && phaseWrapped ? Math.max(0.65, inConf) : 0;
-    const beatTarget = Math.max(this.kickEnv, predictedTarget);
-    const bTau = beatTarget > this.beatEnv ? 7.0 : 145;
-    this.beatEnv += (beatTarget - this.beatEnv) * expAlpha(dtMs, bTau);
+    // Stage 1 -> Stage 2 time constants:
+    //   Attack:  ~42-46ms per stage -> ~95-115ms to reach ~90% smooth peak
+    //   Release: ~240-265ms         -> ~550-620ms to release smoothly
+    const kA1 = expAlpha(dtMs, kickTarget > this.kickStage1 ? 42 : 250);
+    this.kickStage1 += (kickTarget - this.kickStage1) * kA1;
+    const kA2 = expAlpha(dtMs, this.kickStage1 > this.kickEnv ? 44 : 265);
+    this.kickEnv += (this.kickStage1 - this.kickEnv) * kA2;
 
-    // 4. Calm idle target when paused, silent, or beat confidence is low/ambiguous
+    const sA1 = expAlpha(dtMs, snareTarget > this.snareStage1 ? 45 : 240);
+    this.snareStage1 += (snareTarget - this.snareStage1) * sA1;
+    const sA2 = expAlpha(dtMs, this.snareStage1 > this.snareEnv ? 46 : 255);
+    this.snareEnv += (this.snareStage1 - this.snareEnv) * sA2;
+
+    const hA1 = expAlpha(dtMs, hatTarget > this.hatStage1 ? 40 : 215);
+    this.hatStage1 += (hatTarget - this.hatStage1) * hA1;
+    const hA2 = expAlpha(dtMs, this.hatStage1 > this.hatEnv ? 42 : 235);
+    this.hatEnv += (this.hatStage1 - this.hatEnv) * hA2;
+
+    const beatTarget = Math.max(this.kickStage1, this.anticipationEnv * 0.92) * cutSoftener;
+    const bA1 = expAlpha(dtMs, beatTarget > this.beatStage1 ? 44 : 255);
+    this.beatStage1 += (beatTarget - this.beatStage1) * bA1;
+    const bA2 = expAlpha(dtMs, this.beatStage1 > this.beatEnv ? 46 : 275);
+    this.beatEnv += (this.beatStage1 - this.beatEnv) * bA2;
+
+    // 5. Calm idle target when paused, silent, or beat confidence is low/ambiguous
     const lowConfFactor =
       !playing || isSilence
         ? 1.0
@@ -259,27 +308,26 @@ export class MotionLayer {
           : inConf < 0.38
             ? finiteClamp((0.38 - inConf) / 0.38, 0, 1, 0)
             : 0;
-    const idleBreath = 0.5 + 0.5 * Math.sin(this.elapsedSec * 0.85);
     const calmIdle = this.idleSpring.step(lowConfFactor, dtSec);
 
-    // 5. Slow interruptible velocity-preserving springs
+    // 6. Slow interruptible velocity-preserving springs
     const isBreak = playing && input.musicalState === 'breakdown' ? 1 : 0;
     const isBuild = playing && input.musicalState === 'build' ? 1 : 0;
     const isDrop = playing && input.musicalState === 'drop' ? 1 : 0;
 
-    // Subtle velocity impulse on fresh confirmed drop (never teleports!)
+    // Subtle smooth velocity lift on fresh confirmed drop (never teleports or spikes)
     if (inDrop > 0.65 && this.lastInputDrop <= 0.65) {
-      this.camZoomSpring.impulse(1.8);
-      this.energySpring.impulse(1.2);
-      this.lumSpring.impulse(2.2);
+      this.camZoomSpring.impulse(0.65);
+      this.energySpring.impulse(0.45);
+      this.lumSpring.impulse(0.55);
     }
     this.lastInputDrop = inDrop;
 
     const idleEnergyFloor = 0.14 + idleBreath * 0.08;
-    const targetEnergy = inEnergy * (1 - calmIdle * 0.45) + idleEnergyFloor * (calmIdle * 0.45);
-    const targetSub = inSub * (1 - calmIdle * 0.35) + (0.08 + idleBreath * 0.06) * calmIdle;
-    const targetMid = inMid * (1 - calmIdle * 0.3) + (0.06 + idleBreath * 0.05) * calmIdle;
-    const targetAir = inAir * (1 - calmIdle * 0.25) + 0.04 * calmIdle;
+    const targetEnergy = inEnergy * (1 - calmIdle * 0.48) + idleEnergyFloor * (calmIdle * 0.48);
+    const targetSub = inSub * (1 - calmIdle * 0.38) + (0.08 + idleBreath * 0.06) * calmIdle;
+    const targetMid = inMid * (1 - calmIdle * 0.35) + (0.06 + idleBreath * 0.05) * calmIdle;
+    const targetAir = inAir * (1 - calmIdle * 0.32) + (0.04 + idleBreath * 0.03) * calmIdle;
 
     const breakMix = this.breakSpring.step(isBreak, dtSec);
     const buildMix = this.buildSpring.step(isBuild, dtSec);
@@ -293,58 +341,63 @@ export class MotionLayer {
 
     const targetColor = finiteClamp(energy * 0.55 + sceneTension * 0.25 + dropMix * 0.35 - breakMix * 0.2, 0, 1, 0);
     const targetZoom = finiteClamp(energy * 0.35 + dropMix * 0.45 + sceneTension * 0.2 - breakMix * 0.15, 0, 1, 0);
-    const targetSway = Math.sin(this.elapsedSec * (0.42 + energy * 0.25)) * (0.28 + 0.42 * (1 - calmIdle * 0.5));
-    const targetLum = finiteClamp(inDrop * 0.7 + dropMix * 0.28 + this.kickEnv * 0.18 * (1 - calmIdle * 0.7), 0, 1, 0);
+    const targetSway = Math.sin(this.driftTime * (0.48 + energy * 0.22)) * (0.3 + 0.38 * (1 - calmIdle * 0.4));
+    const targetLum = finiteClamp(
+      inDrop * 0.45 + dropMix * 0.32 + this.kickEnv * 0.14 * (1 - calmIdle * 0.7),
+      0,
+      1,
+      0
+    );
 
     const colorShift = this.colorSpring.step(targetColor, dtSec);
     const cameraZoom = this.camZoomSpring.step(targetZoom, dtSec);
     const cameraSway = this.camSwaySpring.step(targetSway, dtSec);
     const luminanceBoost = this.lumSpring.step(targetLum, dtSec);
 
-    // Slew-rate guards against sudden loudness spikes / extreme transients
-    const maxEnergyStep = 1.9 * dtSec;
-    const maxColorStep = 1.4 * dtSec;
-    const maxLumStep = 3.6 * dtSec;
-    const safeEnergy = slewClamp(this.prevEnergyOut, energy, maxEnergyStep);
-    const safeColor = slewClamp(this.prevColorOut, colorShift, maxColorStep);
-    const safeLum = slewClamp(this.prevLumOut, luminanceBoost * cutSoftener, maxLumStep);
+    // Gentle slew-rate guards against sudden loudness spikes / extreme transients
+    const safeEnergy = slewClamp(this.prevEnergyOut, energy, 1.15 * dtSec);
+    const safeColor = slewClamp(this.prevColorOut, colorShift, 0.9 * dtSec);
+    const safeLum = slewClamp(this.prevLumOut, luminanceBoost * cutSoftener, 1.45 * dtSec);
     this.prevEnergyOut = safeEnergy;
     this.prevColorOut = safeColor;
     this.prevLumOut = safeLum;
 
-    // 6. Sanitize & frame-rate-independently smooth spectrum[64] and waveform[128]
+    // 7. Sanitize & calmly smooth spectrum[64] (44ms attack / 240ms release) and waveform[128]
     const specOut = this.frame.spectrum;
     const specIn = input.spectrum;
     const sCount = Math.min(MOTION_SPECTRUM_BINS, specIn ? specIn.length : 0);
     for (let i = 0; i < MOTION_SPECTRUM_BINS; i++) {
       const raw = i < sCount && playing ? finiteClamp(specIn[i], 0, 1, 0) : 0;
-      const idleWave = 0.03 + 0.03 * Math.sin(this.elapsedSec * 0.9 + i * 0.22);
-      const target = Math.max(raw, idleWave * calmIdle);
-      const tau = target > specOut[i] ? 16 : 115;
+      const idleWave = 0.04 + 0.035 * Math.sin(this.driftTime * 0.85 + i * 0.2);
+      const target = Math.max(raw * (1 - calmIdle * 0.45), idleWave * (0.35 + calmIdle * 0.65));
+      const tau = target > specOut[i] ? 44 : 240;
       specOut[i] = finiteClamp(specOut[i] + (target - specOut[i]) * expAlpha(dtMs, tau), 0, 1, 0);
     }
 
     const waveOut = this.frame.waveform;
     const waveIn = input.waveform;
     const wCount = Math.min(MOTION_WAVEFORM_SAMPLES, waveIn ? waveIn.length : 0);
-    const wAlpha = expAlpha(dtMs, 14);
+    const wAlpha = expAlpha(dtMs, 38);
     for (let i = 0; i < MOTION_WAVEFORM_SAMPLES; i++) {
       const raw = i < wCount && playing ? finiteClamp(waveIn[i], -1, 1, 0) : 0;
-      const idleW = Math.sin(this.elapsedSec * 1.4 + i * 0.12) * 0.06 * calmIdle;
-      const target = raw * (1 - calmIdle * 0.35) + idleW;
+      const idleW = Math.sin(this.driftTime * 1.15 + i * 0.12) * 0.07 * Math.max(0.25, calmIdle);
+      const target = raw * (1 - calmIdle * 0.45) + idleW;
       waveOut[i] = finiteClamp(waveOut[i] + (target - waveOut[i]) * wAlpha, -1, 1, 0);
     }
 
-    // 7. Write final strictly-clamped, NaN-free output frame
+    // 8. Write final strictly-clamped, NaN-free output frame
     const f = this.frame;
     f.dtSec = dtSec;
     f.dtMs = dtMs;
     f.elapsedSec = this.elapsedSec;
+    f.driftTime = this.driftTime;
+    f.idleBreath = finiteClamp(idleBreath, 0, 1, 0.5);
 
     f.kickPulse = finiteClamp(this.kickEnv, 0, 1, 0);
     f.snarePulse = finiteClamp(this.snareEnv, 0, 1, 0);
     f.hatPulse = finiteClamp(this.hatEnv, 0, 1, 0);
     f.beatPulse = finiteClamp(this.beatEnv, 0, 1, 0);
+    f.anticipation = finiteClamp(this.anticipationEnv, 0, 1, 0);
 
     f.energy = finiteClamp(safeEnergy, 0, 1, 0);
     f.subWeight = finiteClamp(subWeight, 0, 1, 0);

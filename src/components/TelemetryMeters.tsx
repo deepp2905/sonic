@@ -26,8 +26,8 @@ export function TelemetryMeters({
   const beatDotRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
-    return engine.subscribe((frame) => {
-      const values = [frame.sub, frame.kick, frame.mid, frame.air];
+    return engine.subscribeMotion((frame) => {
+      const values = [frame.subWeight, frame.kickPulse, frame.midBody, frame.airShimmer];
       for (let i = 0; i < 4; i++) {
         const v = Math.max(0, Math.min(1, values[i]));
         const bar = barRefs.current[i];
@@ -48,7 +48,7 @@ export function TelemetryMeters({
         } else if (reducedMotion) {
           dot.style.opacity = (0.45 + frame.energy * 0.45).toFixed(3);
         } else {
-          const pulse = Math.exp(-frame.beatPhase * 4.2);
+          const pulse = Math.max(frame.beatPulse * 0.85, Math.exp(-frame.beatPhase * 3.6) * 0.65);
           dot.style.opacity = (0.3 + pulse * 0.7).toFixed(3);
         }
       }
