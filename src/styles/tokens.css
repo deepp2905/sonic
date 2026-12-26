@@ -31,10 +31,18 @@
   /* Default Fallback Tokens (mono-raw dark) */
   --bg: #000000;
   --surface: rgba(10, 10, 10, 0.86);
-  --surface-dock: rgba(12, 13, 15, 0.48);
-  --surface-popover: rgba(14, 15, 18, 0.68);
-  --surface-hover: rgba(255, 255, 255, 0.08);
-  --dock-active-pill: rgba(255, 255, 255, 0.11);
+  --surface-dock: rgba(196, 200, 208, 0.13);
+  --surface-popover: rgba(182, 188, 198, 0.16);
+  --panel-border: rgba(255, 255, 255, 0.14);
+  --control-track: rgba(255, 255, 255, 0.16);
+  --control-track-fill: rgba(255, 255, 255, 0.36);
+  --control-pill: rgba(255, 255, 255, 0.08);
+  --control-pill-border: rgba(255, 255, 255, 0.12);
+  --control-thumb: #ffffff;
+  --control-active-bg: rgba(255, 255, 255, 0.18);
+  --control-active-ink: #ffffff;
+  --surface-hover: rgba(255, 255, 255, 0.10);
+  --dock-active-pill: rgba(255, 255, 255, 0.16);
   --ink: #ffffff;
   --ink-muted: rgba(255, 255, 255, 0.56);
   --ink-subtle: rgba(255, 255, 255, 0.34);
@@ -48,19 +56,27 @@
   --stop-3: #6b6b6b;
   --stop-4: #262626;
   --stop-5: #262626;
-  --shadow-dock: 0 12px 32px rgba(0, 0, 0, 0.28);
-  --shadow-popover: 0 18px 48px rgba(0, 0, 0, 0.42);
+  --shadow-dock: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 12px 32px rgba(0, 0, 0, 0.32);
+  --shadow-popover: 0 1px 0 rgba(255, 255, 255, 0.10) inset, 0 20px 52px rgba(0, 0, 0, 0.38);
 }
 
 :root[data-mode='light'] {
-  --surface-dock: rgba(250, 250, 248, 0.56);
-  --surface-popover: rgba(252, 252, 250, 0.72);
-  --surface-hover: rgba(0, 0, 0, 0.06);
-  --dock-active-pill: rgba(10, 10, 12, 0.09);
+  --surface-dock: rgba(28, 30, 36, 0.10);
+  --surface-popover: rgba(26, 28, 34, 0.13);
+  --panel-border: rgba(0, 0, 0, 0.12);
+  --control-track: rgba(0, 0, 0, 0.16);
+  --control-track-fill: rgba(0, 0, 0, 0.34);
+  --control-pill: rgba(0, 0, 0, 0.06);
+  --control-pill-border: rgba(0, 0, 0, 0.12);
+  --control-thumb: #141518;
+  --control-active-bg: rgba(0, 0, 0, 0.14);
+  --control-active-ink: #0c0d10;
+  --surface-hover: rgba(0, 0, 0, 0.08);
+  --dock-active-pill: rgba(0, 0, 0, 0.12);
   --ink-subtle: rgba(0, 0, 0, 0.36);
   --hairline-strong: rgba(0, 0, 0, 0.24);
-  --shadow-dock: 0 10px 28px rgba(0, 0, 0, 0.08);
-  --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.11);
+  --shadow-dock: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 10px 28px rgba(0, 0, 0, 0.10);
+  --shadow-popover: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 18px 44px rgba(0, 0, 0, 0.14);
 }
 
 /* ==========================================================================
