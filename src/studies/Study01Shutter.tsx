@@ -91,38 +91,53 @@ export function Study01Shutter({
 
   const visuals = useMemo(() => {
     const [s0, s1, s2, s3] = tokens.stops;
-    const bevelLight = isLight ? 'rgba(255, 255, 255, 0.45)' : 'rgba(255, 255, 255, 0.18)';
-    const bevelDark = isLight ? 'rgba(0, 0, 0, 0.16)' : 'rgba(0, 0, 0, 0.38)';
-    const fresnel = `linear-gradient(180deg, ${bevelLight} 0%, rgba(0, 0, 0, 0) 42%, ${bevelDark} 100%)`;
+    const bevelLight = isLight ? 'rgba(255, 255, 255, 0.58)' : 'rgba(255, 255, 255, 0.22)';
+    const bevelDark = isLight ? 'rgba(0, 0, 0, 0.28)' : 'rgba(0, 0, 0, 0.42)';
+    const fresnel = `linear-gradient(180deg, ${bevelLight} 0%, rgba(255, 255, 255, 0.04) 24%, rgba(0, 0, 0, 0) 48%, ${bevelDark} 100%)`;
 
     const haloBg = [
-      `radial-gradient(circle at 28% 32%, ${hexToRgba(s0, isLight ? 0.72 : 0.84)} 0%, rgba(0, 0, 0, 0) 56%)`,
-      `radial-gradient(circle at 72% 28%, ${hexToRgba(s1, isLight ? 0.64 : 0.76)} 0%, rgba(0, 0, 0, 0) 54%)`,
-      `radial-gradient(circle at 34% 72%, ${hexToRgba(s2, isLight ? 0.68 : 0.8)} 0%, rgba(0, 0, 0, 0) 58%)`,
-      `radial-gradient(circle at 70% 68%, ${hexToRgba(s3, isLight ? 0.6 : 0.72)} 0%, rgba(0, 0, 0, 0) 55%)`,
-      `radial-gradient(circle at 50% 50%, ${hexToRgba(s1, isLight ? 0.34 : 0.42)} 0%, rgba(0, 0, 0, 0) 68%)`,
+      `radial-gradient(circle at 50% 24%, ${hexToRgba(s3, isLight ? 0.52 : 0.72)} 0%, rgba(0, 0, 0, 0) 50%)`,
+      `radial-gradient(circle at 28% 34%, ${hexToRgba(s0, isLight ? 0.68 : 0.84)} 0%, rgba(0, 0, 0, 0) 56%)`,
+      `radial-gradient(circle at 74% 30%, ${hexToRgba(s2, isLight ? 0.62 : 0.78)} 0%, rgba(0, 0, 0, 0) 54%)`,
+      `radial-gradient(circle at 34% 72%, ${hexToRgba(s2, isLight ? 0.64 : 0.80)} 0%, rgba(0, 0, 0, 0) 58%)`,
+      `radial-gradient(circle at 70% 68%, ${hexToRgba(s1, isLight ? 0.58 : 0.72)} 0%, rgba(0, 0, 0, 0) 55%)`,
+      `radial-gradient(circle at 50% 50%, ${hexToRgba(s2, isLight ? 0.30 : 0.48)} 0%, rgba(0, 0, 0, 0) 70%)`,
     ].join(', ');
 
-    const orbBg = [
-      `radial-gradient(circle at 26% 24%, ${hexToRgba(s0, 0.94)} 0%, ${hexToRgba(s0, 0.4)} 34%, rgba(0, 0, 0, 0) 68%)`,
-      `radial-gradient(circle at 76% 24%, ${hexToRgba(s1, 0.92)} 0%, ${hexToRgba(s1, 0.38)} 36%, rgba(0, 0, 0, 0) 70%)`,
-      `radial-gradient(circle at 74% 76%, ${hexToRgba(s2, 0.94)} 0%, ${hexToRgba(s2, 0.42)} 36%, rgba(0, 0, 0, 0) 70%)`,
-      `radial-gradient(circle at 26% 76%, ${hexToRgba(s3, 0.92)} 0%, ${hexToRgba(s3, 0.4)} 35%, rgba(0, 0, 0, 0) 68%)`,
-      `conic-gradient(from 32deg at 50% 50%, ${s0}, ${s1}, ${s2}, ${s3}, ${s0})`,
-    ].join(', ');
+    const orbBg = isLight
+      ? [
+          `radial-gradient(circle at 28% 26%, ${hexToRgba(s0, 0.96)} 0%, ${hexToRgba(s1, 0.62)} 42%, rgba(0, 0, 0, 0) 74%)`,
+          `radial-gradient(circle at 74% 28%, ${hexToRgba(s1, 0.92)} 0%, ${hexToRgba(s2, 0.52)} 40%, rgba(0, 0, 0, 0) 72%)`,
+          `radial-gradient(circle at 70% 74%, ${hexToRgba(s0, 0.94)} 0%, ${hexToRgba(s1, 0.56)} 42%, rgba(0, 0, 0, 0) 74%)`,
+          `radial-gradient(circle at 26% 72%, ${hexToRgba(s2, 0.88)} 0%, ${hexToRgba(s3, 0.48)} 38%, rgba(0, 0, 0, 0) 70%)`,
+          `conic-gradient(from 32deg at 50% 50%, ${s0}, ${s1}, ${s2}, ${s0}, ${s1}, ${s0})`,
+        ].join(', ')
+      : [
+          `radial-gradient(circle at 26% 24%, ${hexToRgba(s0, 0.94)} 0%, ${hexToRgba(s0, 0.4)} 34%, rgba(0, 0, 0, 0) 68%)`,
+          `radial-gradient(circle at 76% 24%, ${hexToRgba(s1, 0.92)} 0%, ${hexToRgba(s1, 0.38)} 36%, rgba(0, 0, 0, 0) 70%)`,
+          `radial-gradient(circle at 74% 76%, ${hexToRgba(s2, 0.94)} 0%, ${hexToRgba(s2, 0.42)} 36%, rgba(0, 0, 0, 0) 70%)`,
+          `radial-gradient(circle at 26% 76%, ${hexToRgba(s3, 0.92)} 0%, ${hexToRgba(s3, 0.4)} 35%, rgba(0, 0, 0, 0) 68%)`,
+          `conic-gradient(from 32deg at 50% 50%, ${s0}, ${s1}, ${s2}, ${s3}, ${s0})`,
+        ].join(', ');
 
-    const evenSlatBg = `${fresnel}, linear-gradient(90deg, ${hexToRgba(s0, 0.14)} 0%, ${hexToRgba(s0, 0.92)} 22%, ${hexToRgba(s1, 0.95)} 56%, ${hexToRgba(s2, 0.88)} 82%, ${hexToRgba(s3, 0.12)} 100%)`;
-    const oddSlatBg = `${fresnel}, linear-gradient(90deg, ${hexToRgba(s1, 0.12)} 0%, ${hexToRgba(s2, 0.86)} 26%, ${hexToRgba(s3, 0.92)} 60%, ${hexToRgba(s0, 0.82)} 84%, ${hexToRgba(s1, 0.1)} 100%)`;
+    const evenSlatBg = isLight
+      ? `${fresnel}, linear-gradient(90deg, ${hexToRgba(s3, 0.35)} 0%, ${hexToRgba(s2, 0.86)} 18%, ${hexToRgba(s1, 0.94)} 48%, ${hexToRgba(s0, 0.96)} 72%, ${hexToRgba(s2, 0.78)} 88%, ${hexToRgba(s3, 0.32)} 100%)`
+      : `${fresnel}, linear-gradient(90deg, ${hexToRgba(s0, 0.14)} 0%, ${hexToRgba(s0, 0.92)} 22%, ${hexToRgba(s1, 0.95)} 56%, ${hexToRgba(s2, 0.88)} 82%, ${hexToRgba(s3, 0.12)} 100%)`;
+    const oddSlatBg = isLight
+      ? `${fresnel}, linear-gradient(90deg, ${hexToRgba(s2, 0.36)} 0%, ${hexToRgba(s0, 0.92)} 22%, ${hexToRgba(s2, 0.84)} 52%, ${hexToRgba(s1, 0.96)} 78%, ${hexToRgba(s3, 0.36)} 100%)`
+      : `${fresnel}, linear-gradient(90deg, ${hexToRgba(s1, 0.12)} 0%, ${hexToRgba(s2, 0.86)} 26%, ${hexToRgba(s3, 0.92)} 60%, ${hexToRgba(s0, 0.82)} 84%, ${hexToRgba(s1, 0.1)} 100%)`;
 
     return {
       haloBg,
       orbBg,
       evenSlatBg,
       oddSlatBg,
-      bevelShadow: `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}`,
-      tickColor: isLight ? 'rgba(15, 16, 20, 0.2)' : 'rgba(244, 244, 242, 0.2)',
-      haloBaseOpacity: isLight ? 0.24 : 0.34,
-      orbBaseOpacity: isLight ? 0.88 : 0.96,
+      bevelShadow: isLight
+        ? `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}, 0 1px 2px rgba(0, 0, 0, 0.08)`
+        : `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}`,
+      tickColor: isLight ? 'rgba(15, 16, 20, 0.24)' : 'rgba(244, 244, 242, 0.22)',
+      haloBaseOpacity: isLight ? 0.26 : 0.40,
+      orbBaseOpacity: isLight ? 0.92 : 0.96,
     };
   }, [tokens, isLight]);
 
@@ -144,8 +159,8 @@ export function Study01Shutter({
     });
     ro.observe(rootEl);
 
-    const haloBaseOpacity = isLight ? 0.24 : 0.34;
-    const orbBaseOpacity = isLight ? 0.88 : 0.96;
+    const haloBaseOpacity = isLight ? 0.26 : 0.40;
+    const orbBaseOpacity = isLight ? 0.92 : 0.96;
 
     // Reset transforms immediately when reducedMotion is active
     if (reducedMotion) {
@@ -225,8 +240,8 @@ export function Study01Shutter({
             Math.cos(geo.t * Math.PI * 5.0 - time * 0.72 - sub * 2.1) * 0.35;
 
           const dx =
-            wave * 0.55 * (20 + kick * 44 + onset * 26 + energy * 16 + spec * 18) * vpScale;
-          const scaleX = 1 + 0.14 * Math.abs(wave) + kick * 0.05;
+            wave * 0.62 * (30 + kick * 46 + onset * 26 + energy * 16 + spec * 18) * vpScale;
+          const scaleX = 1 + 0.16 * Math.abs(wave) + kick * 0.05;
           const opacity = clamp(0.84 + spec * 0.12 + energy * 0.06 + onset * 0.04, 0.76, 1);
 
           slatEl.style.transform = `translate3d(${dx.toFixed(2)}px, 0, 0) scaleX(${scaleX.toFixed(4)})`;

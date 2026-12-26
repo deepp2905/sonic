@@ -18,13 +18,13 @@ export interface Study04SculptureProps {
 const CAMERA_FOV_DEG = 36;
 const CAMERA_Z = 6.2;
 const ROOT_TILT_Z = (-14 * Math.PI) / 180;
-const STIPPLE_COUNT = 22_000;
-const CONTOUR_RINGS = 8;
+const STIPPLE_COUNT = 26_000;
+const CONTOUR_RINGS = 5;
 const CONTOUR_SEGMENTS = 96;
 const HALO_COUNT = 650;
-const CORE_RADIUS = 0.92;
-const KEY_LIGHT_DIR = new THREE.Vector3(0.62, 0.68, 0.39).normalize();
-const FILL_LIGHT_DIR = new THREE.Vector3(-0.56, -0.32, 0.48).normalize();
+const CORE_RADIUS = 0.94;
+const KEY_LIGHT_DIR = new THREE.Vector3(-0.34, 0.36, 0.87).normalize();
+const FILL_LIGHT_DIR = new THREE.Vector3(0.56, -0.32, 0.48).normalize();
 
 /**
  * Deterministic PRNG (Mulberry32) so stipple cloud, contour rings, and halo dust
@@ -46,6 +46,17 @@ function createRng(seed: number): () => number {
  * volumetric core, main GPU stipple cloud, and 8 3D contour ridges.
  */
 const CURL_DISPLACEMENT_GLSL = /* glsl */ `
+  // Seamless 3D Cartesian divergence-free curl-like harmonic field (zero polar pinch)
+  vec3 sampleCurlField3D(vec3 p, float t) {
+    float cx = sin(p.y * 2.9 + t * 0.55) * cos(p.z * 2.6 - t * 0.38)
+             + 0.45 * sin(p.z * 4.4 - p.y * 3.1 + t * 0.28);
+    float cy = sin(p.z * 2.7 - t * 0.48) * cos(p.x * 3.0 + t * 0.41)
+             + 0.45 * cos(p.x * 4.2 + p.z * 3.3 - t * 0.26);
+    float cz = sin(p.x * 2.8 + t * 0.44) * cos(p.y * 2.9 - t * 0.35)
+             + 0.45 * sin(p.y * 4.0 - p.x * 3.2 + t * 0.31);
+    return vec3(cx, cy, cz);
+  }
+
   vec3 computeSculpturePos(
     vec3 baseDir,
     float baseR,
@@ -59,38 +70,28 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
     float uMotion,
     out float foldOut
   ) {
-    float theta = atan(baseDir.z, baseDir.x);
-    float phi = acos(clamp(baseDir.y, -1.0, 1.0));
-
     float kickDrive = uKick * uMotion;
     float midDrive = uMid * uMotion;
     float subDrive = uSub * uMotion;
     float airDrive = uAir * uMotion;
 
-    float curlA = sin(theta * 3.0 + phi * 2.6 + uTime * 0.6 + kickDrive * 1.6)
-                * cos(phi * 3.2 - uTime * 0.4 - midDrive * 1.4)
-                + 0.45 * cos(theta * 5.0 - phi * 4.1 + subDrive * 1.8);
+    vec3 flowP = baseDir * (1.15 + midDrive * 0.14) + vec3(uTime * 0.12, -uTime * 0.09, uTime * 0.07);
+    vec3 curl = sampleCurlField3D(flowP, uTime + kickDrive * 0.65);
 
-    float curlB = 0.24 * sin(theta * 2.0 - phi * 3.4 - uTime * 0.34 + airDrive * 0.85);
-    float sinPhi = max(0.0, sin(phi));
-    float poleDamp = 0.32 + 0.68 * pow(sinPhi, 0.6);
+    // Divergence-free tangential eddy (project curl onto sphere tangent plane)
+    vec3 tangCurl = curl - baseDir * dot(curl, baseDir);
 
-    foldOut = curlA;
+    float foldA = dot(curl, vec3(0.58, 0.52, 0.62));
+    float foldB = 0.32 * sin(baseDir.x * 5.2 - baseDir.y * 4.4 + baseDir.z * 3.8 + uTime * 0.42 + subDrive * 0.9);
+    foldOut = foldA + foldB * 0.4;
 
-    float breathe = 1.0 + uMotion * (uSub * 0.075 + uOnset * 0.042 + uEnergy * 0.032);
-    float amp = 0.145 + uMotion * (uKick * 0.056 + uMid * 0.042 + uSub * 0.035 + uAir * 0.016);
-    float radius = baseR * breathe + (curlA + curlB) * poleDamp * amp;
+    float breathe = 1.0 + uMotion * (uSub * 0.04 + uOnset * 0.026 + uEnergy * 0.018);
+    float amp = 0.02 + uMotion * (uKick * 0.018 + uMid * 0.014 + uSub * 0.012 + uAir * 0.008);
+    float radius = baseR * breathe + (foldA + foldB) * amp;
 
-    // Subtle tangential cloth shear along azimuth to deepen sculptural pleats
-    vec3 tang = vec3(-baseDir.z, 0.0, baseDir.x);
-    float tLen = length(tang);
-    if (tLen > 0.0001) {
-      tang /= tLen;
-    } else {
-      tang = vec3(1.0, 0.0, 0.0);
-    }
-    float shear = sin(phi * 4.0 + uTime * 0.32) * curlA * poleDamp * 0.038 * uMotion;
-    return baseDir * radius + tang * shear;
+    // Gentle tangential curl swirl keeps the iconic crisp spherical silhouette
+    float swirlAmp = 0.018 + uMotion * (uMid * 0.016 + uAir * 0.012 + kickDrive * 0.012);
+    return baseDir * radius + tangCurl * swirlAmp;
   }
 
   vec3 computeSculptureNormal(
@@ -176,6 +177,7 @@ const CORE_VERTEX_SHADER = /* glsl */ `
 `;
 
 const CORE_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 u_bg;
   uniform vec3 u_ink;
   uniform vec3 u_accent;
   uniform vec3 u_stop0;
@@ -193,29 +195,20 @@ const CORE_FRAGMENT_SHADER = /* glsl */ `
   varying float vFacing;
 
   void main() {
-    float ridge = smoothstep(-0.75, 1.05, vFold);
-    float shade = clamp(vDiff * 0.62 + vFill * 0.24 + ridge * 0.28, 0.0, 1.0);
+    float ridge = smoothstep(-0.85, 0.95, vFold);
+    float shade = clamp(vDiff * 0.82 + vFill * 0.18 + ridge * 0.12, 0.0, 1.0);
 
-    vec3 darkCol = mix(u_stop3, u_stop2, shade * 0.85);
-    darkCol = mix(darkCol, u_stop1, smoothstep(0.45, 0.98, shade) * 0.55);
-    darkCol = mix(darkCol, u_accent, vFres * 0.42);
-    darkCol = mix(darkCol, u_ink, pow(vFres, 2.2) * 0.28);
+    // Smooth non-muddy shading anchored between u_bg (shadow side) and u_ink / u_stop0 (lit side)
+    vec3 litTone = mix(u_stop0, u_ink, 0.72);
+    vec3 color = mix(u_bg, litTone, pow(shade, 0.85));
+    color = mix(color, u_accent, vFres * 0.10 * (1.0 - u_isLight * 0.4));
 
-    vec3 lightCol = mix(u_stop2, u_stop1, vFres * 0.5 + ridge * 0.35);
-    lightCol = mix(lightCol, u_stop0, pow(vFres, 1.8) * 0.45);
-    lightCol = mix(lightCol, u_accent, vFres * 0.26);
-
-    vec3 color = mix(darkCol, lightCol, u_isLight);
-
-    // Subtle interior shadow density that dissolves cleanly near silhouette (no hard edge)
     float edgeSoft = smoothstep(0.0, 0.24, vFacing);
-    float darkAlpha = (0.075 + ridge * 0.075 + vDiff * 0.055 + vFres * 0.14)
-                    * (0.82 + u_energy * 0.24 + u_kick * 0.12);
-    float lightAlpha = (0.032 + (1.0 - shade) * 0.04 + vFres * 0.068)
-                     * (0.84 + u_energy * 0.22 + u_kick * 0.1);
+    float darkAlpha = (0.04 + shade * 0.14 + vFres * 0.04) * (0.90 + u_energy * 0.08 + u_kick * 0.04);
+    float lightAlpha = (0.03 + shade * 0.13 + vFres * 0.04) * (0.90 + u_energy * 0.08 + u_kick * 0.04);
     float alpha = mix(darkAlpha, lightAlpha, u_isLight) * edgeSoft;
 
-    gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.32));
+    gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.20));
   }
 `;
 
@@ -283,11 +276,11 @@ const STIPPLE_VERTEX_SHADER = /* glsl */ `
     float perspective = 6.2 / max(1.2, -mvPos.z);
 
     float ridgeWeight = smoothstep(-0.3, 1.05, foldVal);
-    float basePx = mix(1.35, 2.55, aSeed * 0.58 + fres * 0.32 + ridgeWeight * 0.22);
-    float lightScale = mix(1.0, 0.94, u_isLight);
-    float energyBoost = 1.0 + u_motion * (u_kick * 0.16 + u_air * spark * 0.18 + u_onset * 0.1);
+    float basePx = mix(1.3, 2.35, aSeed * 0.54 + vDiff * 0.28 + ridgeWeight * 0.20);
+    float lightScale = mix(1.0, 0.96, u_isLight);
+    float energyBoost = 1.0 + u_motion * (u_kick * 0.12 + u_air * spark * 0.12 + u_onset * 0.07);
 
-    gl_PointSize = clamp(basePx * lightScale * energyBoost * perspective * u_dpr, 1.1 * u_dpr, 4.6 * u_dpr);
+    gl_PointSize = clamp(basePx * lightScale * energyBoost * perspective * u_dpr, 1.1 * u_dpr, 4.2 * u_dpr);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -319,27 +312,24 @@ const STIPPLE_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     float dist = length(gl_PointCoord - 0.5);
     if (dist > 0.5) discard;
-    float circle = smoothstep(0.5, 0.22, dist);
+    float circle = smoothstep(0.5, 0.16, dist);
 
-    float ridge = smoothstep(-0.55, 1.1, vFold);
-    float lit = clamp(vDiff * 0.72 + vFres * 0.68 + ridge * 0.32 + vFill * 0.16, 0.0, 1.25);
+    float ridge = smoothstep(-0.65, 1.0, vFold);
+    float lit = clamp(vDiff * 0.96 + ridge * 0.14 + vFill * 0.08 + vFres * 0.08, 0.0, 1.25);
 
-    // Stochastic stipple density falloff in shadow creases for etched sculptural grain
-    float keepProb = mix(0.24, 1.0, smoothstep(0.08, 0.92, lit));
-    keepProb *= mix(0.46, 1.0, vFront);
+    // Dense engraved stipple across lit hemisphere fading to crisp scattered dots at terminator
+    float keepProb = smoothstep(0.04, 0.72, lit) * 0.96 + 0.04;
+    keepProb *= mix(0.24, 1.0, vFront);
     if (vSeed > keepProb) discard;
 
-    // Color ramp across all 8 palettes (mono-raw white-on-black / India-ink-on-white)
-    vec3 midBody = mix(u_stop2, u_stop1, clamp(vRing * 0.62 + ridge * 0.38, 0.0, 1.0));
-    vec3 darkColor = mix(u_stop3, midBody, smoothstep(0.06, 0.58, lit));
-    darkColor = mix(darkColor, u_stop0, smoothstep(0.48, 0.96, lit) * 0.78);
-    darkColor = mix(darkColor, u_accent, smoothstep(0.42, 0.95, vFres + ridge * 0.28) * 0.68);
-    darkColor = mix(darkColor, u_ink, pow(vFres, 2.4) * 0.52);
+    // Color ramp across all 8 palettes (pure luminous white on black / India-ink on white in mono-raw)
+    vec3 darkColor = mix(u_stop2, u_stop0, smoothstep(0.18, 0.85, lit));
+    darkColor = mix(darkColor, u_ink, smoothstep(0.45, 0.98, lit) * 0.88);
+    darkColor = mix(darkColor, u_accent, smoothstep(0.62, 1.05, vFres + ridge * 0.15) * 0.28);
 
-    vec3 lightColor = mix(u_stop2, u_stop1, smoothstep(0.05, 0.56, lit));
-    lightColor = mix(lightColor, u_stop0, smoothstep(0.44, 0.92, lit) * 0.85);
-    lightColor = mix(lightColor, u_accent, smoothstep(0.4, 0.96, vFres + ridge * 0.26) * 0.56);
-    lightColor = mix(lightColor, u_ink, smoothstep(0.68, 1.15, lit + vFres * 0.32) * 0.62);
+    vec3 lightColor = mix(u_stop2, u_stop0, smoothstep(0.14, 0.78, lit));
+    lightColor = mix(lightColor, u_ink, smoothstep(0.36, 0.92, lit) * 0.92);
+    lightColor = mix(lightColor, u_accent, smoothstep(0.66, 1.08, vFres + ridge * 0.15) * 0.22);
 
     if (u_hasPolar > 0.5) {
       float polarMask = smoothstep(0.2, -0.85, vFold) * (1.0 - vDiff * 0.5);
@@ -350,15 +340,14 @@ const STIPPLE_FRAGMENT_SHADER = /* glsl */ `
     vec3 color = mix(darkColor, lightColor, u_isLight);
 
     // Subtle crisp luminance pulse (preserved gently under reducedMotion)
-    float luminanceBoost = 0.78 + u_energy * 0.22 + u_kick * 0.14 + u_onset * 0.08;
-    float airShimmer = 1.0 + vSpark * u_air * 0.18;
+    float luminanceBoost = 0.86 + u_energy * 0.12 + u_kick * 0.08 + u_onset * 0.05;
+    float airShimmer = 1.0 + vSpark * u_air * 0.14;
 
-    float baseAlpha = mix(0.28, 0.96, clamp(lit * 0.82 + vFres * 0.38, 0.0, 1.0));
-    float backFade = mix(0.22, 1.0, vFront);
-    float lightAlphaBoost = mix(1.0, 1.06, u_isLight);
+    float baseAlpha = mix(0.38, 0.98, clamp(lit * 0.92, 0.0, 1.0));
+    float backFade = mix(0.18, 1.0, vFront);
 
-    float alpha = circle * baseAlpha * backFade * luminanceBoost * airShimmer * lightAlphaBoost;
-    gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.96));
+    float alpha = circle * baseAlpha * backFade * luminanceBoost * airShimmer;
+    gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.98));
   }
 `;
 
@@ -374,6 +363,7 @@ const RIDGE_VERTEX_SHADER = /* glsl */ `
 
   varying float vFront;
   varying float vFold;
+  varying float vHeight;
 
   ${CURL_DISPLACEMENT_GLSL}
 
@@ -392,8 +382,9 @@ const RIDGE_VERTEX_SHADER = /* glsl */ `
     vec3 worldNormal = normalize(mat3(modelMatrix) * nObj);
     vec3 viewDir = normalize(cameraPosition - worldPos.xyz);
 
-    vFront = smoothstep(-0.3, 0.65, dot(worldNormal, viewDir));
+    vFront = smoothstep(-0.35, 0.55, dot(worldNormal, viewDir));
     vFold = foldVal;
+    vHeight = baseDir.y;
 
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
@@ -406,11 +397,13 @@ const RIDGE_FRAGMENT_SHADER = /* glsl */ `
 
   varying float vFront;
   varying float vFold;
+  varying float vHeight;
 
   void main() {
-    float ridge = smoothstep(-0.4, 1.0, vFold);
-    float alpha = 0.24 * mix(0.28, 1.0, vFront) * (0.72 + ridge * 0.42) * (0.85 + u_energy * 0.18 + u_kick * 0.14);
-    gl_FragColor = vec4(u_ink, clamp(alpha, 0.0, 0.34));
+    float crownBias = smoothstep(0.12, 0.92, vHeight);
+    float ridge = smoothstep(-0.3, 1.0, vFold);
+    float alpha = 0.16 * crownBias * mix(0.28, 1.0, vFront) * (0.72 + ridge * 0.42) * (0.85 + u_energy * 0.16 + u_kick * 0.10);
+    gl_FragColor = vec4(u_ink, clamp(alpha, 0.0, 0.16));
   }
 `;
 
@@ -521,28 +514,34 @@ function buildStippleGeometry(count: number): THREE.BufferGeometry {
 }
 
 function buildContourRidgesGeometry(ringCount: number, segments: number): THREE.BufferGeometry {
+  // Delicate curl-flow crown filaments concentrated near the upper silhouette (no heavy hoops)
+  const rng = createRng(7712026);
   const totalVerts = ringCount * segments * 2;
   const positions = new Float32Array(totalVerts * 3);
-  const r = 1.016;
+  const r = 1.028;
   let ptr = 0;
 
-  for (let ring = 0; ring < ringCount; ring++) {
-    const v = ringCount === 1 ? 0.5 : ring / (ringCount - 1);
-    const phi = 0.19 * Math.PI + v * 0.62 * Math.PI;
-    const sinPhi = Math.sin(phi);
-    const cosPhi = Math.cos(phi);
+  for (let strand = 0; strand < ringCount; strand++) {
+    const baseAz = (strand / ringCount) * Math.PI * 2 + (rng() - 0.5) * 0.35;
+    const basePol = 0.16 * Math.PI + (strand / ringCount) * 0.24 * Math.PI;
+    const arcSpan = 0.85 + rng() * 0.7;
+    const waveFreq = 3 + strand * 0.7;
 
     for (let seg = 0; seg < segments; seg++) {
-      const t0 = (seg / segments) * Math.PI * 2;
-      const t1 = ((seg + 1) / segments) * Math.PI * 2;
+      const t0 = seg / segments;
+      const t1 = (seg + 1) / segments;
+      const a0 = baseAz + (t0 - 0.5) * arcSpan;
+      const a1 = baseAz + (t1 - 0.5) * arcSpan;
+      const p0 = basePol + Math.sin(t0 * Math.PI * waveFreq) * 0.095;
+      const p1 = basePol + Math.sin(t1 * Math.PI * waveFreq) * 0.095;
 
-      positions[ptr++] = Math.cos(t0) * sinPhi * r;
-      positions[ptr++] = cosPhi * r;
-      positions[ptr++] = Math.sin(t0) * sinPhi * r;
+      positions[ptr++] = Math.cos(a0) * Math.sin(p0) * r;
+      positions[ptr++] = Math.cos(p0) * r;
+      positions[ptr++] = Math.sin(a0) * Math.sin(p0) * r;
 
-      positions[ptr++] = Math.cos(t1) * sinPhi * r;
-      positions[ptr++] = cosPhi * r;
-      positions[ptr++] = Math.sin(t1) * sinPhi * r;
+      positions[ptr++] = Math.cos(a1) * Math.sin(p1) * r;
+      positions[ptr++] = Math.cos(p1) * r;
+      positions[ptr++] = Math.sin(a1) * Math.sin(p1) * r;
     }
   }
 
@@ -583,6 +582,7 @@ function applyPaletteUniforms(
   mode: ColorMode
 ): void {
   const isLight = mode === 'light' ? 1.0 : 0.0;
+  const bg = new THREE.Color(tokens.bg);
   const ink = new THREE.Color(tokens.ink);
   const accent = new THREE.Color(tokens.accent);
   const stop0 = new THREE.Color(tokens.stops[0]);
@@ -594,6 +594,7 @@ function applyPaletteUniforms(
 
   for (const mat of materials) {
     const u = mat.uniforms;
+    if (u.u_bg) u.u_bg.value.copy(bg);
     if (u.u_ink) u.u_ink.value.copy(ink);
     if (u.u_accent) u.u_accent.value.copy(accent);
     if (u.u_stop0) u.u_stop0.value.copy(stop0);
@@ -626,7 +627,7 @@ export function Study04Sculpture({
   const modeRef = useRef(mode);
 
   const datumStroke =
-    mode === 'light' ? 'rgba(10, 10, 12, 0.14)' : 'rgba(255, 255, 255, 0.16)';
+    mode === 'light' ? 'rgba(10, 10, 12, 0.24)' : 'rgba(255, 255, 255, 0.22)';
 
   useEffect(() => {
     reducedMotionRef.current = reducedMotion;
@@ -697,6 +698,7 @@ export function Study04Sculpture({
       u_hasPolar: { value: tokensRef.current.polarStop ? 1.0 : 0.0 },
       u_keyLight: { value: KEY_LIGHT_DIR.clone() },
       u_fillLight: { value: FILL_LIGHT_DIR.clone() },
+      u_bg: { value: new THREE.Color(tokensRef.current.bg) },
       u_ink: { value: new THREE.Color(tokensRef.current.ink) },
       u_accent: { value: new THREE.Color(tokensRef.current.accent) },
       u_stop0: { value: new THREE.Color(tokensRef.current.stops[0]) },

@@ -20,7 +20,8 @@ const RIBBON_W = 920;
 const RIBBON_H = 370;
 const RIBBON_MID_Y = RIBBON_H / 2; // 185
 const RIBBON_SAMPLES = 96;
-const RULER_TICKS = 24;
+const RULER_INSET_X = 18;
+const RULER_TICKS = 21;
 const CREST_NODE_COUNT = 5;
 
 const FREQ_LABELS = ['20 Hz', '120 Hz', '480 Hz', '1.8 kHz', '6.4 kHz', '18 kHz'] as const;
@@ -115,7 +116,10 @@ function mapSpectrumToColumns(frame: Readonly<AudioFrame>, out: Float32Array): v
 
     // Slight alternating harmonic taper for organic hardware LED contour
     const contour = 0.92 + 0.08 * Math.sin(c * 0.95 + 0.4);
-    const blended = Math.max(floorBase, (specVal * 0.56 + envVal * 0.62) * contour);
+    const boosted = (specVal * 0.62 + envVal * 0.72) * 1.28 * contour;
+    // Soft-knee ceiling keeps upper red accent zone (rows 8..11) active without hard clipping
+    const shaped = boosted > 0.78 ? 0.78 + (boosted - 0.78) * 0.52 : boosted;
+    const blended = Math.max(floorBase, shaped);
     out[c] = clamp01(blended);
   }
 }
@@ -258,8 +262,8 @@ function MatrixColumn({
         peakEl.style.transform = 'translate3d(0, 0, 0)';
       } else {
         const pitch = rowPitchRef.current;
-        const peakRowFloat = Math.min(ROWS - 1, Math.max(0, pk * ROWS - 0.5));
-        const yPx = -peakRowFloat * pitch;
+        const peakRowIdx = Math.min(ROWS - 1, Math.max(0, Math.round(pk * ROWS - 0.5)));
+        const yPx = -peakRowIdx * pitch;
         peakEl.style.opacity = clamp01((pk - 0.04) * 6).toFixed(3);
         peakEl.style.transform = `translate3d(0, ${yPx.toFixed(2)}px, 0)`;
       }
@@ -518,10 +522,10 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
       }
 
       const ampScale = isReduced ? 0.26 : 1.0;
-      const baseAmp = (52 + sSub * 42 + sKick * 54 + sOnset * 20) * ampScale;
-      const midHarmonic = (10 + sMid * 34) * ampScale;
-      const airRipple = (2 + sAir * 14) * ampScale;
-      const twistStrength = isReduced ? 0.12 : 0.26 + sMid * 0.18 + sKick * 0.12;
+      const baseAmp = (38 + sSub * 30 + sKick * 38 + sOnset * 16) * ampScale;
+      const midHarmonic = (8 + sMid * 24) * ampScale;
+      const airRipple = (2 + sAir * 11) * ampScale;
+      const twistStrength = isReduced ? 0.12 : 0.24 + sMid * 0.16 + sKick * 0.10;
 
       for (let s = 0; s < STRANDS; s++) {
         const pathEl = pathRefs.current[s];
@@ -649,12 +653,12 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
           strokeDasharray="3 5"
         />
 
-        {/* 24 bottom ruler ticks along y = 363 */}
+        {/* 21 bottom ruler ticks along y = 363 (major tall ticks at 0,4,8,12,16,20) */}
         <g aria-hidden="true">
           {TICK_INDICES.map((i) => {
-            const x = 1 + (i / (RULER_TICKS - 1)) * (RIBBON_W - 2);
+            const x = RULER_INSET_X + (i / (RULER_TICKS - 1)) * (RIBBON_W - RULER_INSET_X * 2);
             const isMajor = i % 4 === 0;
-            const yTop = isMajor ? 353 : 358;
+            const yTop = isMajor ? 351 : 358;
             return (
               <line
                 key={i}
@@ -663,7 +667,7 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
                 x2={x.toFixed(1)}
                 y2="363"
                 stroke="var(--ink)"
-                strokeOpacity={isMajor ? 0.36 : 0.18}
+                strokeOpacity={isMajor ? 0.40 : 0.20}
                 strokeWidth="1"
               />
             );
@@ -760,10 +764,25 @@ export function Study02Membrane({
 
         <div className="s02-baseline" aria-hidden="true" />
 
-        <div className="s02-freq-axis" aria-hidden="true">
-          {FREQ_LABELS.map((label) => (
-            <span key={label}>{label}</span>
-          ))}
+        <div
+          className={`s02-freq-axis${isRibbon ? ' s02-freq-axis--ribbon' : ''}`}
+          aria-hidden="true"
+        >
+          {FREQ_LABELS.map((label, idx) =>
+            isRibbon ? (
+              <span
+                key={label}
+                className="s02-freq-label-centered"
+                style={{
+                  left: `${(((RULER_INSET_X + (idx / (FREQ_LABELS.length - 1)) * (RIBBON_W - RULER_INSET_X * 2)) / RIBBON_W) * 100).toFixed(4)}%`,
+                }}
+              >
+                {label}
+              </span>
+            ) : (
+              <span key={label}>{label}</span>
+            )
+          )}
         </div>
       </div>
     </div>

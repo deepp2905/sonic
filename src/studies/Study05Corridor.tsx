@@ -20,23 +20,23 @@ export interface Study05CorridorProps {
 /* ==========================================================================
    Shared Architectural Constants
    ========================================================================== */
-const TUNNEL_DEPTH = 38;
+const TUNNEL_DEPTH = 48;
 const BAY_COUNT = 10;
-const BAY_SPACING = TUNNEL_DEPTH / BAY_COUNT; // 3.8
+const BAY_SPACING = TUNNEL_DEPTH / BAY_COUNT; // 4.8
 const RAIL_SEGMENTS = 36;
-const FOG_DENSITY = 0.042;
-const CAMERA_FOV = 58;
+const FOG_DENSITY = 0.032;
+const CAMERA_FOV = 54;
 const CAMERA_Z = 0.4;
 
 // Mode A: Rectangular tunnel
-const CUBE_W = 12;
-const CUBE_H = 7.4;
+const CUBE_W = 10.6;
+const CUBE_H = 6.2;
 const CUBE_HW = CUBE_W / 2;
 const CUBE_HH = CUBE_H / 2;
 
 // Mode B: Elliptical cylindrical bore
-const CYL_RX = 6.2;
-const CYL_RY = 5.2;
+const CYL_RX = 5.4;
+const CYL_RY = 4.2;
 const CYL_RING_SEGMENTS = 64;
 const CYL_GEN_COUNT = 16;
 
@@ -170,6 +170,7 @@ uniform float u_onset;
 uniform float u_energy;
 uniform float u_air;
 uniform float u_phase;
+uniform float u_wallSide;
 uniform float u_isLight;
 
 varying vec2 vUv;
@@ -178,40 +179,42 @@ varying float vViewZ;
 ${GLSL_OKLAB}
 
 void main() {
-  // Subtle diagonal multi-stop OKLCH flow
-  float flow = u_time * 0.14 + u_phase * 1.7 + u_mid * 0.28;
-  float diag = vUv.x * 0.66 + (1.0 - vUv.y) * 0.54;
-  float wave = sin(diag * 3.8 + flow * 1.6) * 0.11 + cos((vUv.y - vUv.x * 0.4) * 5.0 - flow) * 0.05;
-  float t = clamp(diag * 0.85 + wave + 0.08 * sin(flow * 0.7), 0.0, 1.0);
+  // Warm left wall (s0 -> s1 -> s2) vs cool right wall (s2 -> s3 -> s1) matching Paper
+  float flow = u_time * 0.12 + u_phase * 1.4 + u_mid * 0.22;
+  float diag = vUv.x * 0.62 + (1.0 - vUv.y) * 0.48;
+  float wave = sin(diag * 3.4 + flow * 1.4) * 0.07;
+  float gradT = clamp(diag + wave, 0.0, 1.0);
 
-  vec3 col = samplePalette(t, u_s0, u_s1, u_s2, u_s3);
+  vec3 warmCol = samplePalette(gradT * 0.56, u_s0, u_s1, u_s2, u_s3);
+  vec3 coolCol = samplePalette(0.46 + gradT * 0.54, u_s0, u_s1, u_s2, u_s3);
+  vec3 col = mix(warmCol, coolCol, step(0.0, u_wallSide));
 
   // Subtle internal architectural light stratification
-  float band = 0.5 + 0.5 * sin(vUv.y * 12.0 + flow * 1.15 + vUv.x * 2.4);
-  float shimmer = band * (0.04 + u_air * 0.06);
+  float band = 0.5 + 0.5 * sin(vUv.y * 10.0 + flow * 0.9);
+  float shimmer = band * (0.025 + u_air * 0.045);
 
   // Luminous pulse on kick & onset (gentle lift in light mode to avoid clipping)
   float gain = mix(
-    0.86 + u_energy * 0.18 + u_kick * 0.34 + u_onset * 0.22 + shimmer,
-    0.92 + u_energy * 0.08 + u_kick * 0.12 + u_onset * 0.08 + shimmer * 0.4,
+    0.88 + u_energy * 0.16 + u_kick * 0.28 + u_onset * 0.18 + shimmer,
+    0.94 + u_energy * 0.06 + u_kick * 0.10 + u_onset * 0.06 + shimmer * 0.3,
     u_isLight
   );
   col = col * gain;
   if (u_isLight < 0.5) {
-    col += (1.0 - col) * (u_onset * 0.12 + u_kick * 0.06);
+    col += (1.0 - col) * (u_onset * 0.09 + u_kick * 0.05);
   }
 
-  // Frameless soft edge bloom falloff
-  float edgeX = smoothstep(0.0, 0.075, vUv.x) * smoothstep(1.0, 0.925, vUv.x);
-  float edgeY = smoothstep(0.0, 0.10, vUv.y) * smoothstep(1.0, 0.90, vUv.y);
+  // Crisp frameless anti-aliased light-box edges (matching Paper sharp wall slabs)
+  float edgeX = smoothstep(0.0, 0.008, vUv.x) * smoothstep(1.0, 0.992, vUv.x);
+  float edgeY = smoothstep(0.0, 0.010, vUv.y) * smoothstep(1.0, 0.990, vUv.y);
   float mask = edgeX * edgeY;
 
-  // Inner core warmth sheen
+  // Subtle sheen
   float core = sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159);
-  col += (u_isLight > 0.5 ? -0.02 : 0.07) * core * (0.4 + u_kick * 0.6);
+  col += (u_isLight > 0.5 ? -0.015 : 0.05) * core * (0.35 + u_kick * 0.5);
 
   vec3 fogged = applyExp2Fog(clamp(col, 0.0, 1.0), u_fogColor, u_fogDensity, vViewZ);
-  float alpha = mask * mix(0.84 + u_kick * 0.12 + u_energy * 0.06, 0.88 + u_kick * 0.08, u_isLight);
+  float alpha = mask * mix(0.88 + u_kick * 0.08 + u_energy * 0.04, 0.92 + u_kick * 0.06, u_isLight);
 
   gl_FragColor = vec4(fogged, clamp(alpha, 0.0, 1.0));
 }
@@ -287,36 +290,35 @@ varying vec2 vUv;
 ${GLSL_OKLAB}
 
 void main() {
-  vec2 p = vUv - 0.5;
-  float tClock = u_time * 0.22;
+  // Crisp stratified horizontal ColorPanels bands across vUv.y (gold -> amber -> coral -> crimson -> magenta -> indigo)
+  float tClock = u_time * 0.18;
+  float drift = sin(tClock * 0.9 + vUv.y * 6.0) * (0.015 + u_mid * 0.025)
+              + sin(vUv.x * 4.5 - tClock * 1.1) * (0.008 + u_kick * 0.012);
 
-  // Stratified flowing horizontal / diagonal ColorPanels bands
-  float warp = sin(p.x * 5.2 + tClock * 1.1) * (0.06 + u_mid * 0.08)
-             + cos(p.y * 6.8 - tClock * 0.9) * (0.035 + u_kick * 0.03);
-  float diag = vUv.y * 0.78 + vUv.x * 0.34 + warp;
-
-  // Subtle folded optical band layers
-  float fold = fract(diag * 1.35 + tClock * 0.22);
-  float smoothBand = 0.5 - 0.5 * cos(fold * 6.2831853);
-  float gradCoord = clamp(mix(diag, smoothBand, 0.32 + u_mid * 0.16), 0.0, 1.0);
+  // Sharp layered architectural color bands (top warm gold -> bottom deep violet)
+  float yCoord = clamp(1.0 - vUv.y + drift, 0.0, 1.0);
+  float bandIdx = yCoord * 9.0;
+  float quantized = floor(bandIdx) / 8.0;
+  float bandEdge = smoothstep(0.0, 0.16, fract(bandIdx));
+  float nextQuant = min(1.0, (floor(bandIdx) + 1.0) / 8.0);
+  float gradCoord = mix(quantized, nextQuant, bandEdge * 0.35);
 
   vec3 col = samplePalette(gradCoord, u_s0, u_s1, u_s2, u_s3);
 
-  // Subtle secondary cross-strata veil
-  float strata = 0.5 + 0.5 * sin((vUv.y * 14.0 - vUv.x * 3.5) + tClock * 1.8);
-  vec3 hiStop = samplePalette(0.85, u_s0, u_s1, u_s2, u_s3);
-  col = mix(col, hiStop, strata * (0.06 + u_air * 0.09));
+  // Subtle alternating luminous horizontal strata bars
+  float stripe = 0.5 + 0.5 * sin(vUv.y * 28.0 + tClock * 1.4);
+  col = mix(col, col * (1.12 + u_air * 0.10), stripe * 0.22);
 
-  // Center luminous portal heart
-  float dist = length(p * vec2(1.0, 1.18));
-  float heart = exp(-dist * dist * 3.2);
-  float pulse = 0.92 + u_energy * 0.18 + u_kick * 0.28 + u_onset * 0.2;
+  vec2 p = vUv - 0.5;
+  float dist = length(p * vec2(1.0, 1.15));
+  float heart = exp(-dist * dist * 3.8);
+  float pulse = 0.92 + u_energy * 0.14 + u_kick * 0.22 + u_onset * 0.14;
 
   if (u_isLight > 0.5) {
-    col = clamp(col * (0.94 + u_kick * 0.09 + u_energy * 0.06), 0.0, 1.0);
-    col = mix(col, col * 1.08 + vec3(0.05), heart * 0.35);
+    col = clamp(col * (0.95 + u_kick * 0.08 + u_energy * 0.05), 0.0, 1.0);
+    col = mix(col, col * 1.06 + vec3(0.04), heart * 0.24);
   } else {
-    col = col * pulse + heart * (0.08 + u_kick * 0.14 + u_onset * 0.1) * mix(vec3(1.0), col, 0.45);
+    col = col * pulse + heart * (0.05 + u_kick * 0.10 + u_onset * 0.08) * mix(vec3(1.0), col, 0.55);
   }
 
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -342,21 +344,22 @@ varying vec2 vUv;
 ${GLSL_OKLAB}
 
 void main() {
+  // Soft rectangular/elliptical glow strictly contained behind the portal (never clips through floor)
   vec2 p = (vUv - 0.5) * 2.0;
-  float r = length(p);
-  float falloff = exp(-r * r * 3.2) * smoothstep(1.0, 0.25, r);
+  float r = length(p * vec2(0.95, 1.18));
+  float falloff = exp(-r * r * 3.8) * smoothstep(0.96, 0.22, r);
+  float vClip = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
 
-  float angle = atan(p.y, p.x) * 0.1591549 + 0.5;
-  float t = fract(angle + u_time * 0.04 + r * 0.25);
+  float t = clamp(0.15 + (1.0 - vUv.y) * 0.7 + sin(u_time * 0.08) * 0.05, 0.0, 1.0);
   vec3 col = samplePalette(t, u_s0, u_s1, u_s2, u_s3);
 
-  float alpha = falloff * mix(
-    0.30 + u_energy * 0.12 + u_kick * 0.18 + u_onset * 0.1,
-    0.16 + u_energy * 0.06 + u_kick * 0.08,
+  float alpha = falloff * vClip * mix(
+    0.26 + u_energy * 0.10 + u_kick * 0.14 + u_onset * 0.08,
+    0.10 + u_energy * 0.04 + u_kick * 0.05,
     u_isLight
   );
 
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.72));
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.55));
 }
 `;
 
@@ -591,7 +594,7 @@ function createCorridorRig(
     })
   );
 
-  const makePanelMat = (phase: number) => {
+  const makePanelMat = (phase: number, wallSide: -1 | 1) => {
     const u = createColorUniforms(tokens);
     u.u_isLight.value = isLight ? 1 : 0;
     return trackShader(
@@ -601,6 +604,7 @@ function createCorridorRig(
         uniforms: {
           ...u,
           u_phase: { value: phase },
+          u_wallSide: { value: wallSide },
         },
         transparent: true,
         depthWrite: false,
@@ -651,6 +655,7 @@ function createCorridorRig(
       fragmentShader: HALO_FRAG,
       uniforms: haloUniforms,
       transparent: true,
+      depthTest: true,
       depthWrite: false,
       fog: false,
     })
@@ -715,7 +720,7 @@ function createCorridorRig(
 
     for (const def of slabDefs) {
       const geo = trackGeo(buildIndexedGrid(16, 1));
-      const mesh = new THREE.Mesh(geo, makePanelMat(def.phase));
+      const mesh = new THREE.Mesh(geo, makePanelMat(def.phase, def.side));
       mesh.frustumCulled = false;
       mesh.renderOrder = 4;
       group.add(mesh);
@@ -767,7 +772,7 @@ function createCorridorRig(
     portalMesh.position.set(curveX(-TUNNEL_DEPTH, 0), 0, -TUNNEL_DEPTH);
     group.add(portalMesh);
 
-    const haloGeo = trackGeo(new THREE.PlaneGeometry(CUBE_W * 2.4, CUBE_H * 2.5));
+    const haloGeo = trackGeo(new THREE.PlaneGeometry(CUBE_W * 1.48, CUBE_H * 1.15));
     const haloMesh = new THREE.Mesh(haloGeo, haloMat);
     haloMesh.position.set(curveX(-TUNNEL_DEPTH, 0), 0, -TUNNEL_DEPTH - 0.15);
     group.add(haloMesh);
@@ -976,16 +981,17 @@ function createCorridorRig(
     tStart: number;
     tEnd: number;
     phase: number;
+    wallSide: -1 | 1;
   }[] = [
-    { angleStart: 152 * DEG2RAD, angleEnd: 208 * DEG2RAD, tStart: 0.14, tEnd: 0.44, phase: 0.0 },
-    { angleStart: 158 * DEG2RAD, angleEnd: 202 * DEG2RAD, tStart: 0.56, tEnd: 0.80, phase: 1.3 },
-    { angleStart: -28 * DEG2RAD, angleEnd: 28 * DEG2RAD, tStart: 0.22, tEnd: 0.54, phase: 2.6 },
-    { angleStart: -22 * DEG2RAD, angleEnd: 22 * DEG2RAD, tStart: 0.64, tEnd: 0.86, phase: 3.9 },
+    { angleStart: 152 * DEG2RAD, angleEnd: 208 * DEG2RAD, tStart: 0.14, tEnd: 0.44, phase: 0.0, wallSide: -1 },
+    { angleStart: 158 * DEG2RAD, angleEnd: 202 * DEG2RAD, tStart: 0.56, tEnd: 0.80, phase: 1.3, wallSide: -1 },
+    { angleStart: -28 * DEG2RAD, angleEnd: 28 * DEG2RAD, tStart: 0.22, tEnd: 0.54, phase: 2.6, wallSide: 1 },
+    { angleStart: -22 * DEG2RAD, angleEnd: 22 * DEG2RAD, tStart: 0.64, tEnd: 0.86, phase: 3.9, wallSide: 1 },
   ];
 
   for (const def of arcDefs) {
     const geo = trackGeo(buildIndexedGrid(16, 8));
-    const mesh = new THREE.Mesh(geo, makePanelMat(def.phase));
+    const mesh = new THREE.Mesh(geo, makePanelMat(def.phase, def.wallSide));
     mesh.frustumCulled = false;
     mesh.renderOrder = 4;
     group.add(mesh);
@@ -1041,7 +1047,7 @@ function createCorridorRig(
 
   const haloGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
   const haloMesh = new THREE.Mesh(haloGeo, haloMat);
-  haloMesh.scale.set(CYL_RX * 3.6, CYL_RY * 3.6, 1);
+  haloMesh.scale.set(CYL_RX * 2.25, CYL_RY * 2.0, 1);
   haloMesh.position.set(curveX(-TUNNEL_DEPTH, 0), 0, -TUNNEL_DEPTH - 0.15);
   group.add(haloMesh);
 
@@ -1483,7 +1489,7 @@ export function Study05Corridor({
               y2={yPct}
               stroke="var(--bg)"
               strokeWidth="1.2"
-              opacity="0.08"
+              opacity={mode === 'light' ? '0.025' : '0.04'}
             />
           );
         })}

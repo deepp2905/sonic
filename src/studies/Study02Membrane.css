@@ -146,8 +146,8 @@
   inset: 0;
   border-radius: 999px;
   background-color: var(--accent);
-  opacity: 0.24;
-  transform: scale(1.48);
+  opacity: 0.22;
+  transform: scale(1.32);
 }
 
 .s02-peak-dot {
@@ -204,4 +204,17 @@
   font-feature-settings: 'tnum' 1, 'zero' 1;
   color: var(--ink-muted);
   white-space: nowrap;
+}
+
+.s02-freq-axis--ribbon {
+  position: relative;
+  display: block;
+  height: 12px;
+}
+
+.s02-freq-label-centered {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  text-align: center;
 }

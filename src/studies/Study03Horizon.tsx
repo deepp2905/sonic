@@ -66,8 +66,8 @@ float spireAmplitude(float idx) {
   float env = centralCathedral + flankButtress + outerWing;
 
   // Deterministic architectural organ-pipe variation so adjacent spires breathe cleanly
-  float organCadence = 0.76 + 0.24 * (0.5 + 0.5 * sin(idx * 2.39 + 0.45) * cos(idx * 1.13));
-  float centerCrown = exp(-pow(max(0.0001, sym / 0.085), 2.0)) * 0.16;
+  float organCadence = 0.58 + 0.42 * (0.5 + 0.5 * sin(idx * 2.39 + 0.45) * cos(idx * 1.13));
+  float centerCrown = exp(-pow(max(0.0001, sym / 0.055), 2.0)) * 0.28;
 
   // Mirror-balanced spectrum sample with subtle left/right musical asymmetry
   float specSym = texture2D(u_spectrum, vec2(clamp(sym * 0.88 + 0.04, 0.02, 0.98), 0.5)).r;
@@ -76,14 +76,16 @@ float spireAmplitude(float idx) {
 
   // Band coupling: kick/onset drive center cathedral, mid drives flanks, air drives outer wings
   float bandDrive =
-    centralCathedral * (u_kick * 0.62 + u_onset * 0.30 + u_sub * 0.18) +
+    centralCathedral * (u_kick * 0.54 + u_onset * 0.26 + u_sub * 0.16) +
     flankButtress * 1.65 * (u_mid * 0.64 + u_energy * 0.18) +
     outerWing * 3.10 * (u_air * 0.76 + u_mid * 0.16);
 
   // Static architectural silhouette when reducedMotion is active
   float calmAmp = env * organCadence * 0.74 + centerCrown * 0.72;
-  float liveAmp = env * organCadence * (0.38 + spec * 0.54 + bandDrive * 0.48) + centerCrown * (0.56 + u_kick * 0.42);
-  return clamp(mix(calmAmp, liveAmp, u_motion), 0.05, 1.0);
+  float liveRaw = env * 0.82 * organCadence * (0.36 + spec * 0.52 + bandDrive * 0.48) + centerCrown * (0.55 + u_kick * 0.45);
+  // Smooth asymptotic soft-knee prevents flat-top cathedral plateau even on loud kicks
+  float liveAmp = 0.94 * liveRaw / (0.68 + liveRaw);
+  return clamp(mix(calmAmp, liveAmp, u_motion), 0.05, 0.96);
 }
 
 void main() {
@@ -99,8 +101,8 @@ void main() {
   // 2. Horizon-bounded volumetric GodRays cathedral bloom (uv.y < HORIZON_Y ONLY)
   if (uv.y < HORIZON_Y) {
     float aboveFrac = uv.y / HORIZON_Y; // 0 top, 1 horizon
-    float skyFade = smoothstep(0.0, 0.58, aboveFrac);
-    float sideFade = exp(-pow(max(0.0001, abs(uv.x - 0.5) / 0.38), 1.85));
+    float skyFade = smoothstep(0.0, 0.52, aboveFrac);
+    float sideFade = exp(-pow(max(0.0001, abs(uv.x - 0.5) / 0.56), 1.55));
 
     vec2 rayVec = vec2((uv.x - 0.5) * aspect * 0.56, max(0.0001, HORIZON_Y - uv.y));
     float rayDist = length(rayVec);
@@ -222,11 +224,11 @@ void main() {
     float depthNorm = clamp(ry / MAX_DOWN_H, 0.0, 1.0);
 
     // Tapered horizontal water-ripple cut troughs filled with u_bg (widening with depth)
-    float logDepth = pow(max(0.0001, depthNorm), 0.70);
-    float ripplePhase = logDepth * 21.0 + u_time * (0.55 + u_air * 0.25 * u_motion);
+    float logDepth = pow(max(0.0001, depthNorm), 0.72);
+    float ripplePhase = logDepth * 15.5 + u_time * (0.45 + u_air * 0.18 * u_motion);
     float bandFrac = fract(ripplePhase);
-    float troughWidth = mix(0.08, 0.62, smoothstep(0.05, 0.96, depthNorm));
-    float shimmer = 0.028 * sin(uv.x * 46.0 + u_time * 1.35 + logDepth * 13.0) * u_motion;
+    float troughWidth = mix(0.08, 0.58, smoothstep(0.06, 0.96, depthNorm));
+    float shimmer = 0.012 * sin(uv.x * 38.0 + u_time * 1.15 + logDepth * 10.0) * u_motion;
     float troughDist = abs(bandFrac - 0.5) - shimmer;
     float waterSlice = smoothstep(troughWidth * 0.5 - 0.035, troughWidth * 0.5 + 0.035, troughDist);
 
@@ -286,12 +288,12 @@ void main() {
       : mix(u_stops[3], u_stops[4], smoothstep(0.58, 0.94, uv.x));
     vec3 datumCol = mix(edgeStop, datumCenter, centerBoost);
 
-    float bright = 0.84 + u_kick * 0.34 + u_onset * 0.28 + u_energy * 0.14;
+    float bright = 0.84 + u_kick * 0.30 + u_onset * 0.24 + u_energy * 0.14;
     vec3 darkDatum = col + datumCol * (coreLine * 0.95 + glowLine * 0.42) * edgeFade * bright;
     vec3 lightDatum = mix(
       col,
       datumCol,
-      clamp((coreLine * 0.92 + glowLine * 0.22) * edgeFade * (0.76 + u_kick * 0.22), 0.0, 1.0)
+      clamp((coreLine * 0.78 + glowLine * 0.16) * edgeFade * (0.68 + u_kick * 0.16), 0.0, 1.0)
     );
     col = mix(darkDatum, lightDatum, u_isLight);
   }
@@ -496,14 +498,23 @@ export function Study03Horizon({
       const bg = hexToRgb01(tokens.bg);
       const ink = hexToRgb01(tokens.ink);
 
-      // 5-stop bi-polar symmetry: polarStop on thermal, mirror back to stops[0] otherwise
-      const fiveStops = [
-        tokens.stops[0],
-        tokens.stops[1],
-        tokens.stops[2],
-        tokens.stops[3],
-        tokens.polarStop ?? tokens.stops[0],
-      ];
+      // 5-stop bi-polar symmetry: polarStop on thermal, symmetric [0,1,2,1,0] on mono/other palettes
+      // (avoids pale background-tinted stop[3] washing out the right wing in light mode)
+      const fiveStops = tokens.polarStop
+        ? [
+            tokens.stops[0],
+            tokens.stops[1],
+            tokens.stops[2],
+            tokens.stops[3],
+            tokens.polarStop,
+          ]
+        : [
+            tokens.stops[0],
+            tokens.stops[1],
+            tokens.stops[2],
+            tokens.stops[1],
+            tokens.stops[0],
+          ];
 
       for (let i = 0; i < 5; i++) {
         const rgb = hexToRgb01(fiveStops[i]);
