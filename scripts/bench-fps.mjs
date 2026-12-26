@@ -315,12 +315,10 @@ async function waitForStudyReady(cdp, study, timeoutMs = 12000) {
   while (Date.now() - start < timeoutMs) {
     const state = await cdp.evaluate(`(() => {
       const title = document.querySelector('.hud-study-title')?.textContent?.trim() || '';
-      const medium = document.querySelector('.hud-study-medium')?.textContent?.trim() || '';
       const loader = document.querySelector('.stage-loader');
       const canvas = document.querySelector('canvas');
       return {
         title,
-        medium,
         hasLoader: Boolean(loader),
         hasCanvas: Boolean(canvas),
       };
@@ -336,7 +334,6 @@ async function waitForStudyReady(cdp, study, timeoutMs = 12000) {
   }
   const finalState = await cdp.evaluate(`(() => ({
     title: document.querySelector('.hud-study-title')?.textContent?.trim() || '',
-    medium: document.querySelector('.hud-study-medium')?.textContent?.trim() || '',
     hasLoader: Boolean(document.querySelector('.stage-loader')),
     hasCanvas: Boolean(document.querySelector('canvas')),
   }))()`);
@@ -386,22 +383,32 @@ async function selectVariantViaPopover(cdp, variantLabel, expectedMedium) {
     throw new Error(`Failed to select variant "${variantLabel}": ${JSON.stringify(clicked)}`);
   }
 
-  // Wait for medium label to reflect the chosen variant
+  // Wait for clicked variant button to become active (and Study 05 telemetry shape if applicable)
   const confirmed = await cdp.evaluate(`(async () => {
-    const deadline = performance.now() + 2000;
+    const deadline = performance.now() + 2500;
+    const labelUpper = ${JSON.stringify(variantLabel.toUpperCase())};
     while (performance.now() < deadline) {
-      const medium = document.querySelector('.hud-study-medium')?.textContent?.trim() || '';
-      if (medium === ${JSON.stringify(expectedMedium)}) return { ok: true, medium };
+      const popover = document.getElementById('sonic-tuning-popover');
+      const buttons = Array.from(popover?.querySelectorAll('.variant-grid button') || []);
+      const target = buttons.find((b) => b.textContent.trim().toUpperCase() === labelUpper);
+      const isBtnActive = Boolean(target?.classList.contains('is-active'));
+      if (isBtnActive) {
+        if (labelUpper === 'CUBE' || labelUpper === 'CYLINDER') {
+          const shape = window.__SONIC_STUDY05__?.shape;
+          if (shape && shape.toUpperCase() === labelUpper) {
+            return { ok: true, variant: labelUpper, shape };
+          }
+        } else {
+          return { ok: true, variant: labelUpper };
+        }
+      }
       await new Promise((r) => setTimeout(r, 40));
     }
-    return {
-      ok: false,
-      medium: document.querySelector('.hud-study-medium')?.textContent?.trim() || '',
-    };
+    return { ok: false, variant: labelUpper, shape: window.__SONIC_STUDY05__?.shape || null };
   })()`);
   if (!confirmed?.ok) {
     throw new Error(
-      `Variant "${variantLabel}" did not update medium to "${expectedMedium}". Got "${confirmed?.medium}"`
+      `Variant "${variantLabel}" did not activate. Got: ${JSON.stringify(confirmed)}`
     );
   }
 
@@ -570,9 +577,9 @@ async function runSession(modeLabel, extraArgs) {
       }
       const activeState = await cdp.evaluate(`({
         title: document.querySelector('.hud-study-title')?.textContent?.trim() || '',
-        medium: document.querySelector('.hud-study-medium')?.textContent?.trim() || '',
         popoverOpen: Boolean(document.getElementById('sonic-tuning-popover')?.classList.contains('is-open')),
         canvasCount: document.querySelectorAll('canvas').length,
+        shape: window.__SONIC_STUDY05__?.shape || null,
       })`);
 
       await sleep(WARMUP_MS);
