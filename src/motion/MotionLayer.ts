@@ -6,11 +6,11 @@
  *
  * Guarantees:
  * - Calm, always-moving, never sharp, never static (Study 05 reference).
- * - Pre-beat anticipation (~100 ms lead) on `beatPulse` only, so it peaks ON the predicted beat.
- * - `kickPulse`, `bassPunch`, `snarePulse` and `hatPulse` are clean hits: they swell on each
- *   detected transient and fall back near zero. Sustained loudness belongs to `subWeight`,
- *   `midBody`, `airShimmer` and `energy`.
- * - `driftTime` surges on each kick and settles before the next, averaging its normal pace.
+ * - `kickPulse`, `bassPunch`, `snarePulse` and `hatPulse` ride the live loudness of their band, so
+ *   every hit keeps its own size. A detected drum only adds a small accent on top.
+ * - The predicted beat never moves anything by itself: it sets slow things such as travel speed.
+ * - `hitPulse` is a clean one-shot per detected kick, for launching discrete events.
+ * - `driftTime` surges as the bass rises and eases back, averaging its normal pace.
  * - Energy, color, camera, scene & structure weights: velocity-preserving damped springs
  *   that can be interrupted at any frame without jumping or losing momentum.
  * - Always-advancing `driftTime` and `idleBreath` for slow alive drift during silence.
@@ -21,6 +21,7 @@
 
 import type { SignalSourceType } from '../audio/SignalAnalyzer';
 import type { MusicalState } from '../audio/SongStructure';
+import type { GenrePreset } from '../audio/TechnoSynth';
 import { DampedSpring, expAlpha, finiteClamp, wrapPhase01 } from './SpringPrimitives';
 
 export const MAX_DT_SEC = 0.05;
@@ -31,10 +32,16 @@ export const MOTION_WAVEFORM_SAMPLES = 128;
 export interface MotionLayerInput {
   /** 0..1 strength of every drum hit (default 1) */
   hitGain?: number;
+  /** Genre feel to move with (neutral when omitted) */
+  genre?: GenrePreset;
   rawSub: number;
   rawKick: number;
   rawMid: number;
   rawAir: number;
+  /** 0..1 loudness of each band right now, from `LiveLevels` */
+  liveBass: number;
+  liveMid: number;
+  liveAir: number;
   kickOnset: number;
   snareOnset: number;
   hatOnset: number;
@@ -79,10 +86,39 @@ const HIT_CROWDED_SIZE = 0.5;
 const MIN_FLASH_GAP_MS = 345;
 /** How long visuals keep treating the music as kick-driven after the last kick. */
 const KICK_PRESENCE_FADE_MS = 1500;
-/** Between kicks, `bassPunch` follows only bass rising above its own recent average. */
-const BASS_AVERAGE_MS = 600;
-const BASS_RISE_GAIN = 1.6;
-const BASS_RISE_MAX = 0.5;
+/** Every pulse is mostly live loudness; a detected drum adds the rest as an accent. */
+const LIVE_SHARE = 0.85;
+const HIT_SHARE = 0.25;
+/** Above 1 keeps quiet parts low so loud ones stand out */
+const LIVE_CONTRAST = 1.2;
+/** `bassPunch` falls more slowly than `kickPulse`, giving big shapes some weight */
+const BASS_FALL_MS = 170;
+/** `push` compares the bass with its own average over about two seconds */
+const PUSH_AVERAGE_MS = 2000;
+/** How quickly `beatSwing` crosses over once a kick is heard */
+const SWING_MS = 80;
+
+/** How a genre changes the shared motion; the variants add their own shapes on top. */
+interface GenreFeel {
+  /** Rise of each hit in ms; higher is rounder */
+  attackMs: number;
+  /** Length and size of each hit */
+  decay: number;
+  size: number;
+  /** Speed of the slow drift, and how much it stops and goes with the kick */
+  pace: number;
+  surge: number;
+}
+
+/** House rolls, techno locks to the grid, rave rushes. */
+const GENRE_FEELS: Record<GenrePreset, GenreFeel> = {
+  house: { attackMs: 26, decay: 1.2, size: 0.95, pace: 0.9, surge: 0.5 },
+  techno: { attackMs: 20, decay: 0.85, size: 0.92, pace: 1, surge: 0.9 },
+  rave: { attackMs: 20, decay: 0.95, size: 0.94, pace: 1.18, surge: 0.75 },
+};
+/** A genre change blends in over about two seconds instead of snapping. */
+const GENRE_BLEND_MS = 800;
+const BEAT_LOCK_MS = 400;
 
 export interface MotionFrame {
   // Timing (strictly capped)
@@ -94,7 +130,7 @@ export interface MotionFrame {
   /** Slow sinusoidal idle breathing scalar (0..1) */
   idleBreath: number;
 
-  // Calm liquid percussion (snappy responsive attack/release, pre-beat anticipation)
+  // Live percussion (quick rise, smooth fall)
   bassPunch: number;
   kickPulse: number;
   snarePulse: number;
@@ -103,9 +139,12 @@ export interface MotionFrame {
   flashPulse: number;
   /** 0..1 how kick-driven the music is right now; 0 when there is no kick to follow */
   kickPresence: number;
+  /** 0..1 clean one-shot per detected kick, always the same shape; for launching events */
+  hitPulse: number;
+  /** Softer, longer companion to `kickPulse` */
   beatPulse: number;
-  /** 0..1 smooth anticipation ramp rising ~100ms before the predicted beat */
-  anticipation: number;
+  /** About -0.5..1 live bass above or below its own average; averages 0, so it can drive speed */
+  push: number;
   /** 0..1 smooth mix toward resting default states during mic silence */
   micSilenceMix: number;
 
@@ -130,6 +169,15 @@ export interface MotionFrame {
   dropMix: number;
   calmIdle: number;
 
+  // Smooth genre blend weights (0..1, summing to 1)
+  houseMix: number;
+  technoMix: number;
+  raveMix: number;
+  /** -1..1 smooth swing that crosses to the other side on every kick heard; 0 without one */
+  beatSwing: number;
+  /** 0..1 steady version of `kickPresence`: eases on and off instead of refreshing on each kick */
+  beatLock: number;
+
   // Clamped BeatClock & SongStructure readouts
   bpm: number;
   beatPhase: number;
@@ -149,6 +197,10 @@ export interface MotionFrame {
   timestamp: number;
 }
 
+function liveLevel(level: number, playing: boolean): number {
+  return playing ? Math.pow(finiteClamp(level, 0, 1, 0), LIVE_CONTRAST) : 0;
+}
+
 /** One-shot envelope: swells to a rounded peak when triggered, then decays to zero. */
 class HitEnvelope {
   public value = 0;
@@ -156,14 +208,32 @@ class HitEnvelope {
   private msSinceHit = 1000;
   private averageGapMs = HIT_FULL_GAP_MS;
   /** Restores the height lost to rounding, so a full hit still peaks at 1 */
-  private readonly makeup: number;
+  private makeup = 1;
+  private attackMs: number;
+  private decayMs: number;
+  private feelSize = 1;
 
   constructor(
-    private readonly attackMs: number,
-    private readonly decayMs: number,
+    private readonly baseAttackMs: number,
+    private readonly baseDecayMs: number,
     /** Peak of a hit with plenty of room around it */
     private readonly size = 1
   ) {
+    this.attackMs = baseAttackMs;
+    this.decayMs = baseDecayMs;
+    this.updateMakeup();
+  }
+
+  /** Adjusts attack, length and size without disturbing a hit in progress */
+  public shape(attackScale: number, decayScale: number, size: number): void {
+    this.attackMs = this.baseAttackMs * attackScale;
+    this.decayMs = this.baseDecayMs * decayScale;
+    this.feelSize = size;
+    this.updateMakeup();
+  }
+
+  private updateMakeup(): void {
+    const { attackMs, decayMs } = this;
     const peakMs = ((attackMs * decayMs) / (decayMs - attackMs)) * Math.log(decayMs / attackMs);
     this.makeup = Math.exp(peakMs / decayMs);
   }
@@ -173,7 +243,7 @@ class HitEnvelope {
     const room = Math.min(this.msSinceHit, this.averageGapMs);
     this.msSinceHit = 0;
     const spread = finiteClamp((room - HIT_CROWDED_GAP_MS) / (HIT_FULL_GAP_MS - HIT_CROWDED_GAP_MS), 0, 1, 1);
-    const size = this.size * (HIT_CROWDED_SIZE + (1 - HIT_CROWDED_SIZE) * spread);
+    const size = this.size * this.feelSize * (HIT_CROWDED_SIZE + (1 - HIT_CROWDED_SIZE) * spread);
     this.source = Math.max(this.source, peak * size * this.makeup);
   }
 
@@ -189,22 +259,28 @@ export class MotionLayer {
   // Responsive percussion followers (two-stage cascade eliminates 1-frame snaps)
   private readonly kickHit = new HitEnvelope(HIT_ATTACK_MS, KICK_HIT_DECAY_MS);
   private readonly bassHit = new HitEnvelope(HIT_ATTACK_MS, BASS_HIT_DECAY_MS);
-  private bassAverage = 0;
-  private bassRise = 0;
+  private bassEnv = 0;
+  private pushAverage = 0.3;
   private readonly snareHit = new HitEnvelope(HIT_ATTACK_MS, SNARE_HIT_DECAY_MS, SNARE_HIT_SIZE);
   private readonly hatHit = new HitEnvelope(HIT_ATTACK_MS, HAT_HIT_DECAY_MS, HAT_HIT_SIZE);
   private readonly flashHit = new HitEnvelope(HIT_ATTACK_MS, FLASH_HIT_DECAY_MS);
   private msSinceFlash = 1000;
   private kickPresence = 0;
-  private beatStage1 = 0;
   private beatEnv = 0;
-  private anticipationEnv = 0;
+  private houseMix = 0;
+  private technoMix = 0;
+  private raveMix = 0;
+  private pace = 1;
+  private surgeDepth = 1;
+  private swingSide = 1;
+  private beatSwing = 0;
+  private beatLock = 0;
 
   // Interruptible velocity-preserving springs tuned for lively response
   private readonly energySpring = new DampedSpring(0.32, 24, 9.2, 0, 1);
-  private readonly subSpring = new DampedSpring(0.28, 34, 10.5, 0, 1);
-  private readonly midSpring = new DampedSpring(0.22, 34, 10.8, 0, 1);
-  private readonly airSpring = new DampedSpring(0.18, 42, 11.8, 0, 1);
+  private readonly subSpring = new DampedSpring(0.28, 100, 18, 0, 1);
+  private readonly midSpring = new DampedSpring(0.22, 160, 23, 0, 1);
+  private readonly airSpring = new DampedSpring(0.18, 220, 27, 0, 1);
   private readonly colorSpring = new DampedSpring(0.15, 16, 7.2, 0, 1);
   private readonly camZoomSpring = new DampedSpring(0.0, 10, 6.8, 0, 1);
   private readonly camSwaySpring = new DampedSpring(0.0, 6.5, 5.2, -1, 1);
@@ -246,8 +322,9 @@ export class MotionLayer {
     hatPulse: 0,
     flashPulse: 0,
     kickPresence: 0,
+    hitPulse: 0,
     beatPulse: 0,
-    anticipation: 0,
+    push: 0,
     micSilenceMix: 0,
     energy: 0.32,
     subWeight: 0.28,
@@ -264,6 +341,11 @@ export class MotionLayer {
     buildMix: 0,
     dropMix: 0,
     calmIdle: 0,
+    houseMix: 0,
+    technoMix: 0,
+    raveMix: 0,
+    beatSwing: 0,
+    beatLock: 0,
     bpm: 125,
     beatPhase: 0,
     nextBeatMs: 480,
@@ -304,6 +386,41 @@ export class MotionLayer {
     this.sourceCrossfadeTimer = 0.32;
   }
 
+  /** Eases toward the chosen genre and reshapes the shared hits and drift to match */
+  private blendGenre(dtMs: number, genre: GenrePreset | undefined): void {
+    const house = genre === 'house' ? 1 : 0;
+    const techno = genre === 'techno' ? 1 : 0;
+    const rave = genre === 'rave' ? 1 : 0;
+    const gap =
+      Math.abs(house - this.houseMix) + Math.abs(techno - this.technoMix) + Math.abs(rave - this.raveMix);
+    if (gap === 0) return;
+    const a = gap < 0.004 ? 1 : expAlpha(dtMs, GENRE_BLEND_MS);
+    this.houseMix += (house - this.houseMix) * a;
+    this.technoMix += (techno - this.technoMix) * a;
+    this.raveMix += (rave - this.raveMix) * a;
+
+    const attackMs = this.mixFeel('attackMs', HIT_ATTACK_MS);
+    const decay = this.mixFeel('decay', 1);
+    const size = this.mixFeel('size', 1);
+    this.pace = this.mixFeel('pace', 1);
+    this.surgeDepth = this.mixFeel('surge', 1);
+    const attack = attackMs / HIT_ATTACK_MS;
+    this.kickHit.shape(attack, decay, size);
+    this.bassHit.shape(attack, decay, size);
+    this.snareHit.shape(attack, decay, size);
+    this.hatHit.shape(attack, decay, size);
+  }
+
+  private mixFeel(key: keyof GenreFeel, neutral: number): number {
+    const rest = 1 - this.houseMix - this.technoMix - this.raveMix;
+    return (
+      neutral * rest +
+      GENRE_FEELS.house[key] * this.houseMix +
+      GENRE_FEELS.techno[key] * this.technoMix +
+      GENRE_FEELS.rave[key] * this.raveMix
+    );
+  }
+
   public update(rawDtMs: number, input: Readonly<MotionLayerInput>): Readonly<MotionFrame> {
     // 1. Cap delta time strictly (stall / hidden-tab protection)
     let dtMs = finiteClamp(rawDtMs, 0.5, MAX_DT_MS, 16.67);
@@ -322,7 +439,6 @@ export class MotionLayer {
     const micActive = 1 - micSilenceMix;
 
     const inSub = playing ? finiteClamp(input.rawSub, 0, 1, 0) * micActive : 0;
-    const inKick = playing ? finiteClamp(input.rawKick, 0, 1, 0) * micActive : 0;
     const inMid = playing ? finiteClamp(input.rawMid, 0, 1, 0) * micActive : 0;
     const inAir = playing ? finiteClamp(input.rawAir, 0, 1, 0) * micActive : 0;
     const inEnergy = playing ? finiteClamp(input.rawEnergy, 0, 1, 0) * micActive : 0.06 * micActive;
@@ -337,6 +453,8 @@ export class MotionLayer {
     const inTension = playing ? finiteClamp(input.tension, 0, 1, 0) * micActive : 0;
     const inDrop = playing ? finiteClamp(input.dropTrigger, 0, 1, 0) * micActive : 0;
 
+    this.blendGenre(dtMs, input.genre);
+
     // Soft crossfade envelope after source switch or hard cut (never snaps or blanks)
     let cutSoftener = 1.0;
     if (this.sourceCrossfadeTimer > 0) {
@@ -348,33 +466,22 @@ export class MotionLayer {
     // Always-moving slow drift clock & breathing cycle (stays alive even in non-mic silence)
     const driftSpeed = playing && !isSilence ? 0.48 + this.prevEnergyOut * 0.62 : 0.35;
     this.kickPresence *= Math.exp(-dtMs / KICK_PRESENCE_FADE_MS);
-    if (inKickOnset > 0.35) this.kickPresence = 1;
-    const surge = 1 + this.kickPresence * (this.kickHit.value * 1.4 - 0.55);
-    this.driftTime += dtSec * driftSpeed * surge;
+    if (inKickOnset > 0.35) {
+      this.kickPresence = 1;
+      this.swingSide = -this.swingSide;
+    }
+    const surge = Math.max(0.3, 1 + this.surgeDepth * this.frame.push * 1.5);
+    this.driftTime += dtSec * driftSpeed * surge * this.pace;
     const idleBreath = 0.5 + 0.5 * Math.sin(this.driftTime * 0.92);
 
-    // 3. Pre-beat anticipation: start rising ~160 ms before the predicted beat
-    //    and crest ~45 ms ahead so the two-stage eased beatPulse peaks ON the beat.
-    const LEAD_MS = 160;
-    const CREST_MS = 45;
-    let rawAntic = 0;
-    if (playing && !isSilence && !input.ambiguousTempo && inConf >= 0.35) {
-      const confGain = 0.55 + 0.45 * inConf;
-      if (inNextBeatMs <= LEAD_MS && inNextBeatMs > CREST_MS) {
-        const u = finiteClamp(1 - (inNextBeatMs - CREST_MS) / (LEAD_MS - CREST_MS), 0, 1, 0);
-        // Smoothstep ramp (zero slope at entry and crest)
-        rawAntic = u * u * (3 - 2 * u) * confGain;
-      } else if (inNextBeatMs <= CREST_MS) {
-        const u = finiteClamp(inNextBeatMs / CREST_MS, 0, 1, 0);
-        rawAntic = (0.72 + 0.28 * u) * confGain;
-      }
-    }
-    const aTau = rawAntic * micActive > this.anticipationEnv ? 28 : 150;
-    this.anticipationEnv += (rawAntic * cutSoftener * micActive - this.anticipationEnv) * expAlpha(dtMs, aTau);
+    // 3. Swing from side to side, one side per kick
+    const lockTarget = this.kickPresence > 0.3 ? micActive : 0;
+    this.beatLock += (lockTarget - this.beatLock) * expAlpha(dtMs, BEAT_LOCK_MS);
+    this.beatSwing += (this.swingSide * this.beatLock - this.beatSwing) * expAlpha(dtMs, SWING_MS);
 
     const hitLevel = cutSoftener * finiteClamp(input.hitGain ?? 1, 0, 1, 1);
 
-    // 4. Clean hits for each drum, plus a smooth two-stage follower for the predicted beat
+    // 4. Live loudness first, with an accent for each detected drum
     if (inKickOnset > 0.35) {
       this.kickHit.trigger(inKickOnset * hitLevel);
       this.bassHit.trigger(inKickOnset * hitLevel);
@@ -387,30 +494,19 @@ export class MotionLayer {
     const flashPulse = this.flashHit.step(dtMs);
     if (inSnareOnset > 0.35) this.snareHit.trigger(inSnareOnset * hitLevel);
     if (inHatOnset > 0.35) this.hatHit.trigger(inHatOnset * hitLevel);
-    const snarePulse = this.snareHit.step(dtMs);
-    const hatPulse = this.hatHit.step(dtMs);
-    const kickPulse = this.kickHit.step(dtMs);
+    const liveGain = LIVE_SHARE * hitLevel * this.mixFeel('size', 1);
+    const liveBass = liveLevel(input.liveBass, playing) * micActive * liveGain;
+    const snarePulse = Math.min(1, liveLevel(input.liveMid, playing) * micActive * liveGain * SNARE_HIT_SIZE + this.snareHit.step(dtMs) * HIT_SHARE);
+    const hatPulse = Math.min(1, liveLevel(input.liveAir, playing) * micActive * liveGain * HAT_HIT_SIZE + this.hatHit.step(dtMs) * HIT_SHARE);
+    const kickPulse = Math.min(1, liveBass + this.kickHit.step(dtMs) * HIT_SHARE);
 
-    // Bass notes between kicks (or music with no kick) still register, but held bass does not
-    const bassLevel = Math.max(inSub, inKick);
-    this.bassAverage += (bassLevel - this.bassAverage) * expAlpha(dtMs, BASS_AVERAGE_MS);
-    const bassRiseTarget =
-      finiteClamp((bassLevel - this.bassAverage) * BASS_RISE_GAIN, 0, BASS_RISE_MAX, 0) * cutSoftener;
-    this.bassRise +=
-      (bassRiseTarget - this.bassRise) * expAlpha(dtMs, bassRiseTarget > this.bassRise ? 14 : 90);
-    const bassPunch = Math.max(this.bassHit.step(dtMs), this.bassRise);
+    // The same bass with a slower fall, for big shapes
+    this.bassEnv = Math.max(liveBass, this.bassEnv + (liveBass - this.bassEnv) * expAlpha(dtMs, BASS_FALL_MS));
+    const bassPunch = Math.min(1, this.bassEnv + this.bassHit.step(dtMs) * HIT_SHARE);
 
-    const beatTarget =
-      Math.max(
-        this.anticipationEnv * 0.96,
-        inKickOnset > 0.5 ? (inConf < 0.35 ? 0.92 : 0.74) : 0
-      ) *
-      cutSoftener *
-      micActive;
-    const bA1 = expAlpha(dtMs, beatTarget > this.beatStage1 ? 16 : 115);
-    this.beatStage1 += (beatTarget - this.beatStage1) * bA1;
-    const bA2 = expAlpha(dtMs, this.beatStage1 > this.beatEnv ? 18 : 130);
-    this.beatEnv += (this.beatStage1 - this.beatEnv) * bA2;
+    this.pushAverage += (kickPulse - this.pushAverage) * expAlpha(dtMs, PUSH_AVERAGE_MS);
+    const push = kickPulse - this.pushAverage;
+    this.beatEnv += (kickPulse - this.beatEnv) * expAlpha(dtMs, kickPulse > this.beatEnv ? 25 : 200);
 
     // 5. Calm idle target when paused, silent, or beat confidence is low/ambiguous
     const lowConfFactor =
@@ -575,8 +671,9 @@ export class MotionLayer {
     f.hatPulse = finiteClamp(hatPulse, 0, 1, 0);
     f.flashPulse = finiteClamp(flashPulse, 0, 1, 0);
     f.kickPresence = finiteClamp(this.kickPresence, 0, 1, 0);
+    f.hitPulse = finiteClamp(this.kickHit.value, 0, 1, 0);
     f.beatPulse = finiteClamp(this.beatEnv, 0, 1, 0);
-    f.anticipation = finiteClamp(this.anticipationEnv, 0, 1, 0);
+    f.push = finiteClamp(push, -0.5, 1, 0);
     f.micSilenceMix = finiteClamp(micSilenceMix, 0, 1, 0);
 
     f.energy = finiteClamp(safeEnergy, 0, 1, 0);
@@ -595,6 +692,12 @@ export class MotionLayer {
     f.buildMix = finiteClamp(buildMix, 0, 1, 0);
     f.dropMix = finiteClamp(dropMix, 0, 1, 0);
     f.calmIdle = finiteClamp(calmIdle, 0, 1, 0);
+
+    f.houseMix = this.houseMix;
+    f.technoMix = this.technoMix;
+    f.raveMix = this.raveMix;
+    f.beatSwing = finiteClamp(this.beatSwing, -1, 1, 0);
+    f.beatLock = finiteClamp(this.beatLock, 0, 1, 0);
 
     f.bpm = inBpm;
     f.beatPhase = inBeatPhase;

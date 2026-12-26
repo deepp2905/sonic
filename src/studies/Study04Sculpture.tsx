@@ -9,6 +9,7 @@ import {
 } from '../motion/SpringPrimitives';
 import {
   getPaletteTokens,
+  getVisualStops,
   type ColorMode,
   type PaletteId,
   type PaletteModeTokens,
@@ -26,7 +27,6 @@ export interface Study04SculptureProps {
 const CAMERA_FOV_DEG = 36;
 const CAMERA_Z = 7.8;
 const ROOT_TILT_Z = (-14 * Math.PI) / 180;
-const STIPPLE_COUNT = 26_000;
 const KEY_LIGHT_DIR = new THREE.Vector3(-0.34, 0.36, 0.87).normalize();
 const FILL_LIGHT_DIR = new THREE.Vector3(0.56, -0.32, 0.48).normalize();
 
@@ -50,6 +50,8 @@ function createRng(seed: number): () => number {
  * volumetric core, main GPU stipple cloud, and 8 3D contour ridges.
  */
 const CURL_DISPLACEMENT_GLSL = /* glsl */ `
+  uniform vec3 u_genre; // house, techno, rave blend
+
   // Seamless 3D Cartesian divergence-free curl-like harmonic field (zero polar pinch)
   vec3 sampleCurlField3D(vec3 p, float t) {
     float cx = sin(p.y * 2.9 + t * 0.55) * cos(p.z * 2.6 - t * 0.38)
@@ -87,7 +89,8 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
     float bassDrive = uBass * uBassPunch * activeMotion;
     float midDrive = uMid * uReactivity * activeMotion;
 
-    vec3 flowP = baseDir * (1.15 + midDrive * 0.24) + vec3(uTime * 0.16, -uTime * 0.12, uTime * 0.09);
+    // House: broad slow folds. Rave: small busy ones.
+    vec3 flowP = baseDir * (1.15 - u_genre.x * 0.3 + u_genre.z * 0.45 + midDrive * 0.24) + vec3(uTime * 0.16, -uTime * 0.12, uTime * 0.09);
     vec3 curl = sampleCurlField3D(flowP, uTime + kickDrive * 0.3 + bassDrive * 0.4);
 
     // Divergence-free tangential eddy (project curl onto sphere tangent plane)
@@ -99,17 +102,21 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
 
     // 3x reactivity + 5x bass curl displacement with travelling harmonic bass ripple
     float amp = (0.06 + activeMotion * ((uKick * 0.12 + uBass * 0.16 * uBassPunch) + (uMid * 0.09 + uAir * 0.06) * uReactivity)) * uCurlStrength * calmMask;
-    amp = min(amp, 0.42);
+    amp = min(amp, 0.42) * (1.0 + u_genre.x * 0.2 - u_genre.y * 0.5);
 
     float bassRipple = sin(baseDir.y * 6.5 - uTime * 4.2 + baseDir.x * 2.5) * uBass * uBassPunch * 0.08 * activeMotion;
     float breathe = 1.0 + activeMotion * (uSub * 0.05 + uBass * 0.10 * uBassPunch + uOnset * 0.04 + uEnergy * 0.04 * uReactivity);
     float swellFactor = mix(1.0, uSwell, activeMotion);
-    float radius = (baseR * breathe + (foldA + foldB) * amp + bassRipple) * swellFactor;
+    // Techno: stacked machined rings that part on the kick. Rave: spikes lifted by hats and kick.
+    float rings = clamp(sin(baseDir.y * 13.0) * 1.8, -1.0, 1.0);
+    float spikes = pow(abs(sin(baseDir.x * 8.0 + uTime * 0.5) * sin(baseDir.y * 8.0) * sin(baseDir.z * 8.0 - uTime * 0.4)), 1.5);
+    float genreShape = u_genre.y * rings * (0.045 + uKick * 0.065) + u_genre.z * spikes * (0.11 + uAir * 0.14 + uKick * 0.12);
+    float radius = (baseR * breathe + (foldA + foldB) * amp + bassRipple * (1.0 - u_genre.y) + genreShape * activeMotion) * swellFactor;
 
     // Tangential curl swirl gently capped so particles stay framed even at max sliders
     float curlMod = mix(1.0, clamp(uCurlGain, 0.0, 2.0), activeMotion);
     float swirlAmp = (0.04 + activeMotion * (uMid * 0.08 * uReactivity + uAir * 0.05 * uReactivity + uBass * 0.08 * uBassPunch)) * uCurlStrength * calmMask;
-    swirlAmp = min(swirlAmp * mix(1.0, 0.65 + curlMod * 0.35, 0.5), 0.30);
+    swirlAmp = min(swirlAmp * mix(1.0, 0.65 + curlMod * 0.35, 0.5), 0.30) * (1.0 - u_genre.y * 0.75);
     return baseDir * radius + tangCurl * swirlAmp;
   }
 
@@ -250,15 +257,12 @@ const STIPPLE_VERTEX_SHADER = /* glsl */ `
 
 const STIPPLE_FRAGMENT_SHADER = /* glsl */ `
   uniform float u_time;
-  uniform vec3 u_ink;
-  uniform vec3 u_accent;
   uniform vec3 u_s0;
   uniform vec3 u_s1;
   uniform vec3 u_s2;
   uniform vec3 u_s3;
+  uniform vec3 u_s4;
   uniform float u_isLight;
-  uniform float u_isMono;
-  uniform float u_colorRichness;
   uniform float u_reactivity;
   uniform float u_bassPunch;
   uniform float u_bass;
@@ -325,17 +329,15 @@ const STIPPLE_FRAGMENT_SHADER = /* glsl */ `
     return clamp(linearToSrgb(lin), 0.0, 1.0);
   }
 
-  vec3 samplePaletteOklab(vec3 c0, vec3 c1, vec3 c2, vec3 c3, float t) {
-    float x = clamp(t, 0.0, 1.0) * 3.0;
-    vec3 res = vec3(0.0);
-    if (x < 1.0) {
-      res = mix(srgbToOklab(c0), srgbToOklab(c1), x);
-    } else if (x < 2.0) {
-      res = mix(srgbToOklab(c1), srgbToOklab(c2), x - 1.0);
-    } else {
-      res = mix(srgbToOklab(c2), srgbToOklab(c3), x - 2.0);
-    }
-    return res;
+  // Mixes neighbours in Oklab, but lands on every palette colour exactly
+  vec3 samplePalette(float t) {
+    float x = clamp(t, 0.0, 1.0) * 4.0;
+    vec3 lab;
+    if (x < 1.0) lab = mix(srgbToOklab(u_s0), srgbToOklab(u_s1), x);
+    else if (x < 2.0) lab = mix(srgbToOklab(u_s1), srgbToOklab(u_s2), x - 1.0);
+    else if (x < 3.0) lab = mix(srgbToOklab(u_s2), srgbToOklab(u_s3), x - 2.0);
+    else lab = mix(srgbToOklab(u_s3), srgbToOklab(u_s4), x - 3.0);
+    return oklabToSrgb(lab);
   }
 
   void main() {
@@ -352,56 +354,18 @@ const STIPPLE_FRAGMENT_SHADER = /* glsl */ `
     keepProb *= mix(0.24, 1.0, vFront);
     if (vSeed > keepProb) discard;
 
-    // Flowing perceptual gradient across latitude, fold depth, Fresnel rim, and time/bass
-    float flowPhase = (u_time * 0.18 + u_bass * 0.35 * u_bassPunch) * mix(0.12, 1.0, calmMask);
-    float gradArg = vRing * 0.52 + clamp(vFold * 0.42 + 0.36, 0.0, 0.85) * 0.58 * calmMask + vFres * 0.38 + flowPhase;
-    float gradT = 0.5 - 0.5 * cos(gradArg * 6.2831853);
+    // The palette flows from pole to pole, shifted a little by folds, time and bass
+    float flow = (u_time * 0.10 + u_bass * 0.12 * u_bassPunch) * calmMask;
+    float gradArg = vRing + vFold * 0.12 * calmMask + flow;
+    vec3 color = samplePalette(1.0 - abs(fract(gradArg * 0.5) * 2.0 - 1.0));
 
-    vec3 palLab = samplePaletteOklab(u_s0, u_s1, u_s2, u_s3, gradT);
-
-    // Vivid chromatic 4-stop fallback for grayscale palettes (#2A35FF -> #00E5FF -> #FF5A36 -> #FFC83D)
-    float monoBlend = u_isMono * smoothstep(0.25, 1.1, u_colorRichness);
-    if (monoBlend > 0.001) {
-      vec3 vividLab = samplePaletteOklab(
-        vec3(0.1647, 0.2078, 1.0000),
-        vec3(0.0000, 0.8980, 1.0000),
-        vec3(1.0000, 0.3529, 0.2118),
-        vec3(1.0000, 0.7843, 0.2392),
-        gradT
-      );
-      palLab = mix(palLab, vividLab, monoBlend);
-    }
-
-    // Luma-preserving saturation control (dialable back to mono at 0, vibrant by default at 1.3)
-    float satScale = clamp(u_colorRichness, 0.0, 1.0) + max(0.0, u_colorRichness - 1.0) * 0.65;
-    palLab.yz *= satScale;
-
-    // Gentle lightness floor/ceiling so colors stay luminous on dark and crisp on light
-    float chromaOn = smoothstep(0.0, 0.45, u_colorRichness);
-    if (u_isLight > 0.5) {
-      palLab.x = mix(palLab.x, clamp(palLab.x * 0.78, 0.26, 0.68), chromaOn);
-    } else {
-      palLab.x = mix(palLab.x, max(palLab.x, 0.50), max(monoBlend, chromaOn * 0.55));
-    }
-
-    vec3 color = oklabToSrgb(palLab);
-
-    // Subtle ink anchoring when colorRichness is dialed near zero
-    float inkAnchor = (1.0 - chromaOn) * 0.55;
-    color = mix(color, mix(u_ink, u_accent, smoothstep(0.55, 1.0, vFres * 0.78 + ridge * 0.34)), inkAnchor);
-
-    // Hot highlights along folds, Fresnel rim, and bass pulses
+    // Shape comes from brightness alone, never from another hue
     float bassFlash = u_bass * u_bassPunch * calmMask;
-    float foldHot = smoothstep(0.32, 1.02, ridge) * calmMask * (0.20 + bassFlash * 0.48);
-    float rimGlow = vFres * (0.20 + u_air * 0.24 * u_reactivity * calmMask + bassFlash * 0.22);
-    vec3 hotTint = mix(vec3(1.0, 0.96, 0.90), u_ink, u_isLight * 0.45);
-    color = mix(color, hotTint, clamp((foldHot + rimGlow * 0.55) * mix(0.82, 0.32, u_isLight), 0.0, 0.72));
-
     // Luminance boost and air shimmer (softened peacefully in mic silence)
     float luminanceBoost = 0.88 + calmMask * (u_energy * 0.14 + u_kick * 0.08 + bassFlash * 0.16 + u_onset * 0.06 + u_lumBoost * 0.14 + u_buildMix * 0.05 + u_dropMix * 0.06 - u_breakMix * 0.04);
     float airShimmer = 1.0 + vSpark * u_air * 0.22 * u_reactivity * calmMask;
 
-    float baseAlpha = mix(0.42, 0.98, clamp(lit * 0.92, 0.0, 1.0));
+    float baseAlpha = mix(0.62, 0.98, clamp(lit * 0.92, 0.0, 1.0));
     float backFade = mix(0.20, 1.0, vFront);
 
     float alpha = circle * baseAlpha * backFade * luminanceBoost * airShimmer;
@@ -479,19 +443,17 @@ function applyPaletteUniforms(
   paletteId: PaletteId
 ): void {
   const isLight = mode === 'light' ? 1.0 : 0.0;
-  const isMono = paletteId === 'mono-raw' || paletteId === 'mono-mineral' ? 1.0 : 0.0;
+  const stops = getVisualStops(paletteId, mode);
 
   for (const mat of materials) {
     const u = mat.uniforms;
     writeSrgbUniform(u.u_bg, tokens.bg);
-    writeSrgbUniform(u.u_ink, tokens.ink);
-    writeSrgbUniform(u.u_accent, tokens.accent);
-    writeSrgbUniform(u.u_s0, tokens.stops[0]);
-    writeSrgbUniform(u.u_s1, tokens.stops[1]);
-    writeSrgbUniform(u.u_s2, tokens.stops[2]);
-    writeSrgbUniform(u.u_s3, tokens.stops[3]);
+    writeSrgbUniform(u.u_s0, stops[0]);
+    writeSrgbUniform(u.u_s1, stops[1]);
+    writeSrgbUniform(u.u_s2, stops[2]);
+    writeSrgbUniform(u.u_s3, stops[3]);
+    writeSrgbUniform(u.u_s4, stops[4]);
     if (u.u_isLight) u.u_isLight.value = isLight;
-    if (u.u_isMono) u.u_isMono.value = isMono;
   }
 }
 
@@ -505,7 +467,6 @@ function applyTweakUniforms(
     if (u.u_bassPunch) u.u_bassPunch.value = tweaks.bassPunch;
     if (u.u_curlStrength) u.u_curlStrength.value = tweaks.curlStrength;
     if (u.u_particleSize) u.u_particleSize.value = tweaks.particleSize;
-    if (u.u_colorRichness) u.u_colorRichness.value = tweaks.colorRichness;
   }
 }
 
@@ -589,13 +550,13 @@ export function Study04Sculpture({
       u_air: { value: 0 },
       u_onset: { value: 0 },
       u_energy: { value: 0.32 },
+      u_genre: { value: new THREE.Vector3() },
       u_motion: { value: reducedMotionRef.current ? 0.0 : 1.0 },
       u_micSilence: { value: 0.0 },
       u_reactivity: { value: tweaksRef.current.reactivity },
       u_bassPunch: { value: tweaksRef.current.bassPunch },
       u_curlStrength: { value: tweaksRef.current.curlStrength },
       u_particleSize: { value: tweaksRef.current.particleSize },
-      u_colorRichness: { value: tweaksRef.current.colorRichness },
       u_swell: { value: 1.0 },
       u_curlGain: { value: 1.0 },
       u_lumBoost: { value: 0.0 },
@@ -604,25 +565,19 @@ export function Study04Sculpture({
       u_dropMix: { value: 0.0 },
       u_dpr: { value: initialDpr },
       u_isLight: { value: modeRef.current === 'light' ? 1.0 : 0.0 },
-      u_isMono: {
-        value:
-          paletteIdRef.current === 'mono-raw' || paletteIdRef.current === 'mono-mineral'
-            ? 1.0
-            : 0.0,
-      },
       u_keyLight: { value: KEY_LIGHT_DIR.clone() },
       u_fillLight: { value: FILL_LIGHT_DIR.clone() },
       u_bg: { value: new THREE.Color() },
-      u_ink: { value: new THREE.Color() },
-      u_accent: { value: new THREE.Color() },
       u_s0: { value: new THREE.Color() },
       u_s1: { value: new THREE.Color() },
       u_s2: { value: new THREE.Color() },
       u_s3: { value: new THREE.Color() },
+      u_s4: { value: new THREE.Color() },
     });
 
     // Main GPU Stipple Cloud
-    const stippleGeo = buildStippleGeometry(STIPPLE_COUNT);
+    let stippleGeo = buildStippleGeometry(tweaksRef.current.particleCount);
+    let builtCount = tweaksRef.current.particleCount;
     const stippleMat = new THREE.ShaderMaterial({
       uniforms: createSharedUniforms(),
       vertexShader: STIPPLE_VERTEX_SHADER,
@@ -747,6 +702,7 @@ export function Study04Sculpture({
             stepFrame.buildMix * 0.20 +
             stepFrame.dropMix * 0.24 -
             stepFrame.breakdownMix * 0.08) *
+          (1 - stepFrame.houseMix * 0.2 + stepFrame.raveMix * 0.4) *
           spinMul *
           micActive;
 
@@ -764,6 +720,13 @@ export function Study04Sculpture({
       stepFrame = frame;
       stepReduced = isReduced;
       stepTweaks = currentTweaks;
+
+      if (currentTweaks.particleCount !== builtCount) {
+        builtCount = currentTweaks.particleCount;
+        stippleGeo.dispose();
+        stippleGeo = buildStippleGeometry(builtCount);
+        stipplePoints.geometry = stippleGeo;
+      }
 
       const deltaDrift = Math.max(0, Math.min(0.1, frame.driftTime - lastDriftTime));
       lastDriftTime = frame.driftTime;
@@ -807,6 +770,7 @@ export function Study04Sculpture({
         u.u_air.value = Math.max(frame.airShimmer, hatHit.value * 0.7);
         u.u_onset.value = frame.beatPulse;
         u.u_energy.value = frame.energy;
+        u.u_genre.value.set(frame.houseMix, frame.technoMix, frame.raveMix);
         u.u_motion.value = isReduced
           ? 0.0
           : u.u_motion.value + (1.0 - u.u_motion.value) * motionBlend;
@@ -815,7 +779,6 @@ export function Study04Sculpture({
         u.u_bassPunch.value = currentTweaks.bassPunch;
         u.u_curlStrength.value = currentTweaks.curlStrength;
         u.u_particleSize.value = currentTweaks.particleSize;
-        u.u_colorRichness.value = currentTweaks.colorRichness;
         u.u_swell.value = swellVal;
         u.u_curlGain.value = curlVal;
         u.u_lumBoost.value = frame.luminanceBoost;

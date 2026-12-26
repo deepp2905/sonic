@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef } from 'react';
 import { useMotionValue, useSpring } from 'motion/react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
-import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
+import { getVisualStops, type ColorMode, type PaletteId } from '../theme/palettes';
 import { EasedHit } from '../motion/SpringPrimitives';
 import { DEFAULT_STUDY_TWEAKS, type RibbonTweaks } from './studyTweaks';
 import './Study06Ribbon.css';
@@ -20,7 +20,7 @@ const RIBBON_H = 370;
 const RIBBON_MID_Y = RIBBON_H / 2; // 185
 const RIBBON_SAMPLES = 72;
 
-const RIBBON_SPRING = { stiffness: 190, damping: 24, mass: 0.9 } as const;
+const RIBBON_SPRING = { stiffness: 320, damping: 32, mass: 0.9 } as const;
 
 const STRAND_INDICES = Array.from({ length: STRANDS }, (_, i) => i);
 
@@ -44,7 +44,7 @@ function parseHex(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-function sampleStopColor(stops: readonly [string, string, string, string], t: number): string {
+function sampleStopColor(stops: readonly string[], t: number): string {
   const u = clamp01(t) * (stops.length - 1);
   const i0 = Math.min(stops.length - 2, Math.floor(u));
   const f = u - i0;
@@ -64,11 +64,11 @@ export function Study06Ribbon({
   tweaks = DEFAULT_STUDY_TWEAKS.ribbon,
 }: Study06RibbonProps) {
   const gradId = useId();
-  const tokens = useMemo(() => getPaletteTokens(paletteId, mode), [paletteId, mode]);
+  const stops = useMemo(() => getVisualStops(paletteId, mode), [paletteId, mode]);
 
   const strandColors = useMemo(
-    () => STRAND_INDICES.map((s) => sampleStopColor(tokens.stops, s / (STRANDS - 1))),
-    [tokens.stops]
+    () => STRAND_INDICES.map((s) => sampleStopColor(stops, s / (STRANDS - 1))),
+    [stops]
   );
 
   const pathRefs = useRef<(SVGPathElement | null)[]>([]);
@@ -191,7 +191,11 @@ export function Study06Ribbon({
         ampScale;
       const midHarmonic =
         (8 + sMid * 42 + sBuild * sTension * 24) * reactMul * ampMul * ampScale;
-      const airRipple = (3 + sAir * 12 + sHat * 9 + sDrop * 10) * reactMul * ampScale;
+      // House: long slow rolls. Techno: a standing wave that turns over on each beat. Rave: ripples.
+      const { houseMix, technoMix, raveMix } = frame;
+      const standMix = isReduced ? 0 : technoMix * 0.6 * clamp01(frame.beatLock);
+      const airRipple =
+        (3 + sAir * 12 + sHat * 9 + sDrop * 10) * (1 + raveMix * 0.8) * reactMul * ampScale;
 
       const twistStrength =
         Math.max(
@@ -213,9 +217,10 @@ export function Study06Ribbon({
         const absU = Math.abs(u);
 
         // Per-strand phase offset creates the braided 3D ribbon twist
-        const strandPhase = u * (1.12 + twistStrength * 2.25);
+        const strandPhase =
+          u * (1.12 + twistStrength * 2.25) * (1 - technoMix * 0.6 + raveMix * 0.25);
         const strandGain = 1.0 - absU * 0.34;
-        const strandFreq = 2.0 + u * 0.22;
+        const strandFreq = 2.0 - houseMix * 0.55 + raveMix * 0.5 + u * 0.22;
 
         for (let i = 0; i < RIBBON_SAMPLES; i++) {
           const sampleT = i / (RIBBON_SAMPLES - 1);
@@ -225,7 +230,9 @@ export function Study06Ribbon({
           const env = Math.pow(Math.sin(sampleT * Math.PI), 0.78);
           const theta = sampleT * Math.PI * 2;
 
-          const wave1 = Math.sin(theta * strandFreq + phase + strandPhase) * baseAmp;
+          const travel = Math.sin(theta * strandFreq + phase + strandPhase);
+          const stand = Math.sin(theta * 2.0 + strandPhase * 0.5) * frame.beatSwing * 0.6;
+          const wave1 = (travel + (stand - travel) * standMix) * baseAmp;
           const wave2 =
             Math.sin(theta * 3.5 - phase * 1.35 + strandPhase * 1.55) *
             midHarmonic *
@@ -297,10 +304,9 @@ export function Study06Ribbon({
           >
             <defs>
               <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor={tokens.stops[0]} />
-                <stop offset="34%" stopColor={tokens.stops[1]} />
-                <stop offset="68%" stopColor={tokens.stops[2]} />
-                <stop offset="100%" stopColor={tokens.stops[3]} />
+                {stops.map((color, i) => (
+                  <stop key={i} offset={`${(i / (stops.length - 1)) * 100}%`} stopColor={color} />
+                ))}
               </linearGradient>
             </defs>
 

@@ -16,8 +16,6 @@ import {
   type GenrePreset,
 } from '../audio/AudioEngine';
 import {
-  buildPaletteGradient,
-  getPalettesByFamily,
   type ColorMode,
   type PaletteId,
 } from '../theme/palettes';
@@ -55,8 +53,7 @@ interface TuningPopoverProps {
   onResetStudyTweaks: (studyId: StudyId) => void;
   mode: ColorMode;
   paletteId: PaletteId;
-  onPaletteChange: (id: PaletteId) => void;
-  onGenrePresetChange: (preset: GenrePreset) => void;
+  onGenrePresetChange: (preset: GenrePreset | 'auto') => void;
   onTuningChange: (partial: Partial<AudioTuning>) => void;
 }
 
@@ -236,13 +233,12 @@ function BoolToggle({ label, value, onChange, tabIndex }: BoolToggleProps) {
   );
 }
 
-type SectionId = TweakGroup | 'palette' | 'response' | 'sync';
+type SectionId = TweakGroup | 'response' | 'sync';
 
 const INITIALLY_OPEN: Record<SectionId, boolean> = {
   motion: true,
   shape: false,
   look: false,
-  palette: false,
   response: true,
   sync: false,
 };
@@ -295,7 +291,6 @@ export function TuningPopover({
   onResetStudyTweaks,
   mode,
   paletteId,
-  onPaletteChange,
   onGenrePresetChange,
   onTuningChange,
 }: TuningPopoverProps) {
@@ -332,13 +327,12 @@ export function TuningPopover({
     onToggle: () => setOpenSections((prev) => ({ ...prev, [id]: !prev[id] })),
     tabIndex,
   });
-  const visiblePalettes = getPalettesByFamily('all');
   const activeSchema = STUDY_TWEAK_SCHEMAS[activeStudy.id];
   const activeValues = studyTweaks[activeStudy.id] as unknown as Record<
     string,
     number | boolean
   >;
-  const { tuning, preset } = audioState;
+  const { tuning, preset, autoGenre } = audioState;
   // The demo has a set tempo; live input shows the tempo being heard
   const isDemo = audioState.source === 'demo';
   const tempo = Math.round(isDemo ? tuning.bpm : audioState.detectedBpm);
@@ -351,7 +345,7 @@ export function TuningPopover({
       mode,
       ...(activeStudy.id === 'membrane' ? { variant: membraneVariant } : {}),
       tweaks: studyTweaks[activeStudy.id],
-      audio: { preset, ...tuning, bpm: tempo },
+      audio: { preset, autoGenre, ...tuning, bpm: tempo },
     };
     const text = JSON.stringify(payload, null, 2);
     try {
@@ -384,7 +378,7 @@ export function TuningPopover({
       ref={panelRef}
       id="sonic-tuning-popover"
       role="dialog"
-      aria-label="Study tuning, palette, and audio controls"
+      aria-label="Study tuning and audio controls"
       aria-hidden={!open}
       className={`tuning-popover${open ? ' is-open' : ''}`}
     >
@@ -464,50 +458,29 @@ export function TuningPopover({
           );
         })}
 
-        {/* Palette */}
-        <PanelSection label="Palette" {...sectionProps('palette')}>
-          <div className="palette-grid" role="listbox" aria-label="Color palettes">
-            {visiblePalettes.map((palette) => {
-              const active = palette.id === paletteId;
-              const tokens = palette.modes[mode];
-              const swatchBg =
-                palette.family === 'oklch'
-                  ? buildPaletteGradient(tokens, 135)
-                  : `linear-gradient(135deg, ${tokens.bg} 0%, ${tokens.bg} 55%, ${tokens.accent} 55%, ${tokens.accent} 100%)`;
-
-              return (
-                <button
-                  key={palette.id}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  className={`palette-swatch pressable${active ? ' is-active' : ''}`}
-                  onClick={() => onPaletteChange(palette.id)}
-                  tabIndex={tabIndex}
-                >
-                  <span
-                    className="palette-chip"
-                    style={{ background: swatchBg }}
-                    aria-hidden="true"
-                  />
-                  <span className="palette-name">{palette.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </PanelSection>
-
         <PanelSection label="Audio Response" {...sectionProps('response')}>
-          <div className="tweak-bool is-three" role="group" aria-label="Genre feel preset">
+          <div className="tweak-bool is-genre" role="group" aria-label="Genre feel">
+            <button
+              type="button"
+              className={`tweak-bool-btn pressable${autoGenre ? ' is-active' : ''}`}
+              aria-pressed={autoGenre}
+              onClick={() => onGenrePresetChange('auto')}
+              title="Pick the feel from the music on Device or Mic"
+              tabIndex={tabIndex}
+            >
+              AUTO
+            </button>
             {PRESET_LIST.map((id) => {
               const cfg = GENRE_PRESETS[id];
-              const active = preset === id;
+              const active = !autoGenre && preset === id;
+              const heard = autoGenre && preset === id;
               return (
                 <button
                   key={id}
                   type="button"
-                  className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
+                  className={`tweak-bool-btn pressable${active ? ' is-active' : ''}${heard ? ' is-heard' : ''}`}
                   aria-pressed={active}
+                  aria-label={heard ? `${cfg.label}, chosen by Auto` : undefined}
                   onClick={() => onGenrePresetChange(id)}
                   tabIndex={tabIndex}
                 >

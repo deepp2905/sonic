@@ -518,6 +518,25 @@ export function getNextPaletteId(
   return list[(idx + 1) % list.length].id;
 }
 
+/**
+ * The five colours every variant draws with, in order, exactly as the palette defines them.
+ * Mono palettes end on a near-background tone that would vanish, so they mirror instead.
+ */
+export function getGradientStops(
+  tokens: PaletteModeTokens,
+  family: PaletteFamily
+): readonly [string, string, string, string, string] {
+  const [a, b, c, d] = tokens.stops;
+  return family === 'mono' ? [a, b, c, b, a] : [a, b, c, d, tokens.polarStop ?? c];
+}
+
+export function getVisualStops(
+  id: PaletteId,
+  mode: ColorMode
+): readonly [string, string, string, string, string] {
+  return getGradientStops(getPaletteTokens(id, mode), getPalette(id).family);
+}
+
 export function buildPaletteGradient(
   tokens: PaletteModeTokens,
   angleDeg = 135

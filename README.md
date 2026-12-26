@@ -31,8 +31,12 @@ See [PLAN.md](./PLAN.md) for the full design system, motion rules, reference syn
 - **`DEVICE`** — Captures live audio from **Spotify, YouTube, or any app on the same machine** via `getDisplayMedia({ video: true, audio: { ... }, systemAudio: 'include' })`. Pick a browser tab or **Entire Screen + check "Share system audio"**. The unused video track stays disabled (so Chromium keeps the audio stream alive), and audio routes strictly to `AnalyserNode` (no feedback echo).
 - **`MIC`** — Raw `getUserMedia` microphone input with `echoCancellation`, `noiseSuppression`, and `autoGainControl` disabled so browser DSP never crushes sub-bass or kick transients.
 
-### Feel Presets (`HOUSE` / `TECHNO` / `RAVE`)
-Different sub-genres feel better with different envelope physics:
+### Genre Feel (`AUTO` / `HOUSE` / `TECHNO` / `RAVE`)
+Each genre moves every study differently. House rolls in long, rounded waves; techno locks into blocks and rings that trade sides on the beat; rave is faster, spikier and mirrored.
+
+**`AUTO`** *(default)* listens on `DEVICE` and `MIC` and picks the genre from tempo, how busy the mids are, and brightness (`src/audio/GenreDetector.ts`). It decides after about 8 seconds, needs clear evidence to change, and blends over about 2 seconds. In `DEMO` it keeps the genre the demo is playing. Pressing a genre pins it.
+
+Each genre also sets its own response:
 
 | Preset | Tempo | Attack | Release | Gain | Character |
 | --- | --- | --- | --- | --- | --- |
@@ -42,10 +46,10 @@ Different sub-genres feel better with different envelope physics:
 
 ### Curated Signals
 Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weighted signals:
-- `sub` (`20–60 Hz`) — slow weight, spatial breathing
-- `kick` (`60–120 Hz` + onset gate) — louver punch, transient snap
-- `mid` (`250 Hz–2 kHz`) — harmonic tension, morphing
-- `air` (`6–14 kHz`) — shimmer, ripple, micro-ticks
+- `sub` (`20–85 Hz`) — slow weight, spatial breathing
+- `kick` (`45–190 Hz` + onset gate) — louver punch, transient snap
+- `mid` (`190 Hz–2.6 kHz`) — harmonic tension, morphing
+- `air` (`2.6–15.5 kHz`) — shimmer, ripple, micro-ticks
 - `energy` — slow rolling envelope so breakdowns stay sparse and drops hit
 - `beatPhase` — `0..1` phase locked to BPM, plus 64-bin `spectrum` and 128-sample `waveform`
 
