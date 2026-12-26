@@ -18,9 +18,11 @@ import type {
   GenrePreset,
 } from '../audio/AudioEngine';
 import {
+  buildPaletteGradient,
   getNextPaletteId,
   getPalette,
   getPaletteTokens,
+  getPalettesByFamily,
   type ColorMode,
   type PaletteId,
 } from '../theme/palettes';
@@ -81,9 +83,6 @@ export function LabShell({
   onModeChange,
   paletteId,
   onPaletteChange,
-  reducedMotionOverride,
-  osReducedMotion,
-  onReducedMotionToggle,
   instantSwitch,
   onMarkInstant,
 }: LabShellProps) {
@@ -100,6 +99,7 @@ export function LabShell({
   const activeStudy = getStudyByIndex(studyIndex);
   const activePalette = getPalette(paletteId);
   const activeTokens = getPaletteTokens(paletteId, mode);
+  const dockPalettes = getPalettesByFamily('all');
   const liveBpm =
     audioState.source === 'demo' && !audioState.demoAudible
       ? audioState.tuning.bpm
@@ -317,14 +317,10 @@ export function LabShell({
         onUpdateStudyTweak={onUpdateStudyTweak}
         onResetStudyTweaks={onResetStudyTweaks}
         mode={mode}
-        onModeChange={(nextMode) => onModeChange(nextMode, false)}
         paletteId={paletteId}
         onPaletteChange={(nextId) => onPaletteChange(nextId, false)}
         onGenrePresetChange={handleGenrePresetChange}
         onTuningChange={handleTuningChange}
-        reducedMotionOverride={reducedMotionOverride}
-        osReducedMotion={osReducedMotion}
-        onReducedMotionToggle={onReducedMotionToggle}
       />
 
       {/* Centered Floating Horizontal Dock (auto-hides on mouse idle) */}
@@ -386,6 +382,33 @@ export function LabShell({
 
           <span className="dock-divider" aria-hidden="true" />
 
+          {/* Palette Circles */}
+          <div className="dock-palette-group" role="group" aria-label="Color palettes">
+            {dockPalettes.map((palette) => {
+              const active = palette.id === paletteId;
+              const tokens = palette.modes[mode];
+              const fill =
+                palette.family === 'oklch'
+                  ? buildPaletteGradient(tokens, 135)
+                  : `linear-gradient(135deg, ${tokens.bg} 0%, ${tokens.bg} 50%, ${tokens.accent} 50%, ${tokens.accent} 100%)`;
+              return (
+                <button
+                  key={palette.id}
+                  type="button"
+                  className={`dock-color-circle pressable${active ? ' is-active' : ''}`}
+                  style={{ background: fill }}
+                  onClick={() => onPaletteChange(palette.id, false)}
+                  aria-label={palette.label}
+                  aria-pressed={active}
+                  title={palette.label}
+                  tabIndex={isDockHidden ? -1 : 0}
+                />
+              );
+            })}
+          </div>
+
+          <span className="dock-divider" aria-hidden="true" />
+
           {/* Utility Icon Actions: Play/Mute, Dark/Light, Tuning Inspector, Fullscreen */}
           <div className="dock-group">
             <button
@@ -438,11 +461,6 @@ export function LabShell({
               title={`Controls · ${activePalette.label}`}
               tabIndex={isDockHidden ? -1 : 0}
             >
-              <span
-                className="dock-accent-dot"
-                style={{ backgroundColor: activeTokens.accent }}
-                aria-hidden="true"
-              />
               <SlidersHorizontal size={14} strokeWidth={1.5} />
             </button>
 
