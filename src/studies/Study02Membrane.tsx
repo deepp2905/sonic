@@ -20,11 +20,7 @@ const RIBBON_W = 920;
 const RIBBON_H = 370;
 const RIBBON_MID_Y = RIBBON_H / 2; // 185
 const RIBBON_SAMPLES = 72;
-const RULER_INSET_X = 18;
-const RULER_TICKS = 21;
 const CREST_NODE_COUNT = 5;
-
-const FREQ_LABELS = ['20 Hz', '120 Hz', '480 Hz', '1.8 kHz', '6.4 kHz', '18 kHz'] as const;
 
 // Calm liquid spring configs (Study 05 architectural reference)
 const MATRIX_SPRING = { stiffness: 120, damping: 22, mass: 1.0 } as const;
@@ -34,7 +30,6 @@ const RIBBON_SPRING = { stiffness: 110, damping: 22, mass: 1.0 } as const;
 const COL_INDICES = Array.from({ length: COLS }, (_, i) => i);
 const ROW_INDICES = Array.from({ length: ROWS }, (_, i) => i);
 const STRAND_INDICES = Array.from({ length: STRANDS }, (_, i) => i);
-const TICK_INDICES = Array.from({ length: RULER_TICKS }, (_, i) => i);
 const CREST_INDICES = Array.from({ length: CREST_NODE_COUNT }, (_, i) => i);
 
 const ACCENT_ROW_DOT = 8; // Bottom 8/12 (66.7%) ink, top 4/12 (33.3%) accent
@@ -222,8 +217,8 @@ function MatrixColumn({
           // Gentle opacity modulation only, zero displacement/scale jump
           const coverage = clamp01(activeFloat - r);
           const calmOpacity = isAccent
-            ? 0.14 + coverage * 0.68
-            : 0.14 + coverage * 0.62;
+            ? 0.045 + coverage * 0.78
+            : 0.045 + coverage * 0.74;
           el.style.backgroundColor = isAccent && coverage > 0.25 ? 'var(--accent)' : 'var(--ink)';
           el.style.opacity = calmOpacity.toFixed(3);
           el.style.transform = 'scale(1)';
@@ -237,11 +232,11 @@ function MatrixColumn({
           } else if (partial > 0) {
             // Subtle feather on the leading dot for spring smoothness
             el.style.backgroundColor = isAccent ? 'var(--accent)' : 'var(--ink)';
-            el.style.opacity = (0.14 + clamp01(partial * 2.2) * (isAccent ? 0.52 : 0.44)).toFixed(3);
+            el.style.opacity = (0.045 + clamp01(partial * 2.2) * (isAccent ? 0.62 : 0.54)).toFixed(3);
             el.style.transform = 'scale(1)';
           } else {
             el.style.backgroundColor = 'var(--ink)';
-            el.style.opacity = '0.14';
+            el.style.opacity = '0.045';
             el.style.transform = 'scale(1)';
           }
         }
@@ -250,7 +245,7 @@ function MatrixColumn({
         if (isReduced) {
           const coverage = clamp01(activeFloat - r);
           el.style.backgroundColor = isAccent && coverage > 0.25 ? 'var(--accent)' : 'var(--ink)';
-          el.style.opacity = (0.12 + coverage * 0.66).toFixed(3);
+          el.style.opacity = (0.045 + coverage * 0.74).toFixed(3);
           el.style.transform = 'scale(1)';
         } else {
           const lit = r < Math.floor(activeFloat + 0.15);
@@ -261,11 +256,11 @@ function MatrixColumn({
             el.style.transform = 'scale(1)';
           } else if (partial > 0) {
             el.style.backgroundColor = isAccent ? 'var(--accent)' : 'var(--ink)';
-            el.style.opacity = (0.12 + clamp01(partial * 2.2) * (isAccent ? 0.48 : 0.42)).toFixed(3);
+            el.style.opacity = (0.045 + clamp01(partial * 2.2) * (isAccent ? 0.58 : 0.52)).toFixed(3);
             el.style.transform = 'scale(1)';
           } else {
             el.style.backgroundColor = 'var(--ink)';
-            el.style.opacity = '0.12';
+            el.style.opacity = '0.045';
             el.style.transform = 'scale(1)';
           }
         }
@@ -277,7 +272,7 @@ function MatrixColumn({
 
         if (isReduced) {
           // Hold calm dot diameter; express level through gentle opacity
-          const op = dist >= 0 ? 0.45 + Math.min(1, dist * 1.4) * 0.42 : 0.16 + 0.12 * Math.exp(dist * 3.8);
+          const op = dist >= 0 ? 0.45 + Math.min(1, dist * 1.4) * 0.42 : 0.04 + 0.10 * Math.exp(dist * 3.8);
           el.style.backgroundColor = isAccent && dist >= -0.04 ? 'var(--accent)' : 'var(--ink)';
           el.style.opacity = op.toFixed(3);
           el.style.transform = 'scale(0.68)';
@@ -291,7 +286,7 @@ function MatrixColumn({
           } else {
             const falloff = Math.exp(dist * 4.2);
             scale = 0.18 + 0.14 * falloff;
-            op = 0.18 + 0.24 * falloff;
+            op = 0.04 + 0.14 * falloff;
           }
           el.style.backgroundColor = isAccent && dist >= -0.08 ? 'var(--accent)' : 'var(--ink)';
           el.style.opacity = clamp01(op).toFixed(3);
@@ -369,10 +364,7 @@ function MatrixColumn({
         <div className="s02-peak-layer" aria-hidden="true">
           <div ref={peakAnchorRef} className="s02-peak-anchor">
             {variant === 'dot-matrix' ? (
-              <span className="s02-peak-dot-wrap">
-                <span className="s02-peak-halo" />
-                <span className="s02-peak-dot" />
-              </span>
+              <span className="s02-peak-dot" />
             ) : (
               <span className="s02-peak-bar" />
             )}
@@ -510,7 +502,6 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
 
   const pathRefs = useRef<(SVGPathElement | null)[]>([]);
   const crestRefs = useRef<(SVGCircleElement | null)[]>([]);
-  const primaryHaloRef = useRef<SVGCircleElement | null>(null);
   const reducedRef = useRef<boolean>(reducedMotion);
   reducedRef.current = reducedMotion;
 
@@ -670,10 +661,6 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
       }
 
       // Pin floating 2.8px accent crest nodes to local extrema along center strand
-      let maxAbsDev = -1;
-      let maxX = RIBBON_W / 2;
-      let maxY = RIBBON_MID_Y;
-
       const winStart = Math.floor(RIBBON_SAMPLES * 0.1);
       const winEnd = Math.floor(RIBBON_SAMPLES * 0.9);
       const winSpan = (winEnd - winStart) / CREST_NODE_COUNT;
@@ -706,21 +693,6 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
           node.setAttribute('cy', cy.toFixed(1));
           node.setAttribute('opacity', nodeOpacity);
         }
-
-        if (bestDev > maxAbsDev) {
-          maxAbsDev = bestDev;
-          maxX = cx;
-          maxY = cy;
-        }
-      }
-
-      if (primaryHaloRef.current) {
-        const haloOpacity = (
-          isReduced ? clamp01(0.14 + sLum * 0.16) : clamp01(0.16 + sLum * 0.26 + sDrop * 0.10)
-        ).toFixed(3);
-        primaryHaloRef.current.setAttribute('cx', maxX.toFixed(1));
-        primaryHaloRef.current.setAttribute('cy', maxY.toFixed(1));
-        primaryHaloRef.current.setAttribute('opacity', haloOpacity);
       }
     };
 
@@ -770,39 +742,6 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
           </linearGradient>
         </defs>
 
-        {/* Dashed centerline at y = 185 */}
-        <line
-          x1="0"
-          y1={RIBBON_MID_Y}
-          x2={RIBBON_W}
-          y2={RIBBON_MID_Y}
-          stroke="var(--ink)"
-          strokeOpacity="0.18"
-          strokeWidth="1"
-          strokeDasharray="3 5"
-        />
-
-        {/* 21 bottom ruler ticks along y = 363 (major tall ticks at 0,4,8,12,16,20) */}
-        <g aria-hidden="true">
-          {TICK_INDICES.map((i) => {
-            const x = RULER_INSET_X + (i / (RULER_TICKS - 1)) * (RIBBON_W - RULER_INSET_X * 2);
-            const isMajor = i % 4 === 0;
-            const yTop = isMajor ? 351 : 358;
-            return (
-              <line
-                key={i}
-                x1={x.toFixed(1)}
-                y1={yTop}
-                x2={x.toFixed(1)}
-                y2="363"
-                stroke="var(--ink)"
-                strokeOpacity={isMajor ? 0.40 : 0.20}
-                strokeWidth="1"
-              />
-            );
-          })}
-        </g>
-
         {/* 15 phase-twisted multi-strand sine curves */}
         <g fill="none" strokeLinecap="round" strokeLinejoin="round">
           {STRAND_INDICES.map((s) => {
@@ -824,16 +763,6 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
             );
           })}
         </g>
-
-        {/* Soft halo on highest crest node */}
-        <circle
-          ref={primaryHaloRef}
-          cx={RIBBON_W / 2}
-          cy={RIBBON_MID_Y}
-          r="6.2"
-          fill="var(--accent)"
-          opacity="0.22"
-        />
 
         {/* Floating 2.8px accent peak crest nodes along the center strand */}
         {CREST_INDICES.map((k) => (
@@ -869,8 +798,6 @@ export function Study02Membrane({
 
   return (
     <div className="s02-root" data-variant={variant} data-reduced-motion={reducedMotion}>
-      <div className="s02-backdrop-grid" aria-hidden="true" />
-
       <div
         className={`s02-stage-wrap ${
           isRibbon ? 's02-stage-wrap--ribbon' : 's02-stage-wrap--matrix'
@@ -890,29 +817,6 @@ export function Study02Membrane({
             reducedMotion={reducedMotion}
           />
         )}
-
-        <div className="s02-baseline" aria-hidden="true" />
-
-        <div
-          className={`s02-freq-axis${isRibbon ? ' s02-freq-axis--ribbon' : ''}`}
-          aria-hidden="true"
-        >
-          {FREQ_LABELS.map((label, idx) =>
-            isRibbon ? (
-              <span
-                key={label}
-                className="s02-freq-label-centered"
-                style={{
-                  left: `${(((RULER_INSET_X + (idx / (FREQ_LABELS.length - 1)) * (RIBBON_W - RULER_INSET_X * 2)) / RIBBON_W) * 100).toFixed(4)}%`,
-                }}
-              >
-                {label}
-              </span>
-            ) : (
-              <span key={label}>{label}</span>
-            )
-          )}
-        </div>
       </div>
     </div>
   );

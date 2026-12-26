@@ -15,25 +15,13 @@
   justify-content: center;
 }
 
-/* Crisp 28px × 28px architectural dot-grid backdrop */
-.s02-backdrop-grid {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: radial-gradient(circle, var(--ink) 1.15px, transparent 1.25px);
-  background-size: 28px 28px;
-  background-position: center center;
-  opacity: 0.22;
-}
-
-/* Shared centered stage frame matching Paper proportions */
+/* Shared centered stage frame */
 .s02-stage-wrap {
   position: relative;
   z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  margin-top: -24px;
 }
 
 .s02-stage-wrap--matrix {
@@ -88,7 +76,7 @@
   transform-origin: center center;
   will-change: transform, opacity;
   background-color: var(--ink);
-  opacity: 0.14;
+  opacity: 0.045;
 }
 
 .s02-cell--dot {
@@ -131,29 +119,10 @@
   opacity: 0;
 }
 
-.s02-peak-dot-wrap {
-  position: relative;
+.s02-peak-dot {
   height: 86%;
   aspect-ratio: 1 / 1;
   max-width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.s02-peak-halo {
-  position: absolute;
-  inset: 0;
-  border-radius: 999px;
-  background-color: var(--accent);
-  opacity: 0.22;
-  transform: scale(1.32);
-}
-
-.s02-peak-dot {
-  position: relative;
-  width: 100%;
-  height: 100%;
   border-radius: 999px;
   background-color: var(--accent);
   opacity: 1;
@@ -179,42 +148,4 @@
   width: 100%;
   height: 100%;
   overflow: visible;
-}
-
-/* Baseline hairline 14px below the stage */
-.s02-baseline {
-  width: 100%;
-  height: 1px;
-  margin-top: 14px;
-  background-color: var(--hairline);
-}
-
-/* Frequency axis labels 28px below the stage (14 + 1 + 13) */
-.s02-freq-axis {
-  width: 100%;
-  margin-top: 13px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 1;
-  letter-spacing: 0.1em;
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: 'tnum' 1, 'zero' 1;
-  color: var(--ink-muted);
-  white-space: nowrap;
-}
-
-.s02-freq-axis--ribbon {
-  position: relative;
-  display: block;
-  height: 12px;
-}
-
-.s02-freq-label-centered {
-  position: absolute;
-  top: 0;
-  transform: translateX(-50%);
-  text-align: center;
 }
