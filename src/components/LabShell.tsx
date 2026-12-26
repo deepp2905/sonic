@@ -25,8 +25,6 @@ import {
   type PaletteId,
 } from '../theme/palettes';
 import {
-  CORRIDOR_SHAPE_LABELS,
-  MEMBRANE_VARIANT_LABELS,
   STUDIES,
   getStudyByIndex,
   type CorridorShape,
@@ -97,29 +95,11 @@ export function LabShell({
   const activeStudy = getStudyByIndex(studyIndex);
   const activePalette = getPalette(paletteId);
   const activeTokens = getPaletteTokens(paletteId, mode);
-  const activeMedium =
-    activeStudy.id === 'membrane'
-      ? MEMBRANE_VARIANT_LABELS[membraneVariant].medium
-      : activeStudy.id === 'corridor'
-        ? CORRIDOR_SHAPE_LABELS[corridorShape].medium
-        : activeStudy.medium;
-
-  const GENRE_BAR_LABELS: Record<GenrePreset, string> = {
-    house: 'DEEP MINIMAL HOUSE',
-    techno: 'MINIMAL TECHNO',
-    rave: 'HYPNOTIC RAVE',
-  };
   const liveBpm =
     audioState.source === 'demo' && !audioState.demoAudible
       ? audioState.tuning.bpm
       : audioState.detectedBpm;
   const formattedBpm = `${String(Math.round(liveBpm)).padStart(3, '0')} BPM`;
-  const clockTag = audioState.ambiguousTempo
-    ? ' · BLEND'
-    : audioState.holdingTempo
-      ? ' · HOLD'
-      : '';
-  const genreBarLabel = `${GENRE_BAR_LABELS[audioState.preset]}${clockTag}`;
 
   // Track Fullscreen API state changes
   useEffect(() => {
@@ -308,27 +288,8 @@ export function LabShell({
         data-instant={instantSwitch ? 'true' : undefined}
         aria-hidden="true"
       >
-        <div className="hud-top-left">
-          <span className="hud-study-title">{activeStudy.title}</span>
-          <span className="hud-study-medium">{activeMedium}</span>
-        </div>
-
-        <div className="hud-top-right tabular">
-          <span
-            className={`hud-signal-dot${audioState.playing ? ' is-playing' : ''}`}
-            style={
-              audioState.playing
-                ? {
-                    backgroundColor: activeTokens.accent,
-                    boxShadow: `0 0 10px ${activeTokens.accent}`,
-                  }
-                : undefined
-            }
-          />
-          <span className="hud-bpm">{formattedBpm}</span>
-          <span className="hud-sep">·</span>
-          <span className="hud-genre">{genreBarLabel}</span>
-        </div>
+        <span className="hud-study-title">{activeStudy.title}</span>
+        <span className="hud-bpm tabular">{formattedBpm}</span>
       </header>
 
       {/* Crisp 1-line Inline Status / Error Toast */}
