@@ -1,4 +1,6 @@
 import { TechnoSynth, clampBpm, type GenrePreset } from './TechnoSynth';
+import { SignalAnalyzer } from './SignalAnalyzer';
+import { BeatClock } from './BeatClock';
 
 export type { GenrePreset };
 export type AudioSourceType = 'demo' | 'device' | 'mic';
@@ -8,6 +10,8 @@ export interface AudioTuning {
   sensitivity: number;
   attackMs: number;
   releaseMs: number;
+  /** Visual/audio alignment latency compensation in ms (-120..+120) */
+  latencyOffsetMs: number;
 }
 
 export interface GenrePresetConfig {
@@ -27,6 +31,7 @@ export const GENRE_PRESETS: Record<GenrePreset, GenrePresetConfig> = {
       sensitivity: 0.95,
       attackMs: 20,
       releaseMs: 260,
+      latencyOffsetMs: 0,
     },
   },
   techno: {
@@ -38,6 +43,7 @@ export const GENRE_PRESETS: Record<GenrePreset, GenrePresetConfig> = {
       sensitivity: 1.15,
       attackMs: 10,
       releaseMs: 140,
+      latencyOffsetMs: 0,
     },
   },
   rave: {
@@ -49,6 +55,7 @@ export const GENRE_PRESETS: Record<GenrePreset, GenrePresetConfig> = {
       sensitivity: 1.35,
       attackMs: 12,
       releaseMs: 210,
+      latencyOffsetMs: 0,
     },
   },
 };
@@ -70,9 +77,21 @@ export interface AudioFrame {
   onset: number;
   /** Slow ~4-bar rolling macro energy envelope */
   energy: number;
-  /** 0..1 sawtooth phase locked to BPM */
+  /** 0..1 sawtooth phase locked to BPM (latency compensated) */
   beatPhase: number;
   bpm: number;
+  /** Predicted ms until next beat crossing */
+  nextBeatMs: number;
+  /** 0..1 BeatClock confidence */
+  beatConfidence: number;
+  /** True when holding tempo through a breakdown */
+  holdingTempo: boolean;
+  /** True when overlapping / clashing beats lower lock confidence */
+  ambiguousTempo: boolean;
+  /** Discrete snare onset pulse (0..1) */
+  snareOnset: number;
+  /** Discrete hi-hat onset pulse (0..1) */
+  hatOnset: number;
   playing: boolean;
   source: AudioSourceType;
   /** 64 logarithmically spaced normalized spectrum bins (0..1) */
@@ -90,6 +109,14 @@ export interface AudioEngineState {
   demoAudible: boolean;
   preset: GenrePreset;
   tuning: AudioTuning;
+  /** Live BeatClock estimated BPM */
+  detectedBpm: number;
+  /** 0..1 BeatClock tempo/phase confidence */
+  beatConfidence: number;
+  /** True while holding tempo through a breakdown */
+  holdingTempo: boolean;
+  /** True while ambiguous / overlapping rhythms are detected */
+  ambiguousTempo: boolean;
   error: string | null;
 }
 
@@ -102,6 +129,8 @@ const WAVEFORM_SAMPLES = 128;
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
+  /** Dedicated 1024-sample window analyser for low-latency kick transient detection */
+  private kickAnalyser: AnalyserNode | null = null;
   private synth: TechnoSynth | null = null;
   private synthDest: GainNode | null = null;
 
@@ -112,7 +141,11 @@ export class AudioEngine {
   // Analyser scratch buffers (allocated once)
   private freqBins: Uint8Array<ArrayBuffer> | null = null;
   private timeBins: Uint8Array<ArrayBuffer> | null = null;
-  private prevFreqBins: Float32Array | null = null;
+  private kickWindow: Float32Array<ArrayBuffer> | null = null;
+
+  // Pure-TS DSP modules (zero DOM/Web Audio globals)
+  private readonly signalAnalyzer = new SignalAnalyzer();
+  private readonly beatClock = new BeatClock(GENRE_PRESETS.house.tuning.bpm);
 
   // State & tuning (Default: DEMO, already playing silent-safe 125 BPM Deep Minimal House)
   private source: AudioSourceType = 'demo';
@@ -122,14 +155,17 @@ export class AudioEngine {
   private error: string | null = null;
   private tuning: AudioTuning = { ...GENRE_PRESETS.house.tuning };
 
-  // Smoothing & onset state
-  private prevRawKick = 0;
-  private lastOnsetMs = -1000;
+  // Smoothing & telemetry state
   private demoStartMs = performance.now();
   private lastTickMs = performance.now();
+  private lastStateEmitMs = 0;
+  private lastEmittedBpm = 125;
+  private lastEmittedHold = false;
+  private lastEmittedAmbig = false;
+  private lastEmittedConf = 0;
   private rafId: number | null = null;
 
-  // Adaptive per-band AGC / noise-floor & spectral-flux trackers
+  // Adaptive per-band AGC / noise-floor trackers
   private peakSub = 0.35;
   private peakKick = 0.35;
   private peakMid = 0.35;
@@ -139,8 +175,8 @@ export class AudioEngine {
   private floorKick = 0;
   private floorMid = 0;
   private floorAir = 0;
-  private avgBeatFlux = 0.015;
-  private beatPulse = 0;
+  private snarePulse = 0;
+  private hatPulse = 0;
 
   private readonly frameListeners = new Set<FrameListener>();
   private readonly stateListeners = new Set<StateListener>();
@@ -155,6 +191,12 @@ export class AudioEngine {
     energy: 0.34,
     beatPhase: 0,
     bpm: 125,
+    nextBeatMs: 480,
+    beatConfidence: 0.96,
+    holdingTempo: false,
+    ambiguousTempo: false,
+    snareOnset: 0,
+    hatOnset: 0,
     playing: true,
     source: 'demo',
     spectrum: new Float32Array(SPECTRUM_BINS),
@@ -171,12 +213,17 @@ export class AudioEngine {
   }
 
   public getState(): Readonly<AudioEngineState> {
+    const bc = this.beatClock.state;
     return {
       source: this.source,
       playing: this.playing,
       demoAudible: this.demoAudible,
       preset: this.preset,
       tuning: { ...this.tuning },
+      detectedBpm: bc.bpm,
+      beatConfidence: bc.confidence,
+      holdingTempo: bc.holdingTempo,
+      ambiguousTempo: bc.ambiguousTempo,
       error: this.error,
     };
   }
@@ -212,9 +259,14 @@ export class AudioEngine {
       this.analyser.minDecibels = -92;
       this.analyser.maxDecibels = -10;
 
+      // Secondary 1024-sample analyser strictly for low-latency kick transient window
+      this.kickAnalyser = this.ctx.createAnalyser();
+      this.kickAnalyser.fftSize = 1024;
+      this.kickAnalyser.smoothingTimeConstant = 0.0;
+
       this.freqBins = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
       this.timeBins = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
-      this.prevFreqBins = new Float32Array(this.analyser.frequencyBinCount);
+      this.kickWindow = new Float32Array(new ArrayBuffer(this.kickAnalyser.fftSize * 4));
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -228,6 +280,9 @@ export class AudioEngine {
       this.synthDest = ctx.createGain();
       this.synthDest.gain.value = 1.0;
       this.synthDest.connect(this.analyser);
+      if (this.kickAnalyser) {
+        this.synthDest.connect(this.kickAnalyser);
+      }
       this.synthDest.connect(ctx.destination);
       this.synth = new TechnoSynth(ctx, this.synthDest, this.tuning.bpm, this.preset);
     }
@@ -262,12 +317,10 @@ export class AudioEngine {
     this.floorKick = 0;
     this.floorMid = 0;
     this.floorAir = 0;
-    this.avgBeatFlux = 0.015;
-    this.beatPulse = 0;
-    this.prevRawKick = 0;
-    if (this.prevFreqBins) {
-      this.prevFreqBins.fill(0);
-    }
+    this.snarePulse = 0;
+    this.hatPulse = 0;
+    this.signalAnalyzer.reset();
+    this.beatClock.notifySourceSwitch();
   }
 
   private stopActiveInputs(): void {
@@ -343,13 +396,18 @@ export class AudioEngine {
         this.captureStream = stream;
         this.captureSourceNode = ctx.createMediaStreamSource(stream);
         if (this.analyser) {
-          // Connect ONLY to AnalyserNode — never to ctx.destination to avoid echo/feedback
+          // Connect ONLY to AnalyserNodes — never to ctx.destination to avoid echo/feedback
           this.captureSourceNode.connect(this.analyser);
+        }
+        if (this.kickAnalyser) {
+          this.captureSourceNode.connect(this.kickAnalyser);
         }
 
         const handleEnded = () => {
           if (this.captureStream !== stream) return;
           this.stopCaptureStream();
+          this.beatClock.notifySourceSwitch();
+          this.signalAnalyzer.reset();
           this.source = 'demo';
           this.playing = true;
           this.demoAudible = false;
@@ -400,14 +458,19 @@ export class AudioEngine {
         this.captureStream = stream;
         this.captureSourceNode = ctx.createMediaStreamSource(stream);
         if (this.analyser) {
-          // Connect ONLY to AnalyserNode — never to ctx.destination
+          // Connect ONLY to AnalyserNodes — never to ctx.destination
           this.captureSourceNode.connect(this.analyser);
+        }
+        if (this.kickAnalyser) {
+          this.captureSourceNode.connect(this.kickAnalyser);
         }
 
         stream.getAudioTracks().forEach((track) => {
           track.onended = () => {
             if (this.captureStream !== stream) return;
             this.stopCaptureStream();
+            this.beatClock.notifySourceSwitch();
+            this.signalAnalyzer.reset();
             this.source = 'demo';
             this.playing = true;
             this.demoAudible = false;
@@ -481,7 +544,10 @@ export class AudioEngine {
   public setGenrePreset(preset: GenrePreset): void {
     const config = GENRE_PRESETS[preset];
     this.preset = preset;
-    this.tuning = { ...config.tuning };
+    // Preserve hardware/output latency offset when switching genre feel
+    const preservedLatency = this.tuning.latencyOffsetMs;
+    this.tuning = { ...config.tuning, latencyOffsetMs: preservedLatency };
+    this.beatClock.setManualBpm(this.tuning.bpm);
     this.frame.bpm = this.tuning.bpm;
     this.synth?.setPreset(preset);
     this.synth?.setBpm(this.tuning.bpm);
@@ -491,6 +557,7 @@ export class AudioEngine {
   public setTuning(partial: Partial<AudioTuning>): void {
     if (typeof partial.bpm === 'number') {
       this.tuning.bpm = clampBpm(partial.bpm);
+      this.beatClock.setManualBpm(this.tuning.bpm);
       this.synth?.setBpm(this.tuning.bpm);
     }
     if (typeof partial.sensitivity === 'number') {
@@ -502,7 +569,33 @@ export class AudioEngine {
     if (typeof partial.releaseMs === 'number') {
       this.tuning.releaseMs = clamp(partial.releaseMs, 60, 600);
     }
-    this.frame.bpm = this.tuning.bpm;
+    if (typeof partial.latencyOffsetMs === 'number') {
+      this.beatClock.setLatencyOffsetMs(partial.latencyOffsetMs);
+      this.tuning.latencyOffsetMs = this.beatClock.getLatencyOffsetMs();
+    }
+    this.frame.bpm = this.beatClock.state.bpm;
+    this.emitState();
+  }
+
+  public tapTempo(): number {
+    const now = performance.now();
+    const bpm = this.beatClock.tapTempo(now);
+    const clamped = clampBpm(bpm);
+    if (this.source === 'demo') {
+      this.tuning.bpm = clamped;
+      this.synth?.setBpm(clamped);
+    }
+    this.frame.bpm = this.beatClock.state.bpm;
+    this.frame.beatPhase = this.beatClock.state.beatPhase;
+    this.frame.beatConfidence = this.beatClock.state.confidence;
+    this.emitState();
+    return bpm;
+  }
+
+  public resyncBeat(): void {
+    this.beatClock.resync(performance.now());
+    this.frame.beatPhase = this.beatClock.state.beatPhase;
+    this.frame.nextBeatMs = this.beatClock.state.nextBeatMs;
     this.emitState();
   }
 
@@ -667,65 +760,85 @@ export class AudioEngine {
         wave[i] = clamp(subWave + kickWave + midWave + airWave, -1, 1);
       }
 
-      // Silent demo kick onset detector with 125ms refractory period
-      const kickFlux = scaledKick - this.prevRawKick;
-      this.prevRawKick = scaledKick;
-      const refractoryPassed = now - this.lastOnsetMs > 125;
-      if (refractoryPassed && scaledKick > 0.42 && kickFlux > 0.06) {
+      // Update BeatClock deterministically in silent demo mode
+      const bc = this.beatClock.update(
+        now,
+        dtMs,
+        this.signalAnalyzer.features,
+        true,
+        bpm,
+        beatPhase
+      );
+      beatPhase = bc.beatPhase;
+      this.frame.bpm = bc.bpm;
+      this.frame.nextBeatMs = bc.nextBeatMs;
+      this.frame.beatConfidence = bc.confidence;
+      this.frame.holdingTempo = bc.holdingTempo;
+      this.frame.ambiguousTempo = bc.ambiguousTempo;
+
+      if (bc.kickOnset > 0.5) {
         this.frame.onset = 1.0;
-        this.beatPulse = 1.0;
-        this.lastOnsetMs = now;
       } else {
         this.frame.onset *= Math.exp(-dtMs / 115);
-        this.beatPulse *= Math.exp(-dtMs / 160);
         if (this.frame.onset < 0.002) this.frame.onset = 0;
-        if (this.beatPulse < 0.002) this.beatPulse = 0;
       }
-    } else if (this.analyser && this.freqBins && this.timeBins && this.ctx) {
+      if (bc.snareOnset > 0.5) {
+        this.snarePulse = 1.0;
+      } else {
+        this.snarePulse *= Math.exp(-dtMs / 100);
+      }
+      if (bc.hatOnset > 0.5) {
+        this.hatPulse = 1.0;
+      } else {
+        this.hatPulse *= Math.exp(-dtMs / 65);
+      }
+      this.frame.snareOnset = this.snarePulse;
+      this.frame.hatOnset = this.hatPulse;
+    } else if (this.analyser && this.kickAnalyser && this.freqBins && this.timeBins && this.kickWindow && this.ctx) {
       this.analyser.getByteFrequencyData(this.freqBins);
       this.analyser.getByteTimeDomainData(this.timeBins);
+      this.kickAnalyser.getFloatTimeDomainData(this.kickWindow);
 
       const nyquist = this.ctx.sampleRate / 2;
       const hzPerBin = nyquist / this.freqBins.length;
       const isMic = this.source === 'mic';
 
-      // Zero dead zones & beat-first band weighting
-      rawSub = readBandEnergy(this.freqBins, 20, 85, hzPerBin);
-      rawKick =
-        0.55 * readBandEnergy(this.freqBins, 45, 130, hzPerBin) +
-        0.45 * readBandEnergy(this.freqBins, 115, 190, hzPerBin);
+      // Shared pure-TS signal analyzer (512–1024 sample kick window + pre-AGC levels)
+      const feats = this.signalAnalyzer.analyze(
+        this.freqBins,
+        this.kickWindow,
+        this.ctx.sampleRate,
+        this.source
+      );
 
-      if (isMic) {
-        const lowMid = readBandEnergy(this.freqBins, 190, 550, hzPerBin);
-        const vocalFormant = readBandEnergy(this.freqBins, 550, 1900, hzPerBin) * 0.68;
-        const upperMid = readBandEnergy(this.freqBins, 1900, 2600, hzPerBin);
-        rawMid = lowMid * 0.5 + vocalFormant * 0.3 + upperMid * 0.2;
-      } else {
-        rawMid = readBandEnergy(this.freqBins, 190, 2600, hzPerBin);
-      }
+      // Pure-TS BeatClock (kick onset, IOI BPM histogram, PLL phase, breakdown hold)
+      const bc = this.beatClock.update(
+        now,
+        dtMs,
+        feats,
+        false,
+        bpm,
+        this.source === 'demo' && this.synth ? this.synth.getBeatPhase() : beatPhase
+      );
 
-      rawAir =
-        0.5 * readBandEnergy(this.freqBins, 2600, 6500, hzPerBin) +
-        0.5 * readBandEnergy(this.freqBins, 6500, 15500, hzPerBin);
+      rawSub = feats.rawSub;
+      rawKick = feats.rawKick;
+      rawMid = feats.rawMid;
+      rawAir = feats.rawAir;
+      beatPhase = bc.beatPhase;
 
-      // Gentle microphone capsule EQ tilt compensation before AGC
-      if (isMic) {
-        rawSub = clamp(rawSub * 1.65, 0, 1);
-        rawKick = clamp(rawKick * 1.5, 0, 1);
-        rawMid = clamp(rawMid * 0.8, 0, 1);
-        rawAir = clamp(rawAir * 1.4, 0, 1);
-      }
+      this.frame.bpm = bc.bpm;
+      this.frame.nextBeatMs = bc.nextBeatMs;
+      this.frame.beatConfidence = bc.confidence;
+      this.frame.holdingTempo = bc.holdingTempo;
+      this.frame.ambiguousTempo = bc.ambiguousTempo;
 
       if (this.source === 'demo' && this.synth) {
-        beatPhase = this.synth.getBeatPhase();
         scaledSub = clamp(rawSub * sensitivity, 0, 1);
         scaledKick = clamp(rawKick * sensitivity, 0, 1);
         scaledMid = clamp(rawMid * sensitivity, 0, 1);
         scaledAir = clamp(rawAir * sensitivity, 0, 1);
       } else {
-        const elapsedSec = (now - this.demoStartMs) / 1000;
-        beatPhase = (elapsedSec * (bpm / 60)) % 1;
-
         // Adaptive per-band AGC / noise-floor normalization for live device & mic audio
         const subNorm = this.updateAdaptiveBand(rawSub, dtMs, 'sub');
         const kickNorm = this.updateAdaptiveBand(rawKick, dtMs, 'kick');
@@ -738,56 +851,28 @@ export class AudioEngine {
         scaledAir = clamp(airNorm * sensitivity, 0, 1);
       }
 
-      // Multi-band half-wave rectified positive spectral flux beat detector
-      let lowFlux = 0;
-      let lowCount = 0;
-      let percFlux = 0;
-      let percCount = 0;
-      const lowStart = Math.max(0, Math.floor(35 / hzPerBin));
-      const lowEnd = Math.min(this.freqBins.length - 1, Math.ceil(220 / hzPerBin));
-      const percStart = Math.max(0, Math.floor(2200 / hzPerBin));
-      const percEnd = Math.min(this.freqBins.length - 1, Math.ceil(11000 / hzPerBin));
-
-      if (this.prevFreqBins) {
-        for (let i = 0; i < this.freqBins.length; i++) {
-          const curr = this.freqBins[i] / 255;
-          const diff = curr - this.prevFreqBins[i];
-          this.prevFreqBins[i] = curr;
-          if (diff > 0) {
-            if (i >= lowStart && i <= lowEnd) {
-              lowFlux += diff;
-            } else if (i >= percStart && i <= percEnd) {
-              percFlux += diff;
-            }
-          }
-        }
-        lowCount = Math.max(1, lowEnd - lowStart + 1);
-        percCount = Math.max(1, percEnd - percStart + 1);
-        lowFlux /= lowCount;
-        percFlux /= percCount;
-      }
-
-      const beatFlux = lowFlux * 0.72 + percFlux * 0.28;
-      const fluxAlpha = 1 - Math.exp(-dtMs / 420);
-      this.avgBeatFlux += (beatFlux - this.avgBeatFlux) * fluxAlpha;
-
-      const refractoryPassed = now - this.lastOnsetMs > 125;
-      const onsetThreshold = Math.max(0.016, this.avgBeatFlux * 1.38);
-      if (refractoryPassed && beatFlux > onsetThreshold && (scaledKick > 0.14 || scaledAir > 0.16)) {
+      if (bc.kickOnset > 0.5) {
         this.frame.onset = 1.0;
-        this.beatPulse = 1.0;
-        this.lastOnsetMs = now;
-        // Crisp physical kick impulse when low-band flux triggers
-        if (lowFlux * 0.72 >= percFlux * 0.28 * 0.85) {
-          scaledKick = clamp(scaledKick + 0.26, 0, 1);
-        }
+        scaledKick = clamp(scaledKick + 0.26, 0, 1);
       } else {
         this.frame.onset *= Math.exp(-dtMs / 115);
-        this.beatPulse *= Math.exp(-dtMs / 160);
         if (this.frame.onset < 0.002) this.frame.onset = 0;
-        if (this.beatPulse < 0.002) this.beatPulse = 0;
       }
-      this.prevRawKick = scaledKick;
+
+      if (bc.snareOnset > 0.5) {
+        this.snarePulse = 1.0;
+      } else {
+        this.snarePulse *= Math.exp(-dtMs / 100);
+        if (this.snarePulse < 0.002) this.snarePulse = 0;
+      }
+      if (bc.hatOnset > 0.5) {
+        this.hatPulse = 1.0;
+      } else {
+        this.hatPulse *= Math.exp(-dtMs / 65);
+        if (this.hatPulse < 0.002) this.hatPulse = 0;
+      }
+      this.frame.snareOnset = this.snarePulse;
+      this.frame.hatOnset = this.hatPulse;
 
       // Rolling spectrum peak tracker with perceptual pink-noise tilt
       const spec = this.frame.spectrum;
@@ -856,6 +941,24 @@ export class AudioEngine {
     this.frame.energy += (instantEnergy - this.frame.energy) * energyAlpha;
 
     this.frame.beatPhase = beatPhase;
+
+    // Throttle React state emissions for live BeatClock telemetry (<= 4 Hz)
+    if (now - this.lastStateEmitMs >= 260) {
+      const bc = this.beatClock.state;
+      const bpmChanged = Math.abs(bc.bpm - this.lastEmittedBpm) >= 0.4;
+      const confChanged = Math.abs(bc.confidence - this.lastEmittedConf) >= 0.08;
+      const flagsChanged =
+        bc.holdingTempo !== this.lastEmittedHold ||
+        bc.ambiguousTempo !== this.lastEmittedAmbig;
+      if (bpmChanged || confChanged || flagsChanged) {
+        this.lastStateEmitMs = now;
+        this.lastEmittedBpm = bc.bpm;
+        this.lastEmittedConf = bc.confidence;
+        this.lastEmittedHold = bc.holdingTempo;
+        this.lastEmittedAmbig = bc.ambiguousTempo;
+        this.emitState();
+      }
+    }
   }
 
   private updateAdaptiveBand(

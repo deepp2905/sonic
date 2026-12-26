@@ -97,7 +97,16 @@ export function TuningPopover({
   }, [open, onClose, triggerRef]);
 
   const visiblePalettes = getPalettesByFamily(familyFilter);
-  const { tuning, preset, source, playing, demoAudible } = audioState;
+  const { tuning, preset, source, playing, demoAudible, detectedBpm, beatConfidence, holdingTempo, ambiguousTempo } = audioState;
+  const clockLabel = ambiguousTempo
+    ? 'BLEND'
+    : holdingTempo
+      ? 'HOLD'
+      : beatConfidence >= 0.55
+        ? 'LOCKED'
+        : 'IDLE';
+  const displayClockBpm = Math.round(source === 'demo' && !demoAudible ? tuning.bpm : detectedBpm);
+  const latencySign = tuning.latencyOffsetMs > 0 ? '+' : '';
 
   return (
     <div
@@ -296,6 +305,55 @@ export function TuningPopover({
             );
           })}
         </div>
+      </div>
+
+      {/* Beat Clock: Tap Tempo, Resync, Latency Offset */}
+      <div className="popover-section">
+        <div className="popover-row-between">
+          <span className="section-label">BEAT CLOCK</span>
+          <span className="section-hint tabular">
+            {String(displayClockBpm).padStart(3, '0')} BPM · {clockLabel}
+          </span>
+        </div>
+
+        <div className="beat-clock-actions">
+          <button
+            type="button"
+            className="preset-btn pressable tabular"
+            onClick={() => engine.tapTempo()}
+            title="Tap Tempo (T)"
+            tabIndex={open ? 0 : -1}
+          >
+            <span>TAP</span>
+            <kbd className="kbd-tag">T</kbd>
+          </button>
+          <button
+            type="button"
+            className="preset-btn pressable tabular"
+            onClick={() => engine.resyncBeat()}
+            title="Resync downbeat to 0.0 (R)"
+            tabIndex={open ? 0 : -1}
+          >
+            <span>RESYNC</span>
+            <kbd className="kbd-tag">R</kbd>
+          </button>
+        </div>
+
+        <label className="slider-row">
+          <span className="slider-head">
+            <span>LATENCY OFFSET</span>
+            <span className="tabular">{latencySign}{Math.round(tuning.latencyOffsetMs)}ms</span>
+          </span>
+          <input
+            type="range"
+            min={-120}
+            max={120}
+            step={5}
+            value={tuning.latencyOffsetMs}
+            onChange={(e) => onTuningChange({ latencyOffsetMs: Number(e.target.value) })}
+            tabIndex={open ? 0 : -1}
+          />
+        </label>
       </div>
 
       {/* Signal Envelope Fine Tuning */}

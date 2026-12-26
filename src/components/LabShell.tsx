@@ -109,8 +109,17 @@ export function LabShell({
     techno: 'MINIMAL TECHNO',
     rave: 'HYPNOTIC RAVE',
   };
-  const formattedBpm = `${String(Math.round(audioState.tuning.bpm)).padStart(3, '0')} BPM`;
-  const genreBarLabel = GENRE_BAR_LABELS[audioState.preset];
+  const liveBpm =
+    audioState.source === 'demo' && !audioState.demoAudible
+      ? audioState.tuning.bpm
+      : audioState.detectedBpm;
+  const formattedBpm = `${String(Math.round(liveBpm)).padStart(3, '0')} BPM`;
+  const clockTag = audioState.ambiguousTempo
+    ? ' · BLEND'
+    : audioState.holdingTempo
+      ? ' · HOLD'
+      : '';
+  const genreBarLabel = `${GENRE_BAR_LABELS[audioState.preset]}${clockTag}`;
 
   // Track Fullscreen API state changes
   useEffect(() => {
@@ -230,6 +239,18 @@ export function LabShell({
       if (lower === 'f') {
         e.preventDefault();
         void toggleFullscreen();
+        return;
+      }
+
+      if (lower === 't') {
+        e.preventDefault();
+        engine.tapTempo();
+        return;
+      }
+
+      if (lower === 'r') {
+        e.preventDefault();
+        engine.resyncBeat();
         return;
       }
 

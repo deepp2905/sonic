@@ -527,6 +527,12 @@
   gap: 5px;
 }
 
+.beat-clock-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
 .preset-btn {
   display: flex;
   align-items: center;
