@@ -1,0 +1,115 @@
+import { useCallback, useEffect, useState } from 'react';
+import { AudioEngine, type AudioEngineState } from './audio/AudioEngine';
+import { LabShell } from './components/LabShell';
+import { StudyStage } from './studies/StudyStage';
+import {
+  applyThemeToDocument,
+  type ColorMode,
+  type PaletteId,
+} from './theme/palettes';
+
+function readOsReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+export function App() {
+  const [engine] = useState(() => new AudioEngine());
+  const [audioState, setAudioState] = useState<AudioEngineState>(() => engine.getState());
+
+  const [studyIndex, setStudyIndex] = useState<number>(1);
+  const [mode, setMode] = useState<ColorMode>('dark');
+  const [paletteId, setPaletteId] = useState<PaletteId>('oklch-sunrise');
+  const [instantSwitch, setInstantSwitch] = useState<boolean>(false);
+  const [osReducedMotion, setOsReducedMotion] = useState<boolean>(readOsReducedMotion);
+  const [reducedMotionOverride, setReducedMotionOverride] = useState<boolean>(false);
+
+  const reducedMotion = osReducedMotion || reducedMotionOverride;
+
+  // Subscribe to low-frequency AudioEngine UI state (never per-frame)
+  useEffect(() => {
+    engine.ensureRunning();
+    const unsub = engine.subscribeState((next) => {
+      setAudioState(next);
+    });
+    return () => {
+      unsub();
+      engine.stopLoop();
+    };
+  }, [engine]);
+
+  // Apply data-mode and data-palette to document.documentElement
+  useEffect(() => {
+    applyThemeToDocument(mode, paletteId);
+  }, [mode, paletteId]);
+
+  // Reflect manual reduced-motion override onto document root
+  useEffect(() => {
+    const root = document.documentElement;
+    if (reducedMotionOverride) {
+      root.setAttribute('data-reduced-motion', 'true');
+    } else {
+      root.removeAttribute('data-reduced-motion');
+    }
+  }, [reducedMotionOverride]);
+
+  // Track OS prefers-reduced-motion changes
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setOsReducedMotion(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const handleSelectStudy = useCallback((index: number, viaKeyboard: boolean) => {
+    setInstantSwitch(viaKeyboard);
+    setStudyIndex(index);
+  }, []);
+
+  const handleModeChange = useCallback((nextMode: ColorMode, viaKeyboard: boolean) => {
+    setInstantSwitch(viaKeyboard);
+    setMode(nextMode);
+  }, []);
+
+  const handlePaletteChange = useCallback((nextId: PaletteId, viaKeyboard: boolean) => {
+    setInstantSwitch(viaKeyboard);
+    setPaletteId(nextId);
+  }, []);
+
+  const handleReducedMotionToggle = useCallback(() => {
+    setReducedMotionOverride((v) => !v);
+  }, []);
+
+  return (
+    <div className="lab-root">
+      <StudyStage
+        engine={engine}
+        studyIndex={studyIndex}
+        paletteId={paletteId}
+        mode={mode}
+        reducedMotion={reducedMotion}
+        instantSwitch={instantSwitch}
+      />
+
+      <LabShell
+        engine={engine}
+        audioState={audioState}
+        studyIndex={studyIndex}
+        onSelectStudy={handleSelectStudy}
+        mode={mode}
+        onModeChange={handleModeChange}
+        paletteId={paletteId}
+        onPaletteChange={handlePaletteChange}
+        reducedMotion={reducedMotion}
+        reducedMotionOverride={reducedMotionOverride}
+        osReducedMotion={osReducedMotion}
+        onReducedMotionToggle={handleReducedMotionToggle}
+        instantSwitch={instantSwitch}
+        onMarkInstant={setInstantSwitch}
+      />
+    </div>
+  );
+}
+
+export default App;
