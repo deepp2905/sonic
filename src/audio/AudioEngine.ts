@@ -151,6 +151,7 @@ export class AudioEngine {
   // Live capture stream (used by 'device' and 'mic')
   private captureStream: MediaStream | null = null;
   private captureSourceNode: MediaStreamAudioSourceNode | null = null;
+  private micGainNode: GainNode | null = null;
 
   // Analyser scratch buffers (allocated once)
   private freqBins: Uint8Array<ArrayBuffer> | null = null;
@@ -352,6 +353,14 @@ export class AudioEngine {
   }
 
   private stopCaptureStream(): void {
+    if (this.micGainNode) {
+      try {
+        this.micGainNode.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.micGainNode = null;
+    }
     if (this.captureSourceNode) {
       try {
         this.captureSourceNode.disconnect();
@@ -524,12 +533,15 @@ export class AudioEngine {
         const ctx = this.ensureAudioContext();
         this.captureStream = stream;
         this.captureSourceNode = ctx.createMediaStreamSource(stream);
+        this.micGainNode = ctx.createGain();
+        this.micGainNode.gain.value = 2.4;
+        this.captureSourceNode.connect(this.micGainNode);
         if (this.analyser) {
           // Connect ONLY to AnalyserNodes — never to ctx.destination
-          this.captureSourceNode.connect(this.analyser);
+          this.micGainNode.connect(this.analyser);
         }
         if (this.kickAnalyser) {
-          this.captureSourceNode.connect(this.kickAnalyser);
+          this.micGainNode.connect(this.kickAnalyser);
         }
 
         stream.getAudioTracks().forEach((track) => {
@@ -982,20 +994,23 @@ export class AudioEngine {
           scaledAir = clamp(rawAir * sensitivity, 0, 1);
         } else {
           // Adaptive per-band AGC / noise-floor normalization for live device & mic audio
-          const subNorm = this.updateAdaptiveBand(rawSub, dtMs, 'sub');
-          const kickNorm = this.updateAdaptiveBand(rawKick, dtMs, 'kick');
-          const midNorm = this.updateAdaptiveBand(rawMid, dtMs, 'mid');
-          const airNorm = this.updateAdaptiveBand(rawAir, dtMs, 'air');
+          const subNorm = this.updateAdaptiveBand(rawSub, dtMs, 'sub', isMic);
+          const kickNorm = this.updateAdaptiveBand(rawKick, dtMs, 'kick', isMic);
+          const midNorm = this.updateAdaptiveBand(rawMid, dtMs, 'mid', isMic);
+          const airNorm = this.updateAdaptiveBand(rawAir, dtMs, 'air', isMic);
 
-          scaledSub = softKnee(Math.pow(subNorm, 0.82) * sensitivity);
-          scaledKick = softKnee(Math.pow(kickNorm, 0.82) * sensitivity);
-          scaledMid = softKnee(midNorm * sensitivity);
-          scaledAir = softKnee(airNorm * sensitivity);
+          const liveGain = isMic ? 1.55 : 1.25;
+          const liveBassGain = isMic ? 1.85 : 1.35;
+          scaledSub = softKnee(Math.pow(subNorm, 0.65) * sensitivity * liveBassGain);
+          scaledKick = softKnee(Math.pow(kickNorm, 0.62) * sensitivity * liveBassGain);
+          scaledMid = softKnee(Math.pow(midNorm, 0.75) * sensitivity * liveGain);
+          scaledAir = softKnee(Math.pow(airNorm, 0.75) * sensitivity * liveGain);
         }
 
         if (bc.kickOnset > 0.5) {
           this.frame.onset = 1.0;
-          scaledKick = clamp(scaledKick + 0.26, 0, 1);
+          scaledKick = clamp(scaledKick + (isMic ? 0.42 : 0.32), 0, 1);
+          scaledSub = clamp(scaledSub + (isMic ? 0.28 : 0.18), 0, 1);
         } else {
           this.frame.onset *= Math.exp(-dtMs / 115);
           if (this.frame.onset < 0.002) this.frame.onset = 0;
@@ -1026,24 +1041,28 @@ export class AudioEngine {
         const u = i / (SPECTRUM_BINS - 1);
         const f0 = Math.exp(minLog + ((maxLog - minLog) * i) / SPECTRUM_BINS);
         const f1 = Math.exp(minLog + ((maxLog - minLog) * (i + 1)) / SPECTRUM_BINS);
-        const tilt = (1.0 + u * 0.55) * (isMic && u < 0.28 ? 1.35 : 1.0);
+        const tilt = (1.0 + u * 0.55) * (isMic && u < 0.30 ? 1.85 : 1.0);
         const tiltedBin = readBandEnergy(this.freqBins, f0, f1, hzPerBin) * tilt;
         if (tiltedBin > frameMaxBin) frameMaxBin = tiltedBin;
       }
 
-      const specPeakTau = frameMaxBin > this.peakSpec ? 120 : 3500;
+      const specPeakTau = frameMaxBin > this.peakSpec ? 110 : (isMic ? 2200 : 3200);
       this.peakSpec += (frameMaxBin - this.peakSpec) * (1 - Math.exp(-dtMs / specPeakTau));
-      if (this.peakSpec < 0.26) this.peakSpec = 0.26;
+      const minSpecPeak = isMic ? 0.12 : 0.18;
+      if (this.peakSpec < minSpecPeak) this.peakSpec = minSpecPeak;
 
       for (let i = 0; i < SPECTRUM_BINS; i++) {
         const u = i / (SPECTRUM_BINS - 1);
         const f0 = Math.exp(minLog + ((maxLog - minLog) * i) / SPECTRUM_BINS);
         const f1 = Math.exp(minLog + ((maxLog - minLog) * (i + 1)) / SPECTRUM_BINS);
-        const tilt = (1.0 + u * 0.55) * (isMic && u < 0.28 ? 1.35 : 1.0);
+        const tilt = (1.0 + u * 0.55) * (isMic && u < 0.30 ? 1.85 : 1.0);
         const tiltedBin = readBandEnergy(this.freqBins, f0, f1, hzPerBin) * tilt;
         const normalizedBin =
           this.source === 'demo' ? tiltedBin : tiltedBin / this.peakSpec;
-        const rawBin = micSilent ? 0 : clamp(normalizedBin * sensitivity, 0, 1);
+        const specDrive = this.source === 'demo' ? 1.0 : (isMic ? 1.45 : 1.2);
+        const shapedBin =
+          this.source === 'demo' ? normalizedBin : Math.pow(clamp(normalizedBin, 0, 1.5), 0.78);
+        const rawBin = micSilent ? 0 : clamp(shapedBin * sensitivity * specDrive, 0, 1);
         spec[i] = smoothAsymmetric(spec[i], rawBin, dtMs, attackMs, releaseMs);
       }
 
@@ -1080,7 +1099,8 @@ export class AudioEngine {
 
     const instantEnergy =
       scaledSub * 0.3 + scaledKick * 0.34 + scaledMid * 0.2 + scaledAir * 0.16;
-    const energyAlpha = 1 - Math.exp(-dtMs / 2400);
+    const energyTau = this.source === 'mic' ? 900 : 2000;
+    const energyAlpha = 1 - Math.exp(-dtMs / energyTau);
     this.frame.energy += (instantEnergy - this.frame.energy) * energyAlpha;
 
     this.frame.beatPhase = beatPhase;
@@ -1110,7 +1130,8 @@ export class AudioEngine {
   private updateAdaptiveBand(
     raw: number,
     dtMs: number,
-    band: 'sub' | 'kick' | 'mid' | 'air'
+    band: 'sub' | 'kick' | 'mid' | 'air',
+    isMic = false
   ): number {
     let peak =
       band === 'sub'
@@ -1129,9 +1150,10 @@ export class AudioEngine {
             ? this.floorMid
             : this.floorAir;
 
-    const peakTau = raw > peak ? 90 : 3800;
+    const peakTau = raw > peak ? 90 : (isMic ? 2200 : 3400);
     peak += (raw - peak) * (1 - Math.exp(-dtMs / peakTau));
-    if (peak < 0.18) peak = 0.18;
+    const minPeak = isMic ? 0.09 : 0.14;
+    if (peak < minPeak) peak = minPeak;
 
     const floorTau = raw < floor ? 250 : 5000;
     floor += (raw - floor) * (1 - Math.exp(-dtMs / floorTau));
@@ -1152,8 +1174,8 @@ export class AudioEngine {
       this.floorAir = floor;
     }
 
-    const base = floor * 0.55;
-    return clamp((raw - base) / Math.max(0.2, peak - base), 0, 1);
+    const base = floor * (isMic ? 0.72 : 0.55);
+    return clamp((raw - base) / Math.max(isMic ? 0.08 : 0.14, peak - base), 0, 1);
   }
 }
 

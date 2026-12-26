@@ -296,8 +296,14 @@ export class MotionLayer {
     this.anticipationEnv += (rawAntic * cutSoftener * micActive - this.anticipationEnv) * expAlpha(dtMs, aTau);
 
     // 4. Punchy bass & responsive percussion followers (smooth two-stage cascade)
+    const micBassBoost = input.source === 'mic' ? 1.25 : 1.0;
     const bassRaw = finiteClamp(
-      Math.max(inSub * 1.15, inKick * 1.38, inKickOnset > 0.35 ? 1.0 : 0, this.anticipationEnv * 0.9) *
+      Math.max(
+        inSub * 1.15 * micBassBoost,
+        inKick * 1.38 * micBassBoost,
+        inKickOnset > 0.35 ? 1.0 : 0,
+        this.anticipationEnv * 0.9
+      ) *
         cutSoftener *
         micActive,
       0,
@@ -372,6 +378,8 @@ export class MotionLayer {
                 ? finiteClamp((0.38 - inConf) / 0.38, 0, 1, 0)
                 : 0;
     const calmIdle = this.idleSpring.step(lowConfFactor, dtSec);
+    // Keep live audible mic input lively even when beat confidence is low (speech, acoustic, pre-lock)
+    const calmDamp = input.source === 'mic' ? calmIdle * 0.12 : calmIdle;
 
     // 6. Interruptible velocity-preserving springs
     const isBreak = playing && input.musicalState === 'breakdown' ? micActive : 0;
@@ -388,13 +396,13 @@ export class MotionLayer {
 
     const idleEnergyFloor = (0.14 + idleBreath * 0.08) * micActive;
     const targetEnergy =
-      (inEnergy * (1 - calmIdle * 0.48) + idleEnergyFloor * (calmIdle * 0.48)) * micActive;
+      (inEnergy * (1 - calmDamp * 0.48) + idleEnergyFloor * (calmDamp * 0.48)) * micActive;
     const targetSub =
-      (inSub * (1 - calmIdle * 0.38) + (0.08 + idleBreath * 0.06) * calmIdle) * micActive;
+      (inSub * (1 - calmDamp * 0.38) + (0.08 + idleBreath * 0.06) * calmDamp) * micActive;
     const targetMid =
-      (inMid * (1 - calmIdle * 0.35) + (0.06 + idleBreath * 0.05) * calmIdle) * micActive;
+      (inMid * (1 - calmDamp * 0.35) + (0.06 + idleBreath * 0.05) * calmDamp) * micActive;
     const targetAir =
-      (inAir * (1 - calmIdle * 0.32) + (0.04 + idleBreath * 0.03) * calmIdle) * micActive;
+      (inAir * (1 - calmDamp * 0.32) + (0.04 + idleBreath * 0.03) * calmDamp) * micActive;
 
     const breakMix = this.breakSpring.step(isBreak, dtSec);
     const buildMix = this.buildSpring.step(isBuild, dtSec);
@@ -488,7 +496,7 @@ export class MotionLayer {
       const raw = i < sCount && playing ? finiteClamp(specIn[i] * 1.28, 0, 1, 0) * micActive : 0;
       const idleWave = (0.04 + 0.035 * Math.sin(this.driftTime * 0.85 + i * 0.2)) * micActive;
       const target =
-        Math.max(raw * (1 - calmIdle * 0.45), idleWave * (0.35 + calmIdle * 0.65)) * micActive;
+        Math.max(raw * (1 - calmDamp * 0.45), idleWave * (0.35 + calmDamp * 0.65)) * micActive;
       const tau = target > specOut[i] ? 20 : 150;
       specOut[i] = finiteClamp(specOut[i] + (target - specOut[i]) * expAlpha(dtMs, tau), 0, 1, 0);
     }
@@ -500,8 +508,8 @@ export class MotionLayer {
     for (let i = 0; i < MOTION_WAVEFORM_SAMPLES; i++) {
       const raw = i < wCount && playing ? finiteClamp(waveIn[i], -1, 1, 0) * micActive : 0;
       const idleW =
-        Math.sin(this.driftTime * 1.15 + i * 0.12) * 0.07 * Math.max(0.25, calmIdle) * micActive;
-      const target = (raw * (1 - calmIdle * 0.45) + idleW) * micActive;
+        Math.sin(this.driftTime * 1.15 + i * 0.12) * 0.07 * Math.max(0.25, calmDamp) * micActive;
+      const target = (raw * (1 - calmDamp * 0.45) + idleW) * micActive;
       waveOut[i] = finiteClamp(waveOut[i] + (target - waveOut[i]) * wAlpha, -1, 1, 0);
     }
 
