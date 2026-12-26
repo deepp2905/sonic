@@ -1,8 +1,9 @@
 import { TechnoSynth, clampBpm, type GenrePreset } from './TechnoSynth';
 import { SignalAnalyzer } from './SignalAnalyzer';
 import { BeatClock } from './BeatClock';
+import { SongStructure, type MusicalState } from './SongStructure';
 
-export type { GenrePreset };
+export type { GenrePreset, MusicalState };
 export type AudioSourceType = 'demo' | 'device' | 'mic';
 
 export interface AudioTuning {
@@ -92,6 +93,14 @@ export interface AudioFrame {
   snareOnset: number;
   /** Discrete hi-hat onset pulse (0..1) */
   hatOnset: number;
+  /** Pre-AGC song structure state */
+  musicalState: MusicalState;
+  /** 0..1 structure classifier confidence */
+  structureConfidence: number;
+  /** 0..1 rising build tension */
+  tension: number;
+  /** Fast 0..1 impulse when a confirmed drop hits */
+  dropTrigger: number;
   playing: boolean;
   source: AudioSourceType;
   /** 64 logarithmically spaced normalized spectrum bins (0..1) */
@@ -117,6 +126,10 @@ export interface AudioEngineState {
   holdingTempo: boolean;
   /** True while ambiguous / overlapping rhythms are detected */
   ambiguousTempo: boolean;
+  /** Pre-AGC song structure classification */
+  musicalState: MusicalState;
+  /** 0..1 structure confidence */
+  structureConfidence: number;
   error: string | null;
 }
 
@@ -146,6 +159,7 @@ export class AudioEngine {
   // Pure-TS DSP modules (zero DOM/Web Audio globals)
   private readonly signalAnalyzer = new SignalAnalyzer();
   private readonly beatClock = new BeatClock(GENRE_PRESETS.house.tuning.bpm);
+  private readonly songStructure = new SongStructure();
 
   // State & tuning (Default: DEMO, already playing silent-safe 125 BPM Deep Minimal House)
   private source: AudioSourceType = 'demo';
@@ -163,6 +177,7 @@ export class AudioEngine {
   private lastEmittedHold = false;
   private lastEmittedAmbig = false;
   private lastEmittedConf = 0;
+  private lastEmittedStructure: MusicalState = 'groove';
   private rafId: number | null = null;
 
   // Adaptive per-band AGC / noise-floor trackers
@@ -197,6 +212,10 @@ export class AudioEngine {
     ambiguousTempo: false,
     snareOnset: 0,
     hatOnset: 0,
+    musicalState: 'groove',
+    structureConfidence: 0.72,
+    tension: 0,
+    dropTrigger: 0,
     playing: true,
     source: 'demo',
     spectrum: new Float32Array(SPECTRUM_BINS),
@@ -214,6 +233,7 @@ export class AudioEngine {
 
   public getState(): Readonly<AudioEngineState> {
     const bc = this.beatClock.state;
+    const ss = this.songStructure.state;
     return {
       source: this.source,
       playing: this.playing,
@@ -224,6 +244,8 @@ export class AudioEngine {
       beatConfidence: bc.confidence,
       holdingTempo: bc.holdingTempo,
       ambiguousTempo: bc.ambiguousTempo,
+      musicalState: ss.state,
+      structureConfidence: ss.confidence,
       error: this.error,
     };
   }
@@ -321,6 +343,7 @@ export class AudioEngine {
     this.hatPulse = 0;
     this.signalAnalyzer.reset();
     this.beatClock.notifySourceSwitch();
+    this.songStructure.notifySourceSwitch();
   }
 
   private stopActiveInputs(): void {
@@ -407,6 +430,7 @@ export class AudioEngine {
           if (this.captureStream !== stream) return;
           this.stopCaptureStream();
           this.beatClock.notifySourceSwitch();
+          this.songStructure.notifySourceSwitch();
           this.signalAnalyzer.reset();
           this.source = 'demo';
           this.playing = true;
@@ -470,6 +494,7 @@ export class AudioEngine {
             if (this.captureStream !== stream) return;
             this.stopCaptureStream();
             this.beatClock.notifySourceSwitch();
+            this.songStructure.notifySourceSwitch();
             this.signalAnalyzer.reset();
             this.source = 'demo';
             this.playing = true;
@@ -794,6 +819,12 @@ export class AudioEngine {
       }
       this.frame.snareOnset = this.snarePulse;
       this.frame.hatOnset = this.hatPulse;
+
+      const ss = this.songStructure.update(dtMs, this.signalAnalyzer.features, bc, true);
+      this.frame.musicalState = ss.state;
+      this.frame.structureConfidence = ss.confidence;
+      this.frame.tension = ss.tension;
+      this.frame.dropTrigger = ss.dropTrigger;
     } else if (this.analyser && this.kickAnalyser && this.freqBins && this.timeBins && this.kickWindow && this.ctx) {
       this.analyser.getByteFrequencyData(this.freqBins);
       this.analyser.getByteTimeDomainData(this.timeBins);
@@ -820,6 +851,13 @@ export class AudioEngine {
         bpm,
         this.source === 'demo' && this.synth ? this.synth.getBeatPhase() : beatPhase
       );
+
+      // Pure-TS pre-AGC Song Structure classifier (breakdown / build / drop / groove)
+      const ss = this.songStructure.update(dtMs, feats, bc, false);
+      this.frame.musicalState = ss.state;
+      this.frame.structureConfidence = ss.confidence;
+      this.frame.tension = ss.tension;
+      this.frame.dropTrigger = ss.dropTrigger;
 
       rawSub = feats.rawSub;
       rawKick = feats.rawKick;
@@ -942,20 +980,23 @@ export class AudioEngine {
 
     this.frame.beatPhase = beatPhase;
 
-    // Throttle React state emissions for live BeatClock telemetry (<= 4 Hz)
+    // Throttle React state emissions for live BeatClock & Structure telemetry (<= 4 Hz)
     if (now - this.lastStateEmitMs >= 260) {
       const bc = this.beatClock.state;
+      const ss = this.songStructure.state;
       const bpmChanged = Math.abs(bc.bpm - this.lastEmittedBpm) >= 0.4;
       const confChanged = Math.abs(bc.confidence - this.lastEmittedConf) >= 0.08;
       const flagsChanged =
         bc.holdingTempo !== this.lastEmittedHold ||
-        bc.ambiguousTempo !== this.lastEmittedAmbig;
+        bc.ambiguousTempo !== this.lastEmittedAmbig ||
+        ss.state !== this.lastEmittedStructure;
       if (bpmChanged || confChanged || flagsChanged) {
         this.lastStateEmitMs = now;
         this.lastEmittedBpm = bc.bpm;
         this.lastEmittedConf = bc.confidence;
         this.lastEmittedHold = bc.holdingTempo;
         this.lastEmittedAmbig = bc.ambiguousTempo;
+        this.lastEmittedStructure = ss.state;
         this.emitState();
       }
     }

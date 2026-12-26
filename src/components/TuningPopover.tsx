@@ -97,7 +97,7 @@ export function TuningPopover({
   }, [open, onClose, triggerRef]);
 
   const visiblePalettes = getPalettesByFamily(familyFilter);
-  const { tuning, preset, source, playing, demoAudible, detectedBpm, beatConfidence, holdingTempo, ambiguousTempo } = audioState;
+  const { tuning, preset, source, playing, demoAudible, detectedBpm, beatConfidence, holdingTempo, ambiguousTempo, musicalState } = audioState;
   const clockLabel = ambiguousTempo
     ? 'BLEND'
     : holdingTempo
@@ -105,6 +105,14 @@ export function TuningPopover({
       : beatConfidence >= 0.55
         ? 'LOCKED'
         : 'IDLE';
+  const structureBadge =
+    musicalState === 'breakdown'
+      ? 'BREAK'
+      : musicalState === 'build'
+        ? 'BUILD'
+        : musicalState === 'drop'
+          ? 'DROP'
+          : 'GROOVE';
   const displayClockBpm = Math.round(source === 'demo' && !demoAudible ? tuning.bpm : detectedBpm);
   const latencySign = tuning.latencyOffsetMs > 0 ? '+' : '';
 
@@ -135,6 +143,10 @@ export function TuningPopover({
 
       {/* Live Compact Telemetry */}
       <div className="popover-section">
+        <div className="popover-row-between">
+          <span className="section-label">STRUCTURE</span>
+          <span className={`structure-badge tabular is-${musicalState}`}>{structureBadge}</span>
+        </div>
         <TelemetryMeters
           engine={engine}
           bpm={tuning.bpm}
