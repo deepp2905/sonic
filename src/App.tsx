@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AudioEngine, type AudioEngineState } from './audio/AudioEngine';
 import { LabShell } from './components/LabShell';
 import { StudyStage } from './studies/StudyStage';
+import type { CorridorShape, MembraneVariant } from './studies/studies';
 import {
   applyThemeToDocument,
   type ColorMode,
@@ -18,6 +19,8 @@ export function App() {
   const [audioState, setAudioState] = useState<AudioEngineState>(() => engine.getState());
 
   const [studyIndex, setStudyIndex] = useState<number>(1);
+  const [membraneVariant, setMembraneVariant] = useState<MembraneVariant>('dot-matrix');
+  const [corridorShape, setCorridorShape] = useState<CorridorShape>('cube');
   const [mode, setMode] = useState<ColorMode>('dark');
   const [paletteId, setPaletteId] = useState<PaletteId>('oklch-sunrise');
   const [instantSwitch, setInstantSwitch] = useState<boolean>(false);
@@ -86,6 +89,8 @@ export function App() {
       <StudyStage
         engine={engine}
         studyIndex={studyIndex}
+        membraneVariant={membraneVariant}
+        corridorShape={corridorShape}
         paletteId={paletteId}
         mode={mode}
         reducedMotion={reducedMotion}
@@ -97,6 +102,10 @@ export function App() {
         audioState={audioState}
         studyIndex={studyIndex}
         onSelectStudy={handleSelectStudy}
+        membraneVariant={membraneVariant}
+        onMembraneVariantChange={setMembraneVariant}
+        corridorShape={corridorShape}
+        onCorridorShapeChange={setCorridorShape}
         mode={mode}
         onModeChange={handleModeChange}
         paletteId={paletteId}

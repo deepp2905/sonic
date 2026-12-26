@@ -24,7 +24,14 @@ import {
   type ColorMode,
   type PaletteId,
 } from '../theme/palettes';
-import { STUDIES, getStudyByIndex } from '../studies/studies';
+import {
+  CORRIDOR_SHAPE_LABELS,
+  MEMBRANE_VARIANT_LABELS,
+  STUDIES,
+  getStudyByIndex,
+  type CorridorShape,
+  type MembraneVariant,
+} from '../studies/studies';
 import { TuningPopover } from './TuningPopover';
 
 interface LabShellProps {
@@ -32,6 +39,10 @@ interface LabShellProps {
   audioState: AudioEngineState;
   studyIndex: number;
   onSelectStudy: (index: number, viaKeyboard: boolean) => void;
+  membraneVariant: MembraneVariant;
+  onMembraneVariantChange: (variant: MembraneVariant) => void;
+  corridorShape: CorridorShape;
+  onCorridorShapeChange: (shape: CorridorShape) => void;
   mode: ColorMode;
   onModeChange: (mode: ColorMode, viaKeyboard: boolean) => void;
   paletteId: PaletteId;
@@ -57,6 +68,10 @@ export function LabShell({
   audioState,
   studyIndex,
   onSelectStudy,
+  membraneVariant,
+  onMembraneVariantChange,
+  corridorShape,
+  onCorridorShapeChange,
   mode,
   onModeChange,
   paletteId,
@@ -82,6 +97,20 @@ export function LabShell({
   const activeStudy = getStudyByIndex(studyIndex);
   const activePalette = getPalette(paletteId);
   const activeTokens = getPaletteTokens(paletteId, mode);
+  const activeMedium =
+    activeStudy.id === 'membrane'
+      ? MEMBRANE_VARIANT_LABELS[membraneVariant].medium
+      : activeStudy.id === 'corridor'
+        ? CORRIDOR_SHAPE_LABELS[corridorShape].medium
+        : activeStudy.medium;
+
+  const GENRE_BAR_LABELS: Record<GenrePreset, string> = {
+    house: 'DEEP MINIMAL HOUSE',
+    techno: 'MINIMAL TECHNO',
+    rave: 'HYPNOTIC RAVE',
+  };
+  const formattedBpm = `${String(Math.round(audioState.tuning.bpm)).padStart(3, '0')} BPM`;
+  const genreBarLabel = GENRE_BAR_LABELS[audioState.preset];
 
   // Track Fullscreen API state changes
   useEffect(() => {
@@ -252,16 +281,34 @@ export function LabShell({
 
   return (
     <>
-      {/* Subtle Top-Center Study Whisper (fades completely on idle for pure projection) */}
-      <div
-        className={`study-whisper tabular${isDockHidden ? ' is-hidden' : ''}`}
+      {/* Swiss Top Telemetry Bar (fades completely on idle for pure projection) */}
+      <header
+        className={`hud-top-bar${isDockHidden ? ' is-hidden' : ''}`}
         data-instant={instantSwitch ? 'true' : undefined}
         aria-hidden="true"
       >
-        <span>{activeStudy.title}</span>
-        <span className="whisper-sep">·</span>
-        <span>{activePalette.shortLabel}</span>
-      </div>
+        <div className="hud-top-left">
+          <span className="hud-study-title">{activeStudy.title}</span>
+          <span className="hud-study-medium">{activeMedium}</span>
+        </div>
+
+        <div className="hud-top-right tabular">
+          <span
+            className={`hud-signal-dot${audioState.playing ? ' is-playing' : ''}`}
+            style={
+              audioState.playing
+                ? {
+                    backgroundColor: activeTokens.accent,
+                    boxShadow: `0 0 10px ${activeTokens.accent}`,
+                  }
+                : undefined
+            }
+          />
+          <span className="hud-bpm">{formattedBpm}</span>
+          <span className="hud-sep">·</span>
+          <span className="hud-genre">{genreBarLabel}</span>
+        </div>
+      </header>
 
       {/* Crisp 1-line Inline Status / Error Toast */}
       {audioState.error && (
@@ -295,6 +342,10 @@ export function LabShell({
           engine={engine}
           audioState={audioState}
           activeStudy={activeStudy}
+          membraneVariant={membraneVariant}
+          onMembraneVariantChange={onMembraneVariantChange}
+          corridorShape={corridorShape}
+          onCorridorShapeChange={onCorridorShapeChange}
           mode={mode}
           onModeChange={(nextMode) => onModeChange(nextMode, false)}
           paletteId={paletteId}
@@ -324,10 +375,17 @@ export function LabShell({
                   aria-selected={active}
                   className={`dock-study-btn pressable tabular${active ? ' is-active' : ''}`}
                   onClick={() => onSelectStudy(study.index, false)}
-                  title={`${study.title} (${study.medium}) · Key ${study.index}`}
+                  title={`${study.title} (${study.stack}) · Key ${study.index}`}
                   tabIndex={isDockHidden ? -1 : 0}
                 >
-                  {study.code}
+                  {active && (
+                    <span
+                      className="dock-study-dot"
+                      style={{ backgroundColor: activeTokens.accent }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>{study.code}</span>
                 </button>
               );
             })}

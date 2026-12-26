@@ -14,7 +14,13 @@ import {
   type PaletteFamily,
   type PaletteId,
 } from '../theme/palettes';
-import type { StudyDefinition } from '../studies/studies';
+import {
+  CORRIDOR_SHAPE_LABELS,
+  MEMBRANE_VARIANT_LABELS,
+  type CorridorShape,
+  type MembraneVariant,
+  type StudyDefinition,
+} from '../studies/studies';
 import { TelemetryMeters } from './TelemetryMeters';
 
 interface TuningPopoverProps {
@@ -24,6 +30,10 @@ interface TuningPopoverProps {
   engine: AudioEngine;
   audioState: AudioEngineState;
   activeStudy: StudyDefinition;
+  membraneVariant: MembraneVariant;
+  onMembraneVariantChange: (variant: MembraneVariant) => void;
+  corridorShape: CorridorShape;
+  onCorridorShapeChange: (shape: CorridorShape) => void;
   mode: ColorMode;
   onModeChange: (mode: ColorMode) => void;
   paletteId: PaletteId;
@@ -38,6 +48,13 @@ interface TuningPopoverProps {
 }
 
 const PRESET_LIST: readonly GenrePreset[] = ['house', 'techno', 'rave'];
+const MEMBRANE_VARIANTS: readonly MembraneVariant[] = [
+  'dot-matrix',
+  'sine-ribbon',
+  'segmented-bars',
+  'halftone-grid',
+];
+const CORRIDOR_SHAPES: readonly CorridorShape[] = ['cube', 'cylinder'];
 
 export function TuningPopover({
   open,
@@ -46,6 +63,10 @@ export function TuningPopover({
   engine,
   audioState,
   activeStudy,
+  membraneVariant,
+  onMembraneVariantChange,
+  corridorShape,
+  onCorridorShapeChange,
   mode,
   onModeChange,
   paletteId,
@@ -112,6 +133,62 @@ export function TuningPopover({
           reducedMotion={reducedMotion}
         />
       </div>
+
+      {/* Study 02 Topology Variant Switcher */}
+      {activeStudy.id === 'membrane' && (
+        <div className="popover-section">
+          <div className="popover-row-between">
+            <span className="section-label">TOPOLOGY</span>
+            <span className="section-hint tabular">
+              {MEMBRANE_VARIANT_LABELS[membraneVariant].label}
+            </span>
+          </div>
+          <div className="variant-grid" role="group" aria-label="Membrane display topology">
+            {MEMBRANE_VARIANTS.map((v) => {
+              const active = membraneVariant === v;
+              return (
+                <button
+                  key={v}
+                  type="button"
+                  className={`preset-btn pressable tabular${active ? ' is-active' : ''}`}
+                  onClick={() => onMembraneVariantChange(v)}
+                  tabIndex={open ? 0 : -1}
+                >
+                  <span>{MEMBRANE_VARIANT_LABELS[v].label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Study 05 Geometry Switcher */}
+      {activeStudy.id === 'corridor' && (
+        <div className="popover-section">
+          <div className="popover-row-between">
+            <span className="section-label">GEOMETRY</span>
+            <span className="section-hint tabular">
+              {CORRIDOR_SHAPE_LABELS[corridorShape].label}
+            </span>
+          </div>
+          <div className="variant-grid" role="group" aria-label="Corridor tunnel geometry">
+            {CORRIDOR_SHAPES.map((shape) => {
+              const active = corridorShape === shape;
+              return (
+                <button
+                  key={shape}
+                  type="button"
+                  className={`preset-btn pressable tabular${active ? ' is-active' : ''}`}
+                  onClick={() => onCorridorShapeChange(shape)}
+                  tabIndex={open ? 0 : -1}
+                >
+                  <span>{CORRIDOR_SHAPE_LABELS[shape].label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Genre Motion Envelope Preset */}
       <div className="popover-section">

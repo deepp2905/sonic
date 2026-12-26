@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AudioEngine } from '../audio/AudioEngine';
 import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
-import { getStudyByIndex, type StudyId } from './studies';
+import {
+  getStudyByIndex,
+  type CorridorShape,
+  type MembraneVariant,
+  type StudyId,
+} from './studies';
 
 interface StudyStageProps {
   engine: AudioEngine;
   studyIndex: number;
+  membraneVariant?: MembraneVariant;
+  corridorShape?: CorridorShape;
   paletteId: PaletteId;
   mode: ColorMode;
   reducedMotion: boolean;
