@@ -2,8 +2,9 @@ import { TechnoSynth, clampBpm, type GenrePreset } from './TechnoSynth';
 import { SignalAnalyzer } from './SignalAnalyzer';
 import { BeatClock } from './BeatClock';
 import { SongStructure, type MusicalState } from './SongStructure';
+import { MotionLayer, type MotionFrame, type MotionLayerInput } from '../motion/MotionLayer';
 
-export type { GenrePreset, MusicalState };
+export type { GenrePreset, MusicalState, MotionFrame };
 export type AudioSourceType = 'demo' | 'device' | 'mic';
 
 export interface AudioTuning {
@@ -134,6 +135,7 @@ export interface AudioEngineState {
 }
 
 type FrameListener = (frame: Readonly<AudioFrame>) => void;
+type MotionListener = (frame: Readonly<MotionFrame>) => void;
 type StateListener = (state: Readonly<AudioEngineState>) => void;
 
 const SPECTRUM_BINS = 64;
@@ -156,10 +158,12 @@ export class AudioEngine {
   private timeBins: Uint8Array<ArrayBuffer> | null = null;
   private kickWindow: Float32Array<ArrayBuffer> | null = null;
 
-  // Pure-TS DSP modules (zero DOM/Web Audio globals)
+  // Pure-TS DSP & Motion modules (zero DOM/Web Audio globals)
   private readonly signalAnalyzer = new SignalAnalyzer();
   private readonly beatClock = new BeatClock(GENRE_PRESETS.house.tuning.bpm);
   private readonly songStructure = new SongStructure();
+  private readonly motionLayer = new MotionLayer();
+  private readonly motionInput: MotionLayerInput;
 
   // State & tuning (Default: DEMO, already playing silent-safe 125 BPM Deep Minimal House)
   private source: AudioSourceType = 'demo';
@@ -194,7 +198,14 @@ export class AudioEngine {
   private hatPulse = 0;
 
   private readonly frameListeners = new Set<FrameListener>();
+  private readonly motionListeners = new Set<MotionListener>();
   private readonly stateListeners = new Set<StateListener>();
+  private readonly handleVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      this.lastTickMs = performance.now();
+      this.motionLayer.notifyStall();
+    }
+  };
 
   // Pre-allocated mutable frame — zero GC pressure in rAF
   private readonly frame: AudioFrame = {
@@ -224,11 +235,44 @@ export class AudioEngine {
   };
 
   constructor() {
+    this.motionInput = {
+      rawSub: 0,
+      rawKick: 0,
+      rawMid: 0,
+      rawAir: 0,
+      kickOnset: 0,
+      snareOnset: 0,
+      hatOnset: 0,
+      rawEnergy: 0.34,
+      beatPhase: 0,
+      bpm: 125,
+      nextBeatMs: 480,
+      beatConfidence: 0.96,
+      holdingTempo: false,
+      ambiguousTempo: false,
+      musicalState: 'groove',
+      structureConfidence: 0.72,
+      tension: 0,
+      dropTrigger: 0,
+      isSilence: false,
+      playing: true,
+      source: 'demo',
+      spectrum: this.frame.spectrum,
+      waveform: this.frame.waveform,
+      timestamp: 0,
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     this.startLoop();
   }
 
   public getFrame(): Readonly<AudioFrame> {
     return this.frame;
+  }
+
+  public getMotionFrame(): Readonly<MotionFrame> {
+    return this.motionLayer.frame;
   }
 
   public getState(): Readonly<AudioEngineState> {
@@ -254,6 +298,13 @@ export class AudioEngine {
     this.frameListeners.add(listener);
     return () => {
       this.frameListeners.delete(listener);
+    };
+  }
+
+  public subscribeMotion(listener: MotionListener): () => void {
+    this.motionListeners.add(listener);
+    return () => {
+      this.motionListeners.delete(listener);
     };
   }
 
@@ -344,6 +395,7 @@ export class AudioEngine {
     this.signalAnalyzer.reset();
     this.beatClock.notifySourceSwitch();
     this.songStructure.notifySourceSwitch();
+    this.motionLayer.notifySourceSwitch();
   }
 
   private stopActiveInputs(): void {
@@ -647,6 +699,9 @@ export class AudioEngine {
 
   public dispose(): void {
     this.stopLoop();
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     this.stopActiveInputs();
     if (this.synth) {
       this.synth.dispose();
@@ -657,6 +712,7 @@ export class AudioEngine {
       this.ctx = null;
     }
     this.frameListeners.clear();
+    this.motionListeners.clear();
     this.stateListeners.clear();
   }
 
@@ -665,10 +721,43 @@ export class AudioEngine {
       const dtMs = Math.min(50, Math.max(1, now - this.lastTickMs));
       this.lastTickMs = now;
       this.updateFrame(now, dtMs);
+      this.pushMotionFrame(now, dtMs);
       this.frameListeners.forEach((cb) => cb(this.frame));
+      this.motionListeners.forEach((cb) => cb(this.motionLayer.frame));
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
+  }
+
+  private pushMotionFrame(now: number, dtMs: number): void {
+    const bc = this.beatClock.state;
+    const ss = this.songStructure.state;
+    const mi = this.motionInput;
+    mi.rawSub = this.frame.sub;
+    mi.rawKick = this.frame.kick;
+    mi.rawMid = this.frame.mid;
+    mi.rawAir = this.frame.air;
+    mi.kickOnset = bc.kickOnset;
+    mi.snareOnset = bc.snareOnset;
+    mi.hatOnset = bc.hatOnset;
+    mi.rawEnergy = this.frame.energy;
+    mi.beatPhase = bc.beatPhase;
+    mi.bpm = bc.bpm;
+    mi.nextBeatMs = bc.nextBeatMs;
+    mi.beatConfidence = bc.confidence;
+    mi.holdingTempo = bc.holdingTempo;
+    mi.ambiguousTempo = bc.ambiguousTempo;
+    mi.musicalState = ss.state;
+    mi.structureConfidence = ss.confidence;
+    mi.tension = ss.tension;
+    mi.dropTrigger = ss.dropTrigger;
+    mi.isSilence = ss.isSilence;
+    mi.playing = this.playing;
+    mi.source = this.source;
+    mi.spectrum = this.frame.spectrum;
+    mi.waveform = this.frame.waveform;
+    mi.timestamp = now;
+    this.motionLayer.update(dtMs, mi);
   }
 
   private updateFrame(now: number, dtMs: number): void {
