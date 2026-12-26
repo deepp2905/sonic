@@ -62,7 +62,6 @@ export interface RibbonTweaks {
   amplitude: number;
   twist: number;
   flowSpeed: number;
-  crestNodes: boolean;
 }
 
 export interface AllStudyTweaks {
@@ -146,7 +145,6 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
     amplitude: 1.0,
     twist: 1.0,
     flowSpeed: 1.0,
-    crestNodes: true,
   },
   cylinder: {
     speed: 1.0,
@@ -238,7 +236,6 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
     { kind: 'slider', key: 'amplitude', label: 'Amplitude', min: 0.3, max: 1.8, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'twist', label: 'Twist', min: 0.2, max: 2.2, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'flowSpeed', label: 'Flow Speed', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },
-    { kind: 'toggle', key: 'crestNodes', label: 'Crest Nodes' },
   ],
   cylinder: CYLINDER_TWEAK_SCHEMA,
 };

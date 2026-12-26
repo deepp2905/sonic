@@ -18,12 +18,10 @@ const RIBBON_W = 920;
 const RIBBON_H = 370;
 const RIBBON_MID_Y = RIBBON_H / 2; // 185
 const RIBBON_SAMPLES = 72;
-const CREST_NODE_COUNT = 5;
 
 const RIBBON_SPRING = { stiffness: 190, damping: 24, mass: 0.9 } as const;
 
 const STRAND_INDICES = Array.from({ length: STRANDS }, (_, i) => i);
-const CREST_INDICES = Array.from({ length: CREST_NODE_COUNT }, (_, i) => i);
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -73,7 +71,6 @@ export function Study06Ribbon({
   );
 
   const pathRefs = useRef<(SVGPathElement | null)[]>([]);
-  const crestRefs = useRef<(SVGCircleElement | null)[]>([]);
   const reducedRef = useRef<boolean>(reducedMotion);
   reducedRef.current = reducedMotion;
 
@@ -116,7 +113,6 @@ export function Study06Ribbon({
     let lastDriftTime = engine.getMotionFrame().driftTime;
 
     // Pre-allocated buffers — zero GC allocations per frame
-    const centerY = new Float32Array(RIBBON_SAMPLES);
     const sampleX = new Float32Array(RIBBON_SAMPLES);
     const pathParts = new Array<string>(RIBBON_SAMPLES);
     for (let i = 0; i < RIBBON_SAMPLES; i++) {
@@ -218,7 +214,6 @@ export function Study06Ribbon({
 
         const u = (s / (STRANDS - 1)) * 2 - 1; // -1..+1
         const absU = Math.abs(u);
-        const isCenter = s === 7;
 
         // Per-strand phase offset creates the braided 3D ribbon twist
         const strandPhase = u * (1.12 + twistStrength * 2.25);
@@ -248,10 +243,6 @@ export function Study06Ribbon({
           const smoothOffset = Math.tanh(rawOffset / 156) * 156;
           const y = RIBBON_MID_Y + smoothOffset;
 
-          if (isCenter) {
-            centerY[i] = y;
-          }
-
           pathParts[i] =
             i === 0 ? `M${x.toFixed(1)},${y.toFixed(1)}` : `L${x.toFixed(1)},${y.toFixed(1)}`;
         }
@@ -261,54 +252,9 @@ export function Study06Ribbon({
         const activeOp = isReduced
           ? clamp01(0.24 + (1 - absU) * 0.42 + sEnergy * 0.14 + sLum * 0.14)
           : clamp01(0.28 + (1 - absU) * 0.62 - sBreak * 0.08 + sLum * 0.12);
-        const silenceOp = isCenter ? 0.68 : 0.08 * (1 - absU);
+        const silenceOp = s === 7 ? 0.68 : 0.08 * (1 - absU);
         const op = activeOp * silenceActive + silenceOp * sMicSilence;
         pathEl.setAttribute('stroke-opacity', op.toFixed(3));
-      }
-
-      // Pin optional 5 accent crest nodes to local extrema along center strand
-      const winStart = Math.floor(RIBBON_SAMPLES * 0.1);
-      const winEnd = Math.floor(RIBBON_SAMPLES * 0.9);
-      const winSpan = (winEnd - winStart) / CREST_NODE_COUNT;
-
-      const activeNodeOpacity = isReduced
-        ? clamp01(0.45 + sEnergy * 0.26 + sLum * 0.24)
-        : clamp01(0.76 + sLum * 0.22 + sDrop * 0.08);
-      const nodeOpacity = t.crestNodes
-        ? (activeNodeOpacity * silenceActive + 0.34 * sMicSilence).toFixed(3)
-        : '0';
-      const nodeRadius = (2.6 + (0.2 + sBass * 2.1 * bassMul) * silenceActive).toFixed(2);
-
-      for (let k = 0; k < CREST_NODE_COUNT; k++) {
-        const node = crestRefs.current[k];
-        if (!node) continue;
-
-        if (!t.crestNodes) {
-          node.setAttribute('opacity', '0');
-          continue;
-        }
-
-        const i0 = Math.floor(winStart + k * winSpan);
-        const i1 = Math.min(RIBBON_SAMPLES - 1, Math.floor(winStart + (k + 1) * winSpan));
-
-        let bestIdx = Math.floor((i0 + i1) * 0.5);
-        let bestDev = -1;
-        for (let i = i0; i <= i1; i++) {
-          const dev = Math.abs(centerY[i] - RIBBON_MID_Y);
-          if (dev > bestDev) {
-            bestDev = dev;
-            bestIdx = i;
-          }
-        }
-        // Keep crest nodes evenly spaced when settled on the single origin line
-        if (bestDev < 0.15) {
-          bestIdx = Math.floor((i0 + i1) * 0.5);
-        }
-
-        node.setAttribute('cx', sampleX[bestIdx].toFixed(1));
-        node.setAttribute('cy', centerY[bestIdx].toFixed(1));
-        node.setAttribute('r', nodeRadius);
-        node.setAttribute('opacity', nodeOpacity);
       }
     };
 
@@ -388,21 +334,6 @@ export function Study06Ribbon({
                 );
               })}
             </g>
-
-            {/* Optional 5 accent crest nodes along the center strand */}
-            {CREST_INDICES.map((k) => (
-              <circle
-                key={k}
-                ref={(node) => {
-                  crestRefs.current[k] = node;
-                }}
-                cx={RIBBON_W / 2}
-                cy={RIBBON_MID_Y}
-                r="2.8"
-                fill="var(--accent)"
-                opacity={tweaks.crestNodes ? '0.96' : '0'}
-              />
-            ))}
           </svg>
         </div>
       </div>
