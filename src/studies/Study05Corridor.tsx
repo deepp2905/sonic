@@ -19,6 +19,7 @@ import {
   createCorridorSample,
   type CorridorSample,
 } from './corridorPath';
+import { fitVerticalFov, observeStageSize } from './stageSize';
 import type { CorridorShape } from './studies';
 import {
   DEFAULT_STUDY_TWEAKS,
@@ -1370,6 +1371,7 @@ export function Study05Corridor({
     let height = Math.max(1, container.clientHeight);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
+    camera.fov = fitVerticalFov(CAMERA_FOV, camera.aspect, 0.62);
     camera.updateProjectionMatrix();
 
     // Build initial rig (synced cleanly by shape effect as well)
@@ -1378,18 +1380,18 @@ export function Study05Corridor({
     scene.add(initialRig.group);
     rigRef.current = initialRig;
 
-    // ResizeObserver
-    const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      width = Math.max(1, Math.round(entry.contentRect.width));
-      height = Math.max(1, Math.round(entry.contentRect.height));
+    const resize = () => {
+      width = Math.max(1, container.clientWidth);
+      height = Math.max(1, container.clientHeight);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
+      camera.fov = fitVerticalFov(CAMERA_FOV, camera.aspect, 0.62);
       camera.updateProjectionMatrix();
-    });
-    ro.observe(container);
+      // Resizing clears the canvas; redraw now so it never flashes blank
+      renderer.render(scene, camera);
+    };
+    const unobserveSize = observeStageSize(container, resize);
 
     // Living 3D path, phrase bend scheduler, cell field, and fixed-timestep springs (zero allocs)
     const path = new CorridorPath();
@@ -1639,7 +1641,7 @@ export function Study05Corridor({
 
     return () => {
       unsubscribe();
-      ro.disconnect();
+      unobserveSize();
       if (win.__SONIC_STUDY05__ === telemetry) {
         delete win.__SONIC_STUDY05__;
       }

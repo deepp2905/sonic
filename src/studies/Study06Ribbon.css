@@ -22,7 +22,7 @@
 .s06-stage-wrap {
   position: relative;
   z-index: 1;
-  width: min(960px, 88vw);
+  width: min(960px, 88cqw, 190cqh);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -32,6 +32,13 @@
   position: relative;
   width: 100%;
   aspect-ratio: 920 / 370;
+}
+
+/* Portrait: stretch the wave taller so it does not read as a thin line */
+@container (max-aspect-ratio: 4/5) {
+  .s06-ribbon {
+    aspect-ratio: 920 / 640;
+  }
 }
 
 .s06-ribbon-svg {

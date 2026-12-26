@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
+import { observeStageSize } from './stageSize';
 import { DEFAULT_STUDY_TWEAKS, type HorizonTweaks } from './studyTweaks';
 
 export interface Study03HorizonProps {
@@ -597,21 +598,16 @@ export function Study03Horizon({
     resize();
     renderFrame(engine.getMotionFrame());
 
-    const observer = new ResizeObserver(() => {
+    const unobserveSize = observeStageSize(canvas.parentElement ?? canvas, () => {
       resize();
       renderFrame(engine.getMotionFrame());
     });
-    if (canvas.parentElement) {
-      observer.observe(canvas.parentElement);
-    } else {
-      observer.observe(canvas);
-    }
 
     const unsubscribe = engine.subscribeMotion(renderFrame);
 
     return () => {
       unsubscribe();
-      observer.disconnect();
+      unobserveSize();
       canvas.removeEventListener('webglcontextlost', handleContextLost, false);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
 

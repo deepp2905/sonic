@@ -69,6 +69,9 @@ const SOURCE_OPTIONS: readonly { id: AudioSourceType; label: string; hint: strin
 
 const IDLE_HIDE_MS = 2500;
 
+// iPhone Safari cannot make a page fullscreen
+const CAN_FULLSCREEN = typeof document !== 'undefined' && document.fullscreenEnabled;
+
 export function LabShell({
   engine,
   audioState,
@@ -89,12 +92,17 @@ export function LabShell({
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [dockIdle, setDockIdle] = useState(false);
   const [dockHovered, setDockHovered] = useState(false);
+  const [dockFocused, setDockFocused] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement)
   );
 
   const popoverTriggerRef = useRef<HTMLButtonElement | null>(null);
   const idleTimerRef = useRef<number | null>(null);
+  const dockIdleRef = useRef(dockIdle);
+  dockIdleRef.current = dockIdle;
+  // The tap that brings the hidden dock back must not also press the button under it
+  const wakeTapRef = useRef(false);
 
   const activeStudy = getStudyByIndex(studyIndex);
   const activePalette = getPalette(paletteId);
@@ -127,9 +135,9 @@ export function LabShell({
     }
   }, []);
 
-  // Auto-hide dock after ~2.5s of no pointer movement (stays visible while hovered or panel open)
+  // Auto-hide dock after ~2.5s of no pointer movement (stays visible while hovered, keyboard-focused or panel open)
   useEffect(() => {
-    if (popoverOpen || dockHovered) {
+    if (popoverOpen || dockHovered || dockFocused) {
       setDockIdle(false);
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
@@ -149,19 +157,31 @@ export function LabShell({
       }, IDLE_HIDE_MS);
     };
 
+    const onPointerDown = () => {
+      wakeTapRef.current = dockIdleRef.current;
+      wakeDock();
+    };
+
+    // Tab brings the hidden dock back so it can take focus
+    const wakeOnTab = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') wakeDock();
+    };
+
     wakeDock();
+    window.addEventListener('keydown', wakeOnTab);
     window.addEventListener('pointermove', wakeDock, { passive: true });
-    window.addEventListener('pointerdown', wakeDock, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
 
     return () => {
+      window.removeEventListener('keydown', wakeOnTab);
       window.removeEventListener('pointermove', wakeDock);
-      window.removeEventListener('pointerdown', wakeDock);
+      window.removeEventListener('pointerdown', onPointerDown);
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
         idleTimerRef.current = null;
       }
     };
-  }, [popoverOpen, dockHovered, onMarkInstant]);
+  }, [popoverOpen, dockHovered, dockFocused, onMarkInstant]);
 
   // Global keyboard shortcuts — zero animation (0ms instant switch)
   useEffect(() => {
@@ -335,12 +355,23 @@ export function LabShell({
       <div
         className={`dock-anchor${isDockHidden ? ' is-hidden' : ''}`}
         data-instant={instantSwitch ? 'true' : undefined}
-        onMouseEnter={() => setDockHovered(true)}
-        onMouseLeave={() => setDockHovered(false)}
+        // Touch has no hover: a tap would otherwise hold the dock open forever
+        onPointerEnter={(e) => {
+          if (e.pointerType === 'mouse') setDockHovered(true);
+        }}
+        onPointerLeave={() => setDockHovered(false)}
+        onClickCapture={(e) => {
+          if (!wakeTapRef.current) return;
+          wakeTapRef.current = false;
+          // Keyboard clicks have no detail count
+          if (e.detail > 0) e.stopPropagation();
+        }}
+        onFocus={(e) => setDockFocused(e.target.matches(':focus-visible'))}
+        onBlur={() => setDockFocused(false)}
       >
         <nav className="floating-dock" aria-label="SONIC Visualizer Controls">
           {/* Study Switcher 01–07 */}
-          <div className="dock-group" role="tablist" aria-label="Studies 01 to 07">
+          <div className="dock-group dock-studies" role="tablist" aria-label="Studies 01 to 07">
             {STUDIES.map((study) => {
               const active = study.index === studyIndex;
               return (
@@ -370,7 +401,7 @@ export function LabShell({
           <span className="dock-divider" aria-hidden="true" />
 
           {/* Audio Sources: DEMO | DEVICE | MIC */}
-          <div className="dock-group" role="group" aria-label="Audio source">
+          <div className="dock-group dock-sources" role="group" aria-label="Audio source">
             {SOURCE_OPTIONS.map((opt) => {
               const active = audioState.source === opt.id;
               return (
@@ -418,7 +449,7 @@ export function LabShell({
           <span className="dock-divider" aria-hidden="true" />
 
           {/* Utility Icon Actions: Play/Mute, Dark/Light, Tuning Inspector, Fullscreen */}
-          <div className="dock-group">
+          <div className="dock-group dock-actions">
             <button
               type="button"
               className={`dock-icon-btn pressable${playMuteActive ? ' is-active' : ''}`}
@@ -472,20 +503,22 @@ export function LabShell({
               <SlidersHorizontal size={14} strokeWidth={1.5} />
             </button>
 
-            <button
-              type="button"
-              className={`dock-icon-btn pressable${isFullscreen ? ' is-active' : ''}`}
-              onClick={() => void toggleFullscreen()}
-              aria-label={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
-              title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
-              tabIndex={isDockHidden ? -1 : 0}
-            >
-              {isFullscreen ? (
-                <Minimize2 size={14} strokeWidth={1.5} />
-              ) : (
-                <Maximize2 size={14} strokeWidth={1.5} />
-              )}
-            </button>
+            {CAN_FULLSCREEN && (
+              <button
+                type="button"
+                className={`dock-icon-btn pressable${isFullscreen ? ' is-active' : ''}`}
+                onClick={() => void toggleFullscreen()}
+                aria-label={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
+                title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
+                tabIndex={isDockHidden ? -1 : 0}
+              >
+                {isFullscreen ? (
+                  <Minimize2 size={14} strokeWidth={1.5} />
+                ) : (
+                  <Maximize2 size={14} strokeWidth={1.5} />
+                )}
+              </button>
+            )}
           </div>
         </nav>
       </div>

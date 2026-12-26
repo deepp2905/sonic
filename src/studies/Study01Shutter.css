@@ -5,7 +5,7 @@
    ========================================================================== */
 
 .study01-root {
-  --shutter-r: min(14.8vw, 23.6vh, 222px);
+  --shutter-r: min(14.8cqw, 23.6cqh, 222px);
   --shutter-halo-size: calc(var(--shutter-r) * 2.65);
   --shutter-aperture-w: calc(var(--shutter-r) * 2.02);
   --shutter-aperture-h: calc(var(--shutter-r) * 2.18);
@@ -17,6 +17,13 @@
   background-color: var(--bg);
   pointer-events: none;
   contain: layout style paint;
+}
+
+/* Portrait: width is the limit, so use more of it */
+@container (max-aspect-ratio: 4/5) {
+  .study01-root {
+    --shutter-r: min(20cqw, 23.6cqh, 222px);
+  }
 }
 
 .study01-anchor {

@@ -293,7 +293,7 @@ export function Study06Ribbon({
           <svg
             className="s06-ribbon-svg"
             viewBox={`0 0 ${RIBBON_W} ${RIBBON_H}`}
-            preserveAspectRatio="xMidYMid meet"
+            preserveAspectRatio="none"
           >
             <defs>
               <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="0%">

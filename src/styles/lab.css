@@ -22,6 +22,17 @@
 }
 
 .lab-root {
+  --dock-pad: 10px;
+  --dock-control: 28px;
+  --dock-rows: 1;
+  --dock-row-gap: 4px;
+  --dock-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  --dock-height: calc(
+    var(--dock-control) * var(--dock-rows) + var(--dock-row-gap) * (var(--dock-rows) - 1) +
+      var(--dock-pad) * 2
+  );
+  --sheet-height: 54%;
+
   position: relative;
   width: 100%;
   height: 100%;
@@ -37,6 +48,8 @@
   position: fixed;
   inset: 0;
   z-index: 1;
+  /* Studies size themselves in cqw/cqh, so they follow the stage when the panel takes space */
+  container-type: size;
   overflow: hidden;
   background-color: var(--bg);
 }
@@ -109,7 +122,9 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  padding: 28px 32px 0;
+  padding: calc(28px + env(safe-area-inset-top, 0px))
+    calc(32px + env(safe-area-inset-right, 0px)) 0
+    calc(32px + env(safe-area-inset-left, 0px));
   pointer-events: none;
   opacity: 0.94;
   transform: translate3d(0, 0, 0);
@@ -149,7 +164,7 @@
    ========================================================================== */
 .dock-anchor {
   position: fixed;
-  bottom: 24px;
+  bottom: var(--dock-bottom);
   left: 50%;
   z-index: 25;
   transform: translate3d(-50%, 0, 0);
@@ -168,8 +183,6 @@
 
 .floating-dock {
   /* Concentric: outer radius = control radius + padding, with equal padding on all sides */
-  --dock-pad: 10px;
-  --dock-control: 28px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -302,9 +315,9 @@
    ========================================================================== */
 .tuning-popover {
   position: fixed;
-  top: 16px;
-  right: 16px;
-  bottom: 16px;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   z-index: 30;
   width: min(304px, calc(100vw - 32px));
   padding: 0;
@@ -734,7 +747,7 @@
    ========================================================================== */
 .status-banner {
   position: fixed;
-  top: 48px;
+  top: calc(48px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translate3d(-50%, 0, 0);
   z-index: 35;
@@ -751,6 +764,12 @@
   letter-spacing: 0.06em;
   color: var(--ink);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-banner > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -855,39 +874,254 @@
   transform: scaleX(0.65);
 }
 
-/* Compact dock & header on narrow screens */
-@media (max-width: 760px) {
-  .dock-palette-group {
-    display: none;
+/* ==========================================================================
+   RESPONSIVE LAYOUT
+   Dock:  one row (>= 768px, or >= 1024px on touch) -> two rows -> three rows (phones)
+   Panel: right edge -> kept above the dock (< 1400px) -> bottom sheet (phones)
+   ========================================================================== */
+
+/* The panel would cover the dock's right end here, including its own trigger */
+@media (min-width: 768px) and (max-width: 1399px) and (min-height: 501px) {
+  .tuning-popover {
+    bottom: calc(var(--dock-bottom) + var(--dock-height) + 12px);
   }
 }
 
-@media (max-width: 640px) {
-  .hud-top-bar {
-    padding: 20px 18px 0;
+/* Two-row dock: studies + actions, then sources + palettes */
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  .lab-root {
+    --dock-rows: 2;
   }
-  .hud-study-medium,
-  .hud-genre,
-  .hud-sep {
-    display: none;
-  }
-}
 
-@media (max-width: 560px) {
   .floating-dock {
-    --dock-pad: 7px;
-    gap: 4px;
+    --dock-width: 404px;
+    width: min(var(--dock-width), calc(100vw - 24px));
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--dock-row-gap) 0;
   }
-  .dock-study-btn {
-    min-width: 24px;
-    padding: 0 6px;
-    font-size: 10px;
+
+  .dock-divider {
+    display: none;
   }
+
+  .dock-actions {
+    order: 1;
+  }
+
+  .dock-sources {
+    order: 2;
+  }
+
+  .dock-palette-group {
+    order: 3;
+  }
+}
+
+/* Phones: studies, sources + actions, palettes */
+@media (max-width: 519px) {
+  .lab-root {
+    --dock-rows: 3;
+  }
+
+  .dock-studies,
+  .dock-palette-group {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .dock-studies {
+    gap: 0;
+  }
+
+  .dock-study-btn,
   .dock-study-btn.is-active {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .dock-sources {
+    order: 1;
+  }
+
+  .dock-actions {
+    order: 2;
+  }
+
+  .dock-palette-group {
+    height: var(--dock-control);
+    padding: 0 12px;
+  }
+}
+
+/* Small phones: keep sources + actions on one row */
+@media (max-width: 389px) {
+  .dock-sources,
+  .dock-actions {
+    gap: 0;
+  }
+
+  .dock-source-btn {
+    min-width: var(--dock-control);
+    padding: 0 4px;
+  }
+
+  .dock-icon-btn {
+    min-width: 34px;
+    padding: 0;
+  }
+}
+
+/* Phones and narrow windows: the panel becomes a bottom sheet and the study keeps the space above it */
+@media (max-width: 767px) and (min-height: 501px) {
+  .hud-top-bar {
+    padding: calc(20px + env(safe-area-inset-top, 0px)) 18px 0;
+  }
+
+  .tuning-popover {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-width: 480px;
+    height: var(--sheet-height);
+    margin-inline: auto;
+    transform-origin: bottom center;
+    transform: translate3d(0, 16px, 0) scale(0.97);
+  }
+
+  .lab-root:has(.tuning-popover.is-open) .sonic-stage {
+    bottom: calc(var(--sheet-height) + 12px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Landscape phones: the panel stays on the right and the study moves beside it */
+@media (max-height: 500px) {
+  .lab-root {
+    --dock-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .hud-top-bar {
+    padding-top: calc(18px + env(safe-area-inset-top, 0px));
+  }
+}
+
+@media (max-height: 500px) and (max-width: 1023px) {
+  .lab-root:has(.tuning-popover.is-open) .sonic-stage {
+    right: calc(320px + env(safe-area-inset-right, 0px));
+  }
+}
+
+/* No room for both: the open panel replaces the dock */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) {
+  .tuning-popover.is-open ~ .dock-anchor {
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+  }
+
+  .status-banner {
+    width: max-content;
+    border-radius: 14px;
+    white-space: normal;
+  }
+}
+
+/* Touch: 40px targets with the same look */
+@media (pointer: coarse) {
+  .lab-root {
+    --dock-control: 40px;
+  }
+
+  .floating-dock {
+    --dock-width: 500px;
+  }
+
+  .dock-source-btn {
+    min-width: var(--dock-control);
+  }
+
+  .dock-color-circle {
+    position: relative;
+    width: 20px;
+    height: 20px;
+  }
+
+  .dock-palette-group {
+    gap: 12px;
     padding: 0 8px;
   }
-  .dock-source-btn {
-    padding: 0 7px;
-    font-size: 9px;
+
+  .dock-color-circle::after,
+  .banner-dismiss::after {
+    content: '';
+    position: absolute;
+    inset: -10px -6px;
+  }
+
+  .banner-dismiss {
+    position: relative;
+  }
+
+  .banner-dismiss::after {
+    inset: -13px -14px;
+  }
+
+  .status-banner {
+    overflow: visible;
+  }
+
+  .popover-header {
+    padding-block: 4px;
+    padding-right: 6px;
+  }
+
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .panel-section-toggle {
+    height: 44px;
+  }
+
+  .tweak-field {
+    gap: 2px;
+  }
+
+  .tweak-slider-wrap {
+    grid-template-columns: 1fr 60px;
+  }
+
+  /* Vertical swipes that start on a slider scroll the panel */
+  .tweak-range {
+    height: 40px;
+    touch-action: pan-y;
+  }
+
+  .tweak-range::-webkit-slider-thumb {
+    width: 24px;
+    height: 18px;
+    margin-top: -4px;
+  }
+
+  .tweak-range::-moz-range-thumb {
+    width: 24px;
+    height: 18px;
+  }
+
+  /* 16px text stops iOS zooming the page when the field is focused */
+  .tweak-value-input {
+    width: 60px;
+    height: 40px;
+    font-size: 16px;
+  }
+
+  .tweak-bool-btn,
+  .action-pill,
+  .palette-swatch {
+    height: 40px;
   }
 }
