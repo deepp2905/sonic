@@ -38,8 +38,6 @@ uniform float u_bass;
 uniform float u_kick;
 uniform float u_mid;
 uniform float u_air;
-uniform float u_onset;
-uniform float u_energy;
 uniform float u_micSilence;
 
 uniform float u_reactivity;
@@ -104,16 +102,17 @@ float spireAmplitude(float spire) {
   float specRaw = texture2D(u_spectrum, vec2(clamp(u * 0.92 + 0.04, 0.02, 0.98), 0.5)).r;
   float spec = mix(specSym, specRaw, 0.20);
 
-  // High-contrast dynamic response: 3x overall reactivity + 5x bass surge
+  // High-contrast dynamic response: 3x overall reactivity + kick surge
   // Scaled smoothly so outer wings stay delicate and central spires crown organically
   float specLift = spec * 0.62 * u_reactivity * (0.28 + 0.72 * env);
-  float bassSurge = (centralCathedral * 0.92 + flankButtress * 0.42) * u_bass * u_bassPunch * 0.56;
-  float bassWave = 0.11 * sin(sym * 10.5 - u_time * 4.5) * u_bass * u_bassPunch * (0.35 + 0.65 * (1.0 - sym));
+  // One signal per part: kick lifts the centre, mids the flanks, highs the wings, sub the slow ripple
+  float kickSurge = centralCathedral * 0.92 * u_kick * u_bassPunch * 0.56;
+  float subWave = 0.15 * sin(sym * 10.5 - u_time * 2.6) * u_sub * u_bassPunch * (0.35 + 0.65 * (1.0 - sym));
 
   float bandDrive = (
-    centralCathedral * (u_kick * 0.72 + u_onset * 0.20 + u_sub * 0.12) +
-    flankButtress * 1.10 * (u_mid * 0.55 + u_energy * 0.20) +
-    outerWing * (1.95 + u_genre.z * 1.7) * (u_air * 0.68 + u_mid * 0.16 + u_buildMix * 0.22 + u_tension * 0.10)
+    centralCathedral * u_kick * 0.95 +
+    flankButtress * 1.10 * u_mid * 0.95 +
+    outerWing * (1.95 + u_genre.z * 1.7) * (u_air * 0.84 + u_buildMix * 0.22 + u_tension * 0.10)
   ) * u_reactivity;
 
   // Continuous living wave drift with strong organ-pipe differentiation
@@ -125,15 +124,15 @@ float spireAmplitude(float spire) {
   waveDrift += u_genre.z * 0.11 * sin(u_time * 3.1 + spire * 1.9) * (0.3 + 0.7 * sym);
   float idleBreath = 1.0 + sin(u_time * 0.6 + idx * 0.35) * (0.03 + u_calmIdle * 0.05);
   float structScale = 1.0 - u_breakMix * 0.26 + u_buildMix * 0.10 + u_dropMix * 0.20;
-  float crownLive = centerCrown * (0.35 + u_kick * 0.42 * u_reactivity + u_bass * u_bassPunch * 0.38);
+  float crownLive = centerCrown * (0.35 + u_kick * (0.42 * u_reactivity + 0.38 * u_bassPunch));
 
   // Quiet troughs stay low while bass hits launch spires through a smooth soft-knee (never flat-topped)
   float baseFloor = 0.055 + 0.075 * env * organCadence;
   float rawLiveAmp = (
     baseFloor +
     (specLift + bandDrive) * (0.58 + 0.42 * organCadence) +
-    bassSurge * (0.62 + 0.38 * organCadence) +
-    bassWave +
+    kickSurge * (0.62 + 0.38 * organCadence) +
+    subWave +
     waveDrift +
     crownLive
   ) * structScale * idleBreath;
@@ -204,11 +203,12 @@ void main() {
         vec3 fillCol = mix(baseToMid, tipCol, smoothstep(0.45, 1.0, tH));
 
         // Luminous thin axial core needle along center of tall spires (dark mode only)
+        // Highs brighten it toward the tip
         float coreHalfW = max(px * 0.55, tipHalfW * 0.36);
         float coreX = 1.0 - smoothstep(coreHalfW * 0.32, coreHalfW * 1.48, abs(uv.x - cx));
         float tallWeight = smoothstep(0.18, 0.56, amp);
         float coreAlpha = coreX * tallWeight * (0.36 + 0.42 * (1.0 - tH * 0.52)) * mix(0.95, 0.0, u_isLight) * u_coreGlow * (1.0 - u_micSilence * 0.85);
-        fillCol = mix(fillCol, coreTint, clamp(coreAlpha * 0.5, 0.0, 1.0));
+        fillCol = mix(fillCol, coreTint, clamp(coreAlpha * (0.45 + u_air * tH * 0.7), 0.0, 1.0));
 
         // Governed internal luminance lift via u_lumBoost without harsh strobing
         fillCol *= mix(0.94 + u_lumBoost * 0.06, 1.0, u_isLight);
@@ -386,8 +386,6 @@ export function Study03Horizon({
     const uKick = gl.getUniformLocation(program, 'u_kick');
     const uMid = gl.getUniformLocation(program, 'u_mid');
     const uAir = gl.getUniformLocation(program, 'u_air');
-    const uOnset = gl.getUniformLocation(program, 'u_onset');
-    const uEnergy = gl.getUniformLocation(program, 'u_energy');
     const uMicSilence = gl.getUniformLocation(program, 'u_micSilence');
     const uReactivity = gl.getUniformLocation(program, 'u_reactivity');
     const uBassPunch = gl.getUniformLocation(program, 'u_bassPunch');
@@ -519,8 +517,6 @@ export function Study03Horizon({
       // Kick owns the centre spires, snare the flanks, hats the outer wings
       if (uMid) gl.uniform1f(uMid, Math.max(frame.midBody, frame.snarePulse * 0.8));
       if (uAir) gl.uniform1f(uAir, Math.max(frame.airShimmer, frame.hatPulse * 0.85));
-      if (uOnset) gl.uniform1f(uOnset, frame.beatPulse * 0.65);
-      if (uEnergy) gl.uniform1f(uEnergy, frame.energy);
       if (uMicSilence) gl.uniform1f(uMicSilence, frame.micSilenceMix);
       if (uReactivity) gl.uniform1f(uReactivity, t.reactivity);
       if (uBassPunch) gl.uniform1f(uBassPunch, t.bassPunch);

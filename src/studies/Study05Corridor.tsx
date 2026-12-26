@@ -79,6 +79,14 @@ const SURGE = 2.4;
 /** Share of tile brightness that comes and goes with the kick. */
 const TILE_KICK_SHARE = 0.55;
 
+/** Mids open the room by up to this share of its size, measured against their own recent average. */
+const ROOM_SWELL = 0.1;
+const ROOM_SWELL_GAIN = 0.6;
+const MID_AVERAGE_SEC = 4;
+/** The tunnel draws in through a build and opens out on the drop. */
+const BUILD_LENGTH = -0.12;
+const DROP_LENGTH = 0.2;
+
 interface Study05Telemetry {
   shape: CorridorShape;
   scrollDistance: number;
@@ -290,7 +298,6 @@ class CorridorCellField {
   private readonly runners: CellRunner[] = [];
   private rngState = 0x9e3779b9;
   private prevHitPulse = 0;
-  private prevBassPunch = 0;
   private timeSinceTrigger = 0.5;
   private silenceTimer = 0;
   private beatCounter = 0;
@@ -365,7 +372,6 @@ class CorridorCellField {
     }
     this.rngState = 0x9e3779b9;
     this.prevHitPulse = 0;
-    this.prevBassPunch = 0;
     this.timeSinceTrigger = 0.5;
     this.silenceTimer = 0;
     this.beatCounter = 0;
@@ -485,8 +491,7 @@ class CorridorCellField {
     sNow: number,
     shape: CorridorShape,
     rm: boolean,
-    densityMul = 1.0,
-    bassMul = 1.0
+    densityMul = 1.0
   ): void {
     if (dtSec <= 0) return;
 
@@ -535,7 +540,6 @@ class CorridorCellField {
         this.runners[i].active = false;
       }
       this.prevHitPulse = frame.hitPulse;
-      this.prevBassPunch = frame.bassPunch;
       return;
     }
 
@@ -573,38 +577,28 @@ class CorridorCellField {
       }
     }
 
-    // 3. Beat / bass rising-edge detection or calm non-mic silence/reduced-motion cadence
+    // 3. Each kick lights tiles; without kicks a faint tile drifts by now and then
     this.timeSinceTrigger += dtSec;
     this.silenceTimer += dtSec;
 
     const kickEdge = frame.hitPulse > 0.2 && this.prevHitPulse <= 0.2;
-    const bassEdge = frame.bassPunch > 0.45 && this.prevBassPunch <= 0.45;
-    // Follow detected kicks; without any, follow the live bass rising
-    const beatTriggered = (frame.kickPresence > 0.3 ? kickEdge : bassEdge) && this.timeSinceTrigger >= 0.30;
-    const bassBurstTriggered = bassEdge && bassMul > 0.05 && this.timeSinceTrigger >= 0.14;
+    const kickTriggered = kickEdge && this.timeSinceTrigger >= 0.30;
 
     this.prevHitPulse = frame.hitPulse;
-    this.prevBassPunch = frame.bassPunch;
 
-    if (!isQuiet) {
-      if (beatTriggered || bassBurstTriggered) {
+    if (!isQuiet && frame.kickPresence > 0.3) {
+      if (kickTriggered) {
         this.timeSinceTrigger = 0;
         this.silenceTimer = 0;
-        if (beatTriggered) this.beatCounter++;
+        this.beatCounter++;
 
         let count = 0;
         let alphaBase = 1.0;
         let holdSec = 0.95;
         // Techno lights evenly spaced tiles on one ring; house and rave scatter them
-        const ring = frame.technoMix > 0.5 && beatTriggered;
+        const ring = frame.technoMix > 0.5;
 
-        if (bassBurstTriggered && !beatTriggered) {
-          const rawBassCount =
-            (shape === 'cube' ? 1 : 2) + (frame.bassPunch * bassMul > 0.75 ? 1 : 0);
-          count = Math.max(1, Math.round(rawBassCount * densityMul));
-          alphaBase = 1.0;
-          holdSec = 0.85;
-        } else if (frame.breakdownMix > 0.5) {
+        if (frame.breakdownMix > 0.5) {
           if (this.beatCounter % 2 === 0) {
             count = Math.max(1, Math.round(1 * densityMul));
             alphaBase = 0.72;
@@ -641,7 +635,7 @@ class CorridorCellField {
         const ringStep = shape === 'cube' ? 2 : 3;
         if (ring) count = Math.floor(sectors / ringStep);
 
-        const runnerCap = ring ? count : bassBurstTriggered ? 2 : 1;
+        const runnerCap = ring ? count : 1;
         let launched = 0;
 
         for (let c = 0; c < count; c++) {
@@ -664,16 +658,12 @@ class CorridorCellField {
           );
           if (spawned && launched < runnerCap) {
             const stepInterval = finiteClamp(
-              (60 / Math.max(60, frame.bpm)) * (bassBurstTriggered ? 0.38 : 0.48),
+              (60 / Math.max(60, frame.bpm)) * 0.48,
               0.16,
               0.36,
               0.24
             );
-            const stepsLeft = bassBurstTriggered
-              ? Math.min(8, Math.round((5 + frame.bassPunch * 2) * (0.7 + bassMul * 0.3)))
-              : this.rand() < 0.5
-                ? 5
-                : 6;
+            const stepsLeft = this.rand() < 0.5 ? 5 : 6;
             this.launchRunner(bay, sector, colorT, alphaBase, stepsLeft, stepInterval);
             launched++;
           }
@@ -1416,6 +1406,9 @@ export function Study05Corridor({
     );
     const bankSpring = new DampedSpring(0, 6.0, 5.2, -0.28, 0.28);
     const camZSpring = new DampedSpring(CAMERA_Z, 10, 6.8, -0.6, 1.4);
+    const roomSpring = new DampedSpring(1, 12, 6.9, 1 - ROOM_SWELL, 1 + ROOM_SWELL);
+    const lengthSpring = new DampedSpring(1, 3, 3.5, 0.8, 1.3);
+    let midAverage = 0.3;
 
     let prevTs = 0;
     let activeFrame: Readonly<MotionFrame> | null = null;
@@ -1470,6 +1463,10 @@ export function Study05Corridor({
       curvScaleSpring.snapshotPrev();
       bankSpring.snapshotPrev();
       camZSpring.snapshotPrev();
+      roomSpring.snapshotPrev();
+      lengthSpring.snapshotPrev();
+
+      midAverage += (frame.midBody - midAverage) * (1 - Math.exp(-dtSec / MID_AVERAGE_SEC));
 
       if (activeRm) {
         // Reduced motion: slow calm endless drift, nearly straight path, zero banking
@@ -1477,6 +1474,8 @@ export function Study05Corridor({
         curvScaleSpring.step(0.12 * curveMul * micActive, dtSec);
         bankSpring.step(0, dtSec);
         camZSpring.step(CAMERA_Z, dtSec);
+        roomSpring.step(1, dtSec);
+        lengthSpring.step(1, dtSec);
         path.pruneExpired(scrollMomentum.value);
       } else {
         // 1. Forward speed (faster cube/cylinder + 5x bass thrust, glides to 0 in mic silence)
@@ -1501,10 +1500,10 @@ export function Study05Corridor({
         const response = 2.2 + 22 * (1 - frame.calmIdle);
         scrollMomentum.step(targetSpeed, dtSec, response);
 
-        // 2. Curvature scale (straightens completely to 0 in mic silence)
+        // 2. Curvature: deep bass bends the tunnel (straightens completely to 0 in mic silence)
         let targetCurv = isSilent
           ? 0.78
-          : (1.0 + frame.energy * 0.18 + frame.bassPunch * 0.16 * bassMul) *
+          : (0.82 + frame.subWeight * bassMul) *
               (1 - frame.calmIdle) +
             0.78 * frame.calmIdle;
         targetCurv = targetCurv * (1 - frame.breakdownMix) + 0.68 * frame.breakdownMix;
@@ -1530,22 +1529,35 @@ export function Study05Corridor({
         );
         bankSpring.step(targetBank, dtSec);
 
-        // 5. Camera depth bass punch
+        // 5. Camera leans in gently with the sub
         const targetCamZ =
           CAMERA_Z +
           (frame.breakdownMix * 0.38 -
             frame.buildMix * 0.22 -
             frame.dropMix * 0.38 -
-            frame.bassPunch * 0.45 * bassMul -
+            frame.subWeight * 0.45 * bassMul -
             frame.cameraZoom * 0.08) *
             micActive;
         camZSpring.step(targetCamZ, dtSec);
+
+        // 6. Mids open the room; builds and drops change its length
+        const swell = finiteClamp(
+          (frame.midBody - midAverage) * ROOM_SWELL_GAIN,
+          -ROOM_SWELL,
+          ROOM_SWELL,
+          0
+        );
+        roomSpring.step(1 + swell * micActive * (1 - frame.calmIdle), dtSec);
+        lengthSpring.step(
+          1 + (frame.buildMix * BUILD_LENGTH + frame.dropMix * DROP_LENGTH) * micActive,
+          dtSec
+        );
       }
 
       if (cellField.sectors !== rig.sectors) {
         cellField.reset(rig.sectors, Math.floor(scrollMomentum.value / BAY_SPACING));
       }
-      cellField.update(dtSec, frame, scrollMomentum.value, rig.shape, activeRm, densityMul, bassMul);
+      cellField.update(dtSec, frame, scrollMomentum.value, rig.shape, activeRm, densityMul);
     };
 
     const renderFrame = (frame: Readonly<MotionFrame>) => {
@@ -1573,20 +1585,23 @@ export function Study05Corridor({
       const bankRad = rm ? 0 : bankSpring.interpolated(alpha);
       const camZ = rm ? CAMERA_Z : camZSpring.interpolated(alpha);
 
-      const lengthScale = finiteClamp((t.length ?? 4.0) / 4.0, 0.35, 2.2, 1.0);
+      const roomSwell = rm ? 1 : roomSpring.interpolated(alpha);
+      const lengthSwell = rm ? 1 : lengthSpring.interpolated(alpha);
+
+      const lengthScale = finiteClamp(((t.length ?? 4.0) / 4.0) * lengthSwell, 0.35, 2.2, 1.0);
       const dynFogDensity = finiteClamp(FOG_DENSITY / lengthScale, 0.018, 0.075, FOG_DENSITY);
       const dimA =
         rig.shape === 'cube'
           ? finiteClamp((t as CubeTweaks).width ?? CUBE_W, 4.0, 20.0, CUBE_W)
-          : finiteClamp((t as CylinderTweaks).radius ?? 5.0, 2.0, 10.0, 5.0);
+          : finiteClamp(((t as CylinderTweaks).radius ?? 5.0) * roomSwell, 2.0, 10.0, 5.0);
       const dimB =
         rig.shape === 'cube'
-          ? finiteClamp((t as CubeTweaks).height ?? CUBE_H, 3.0, 14.0, CUBE_H)
+          ? finiteClamp(((t as CubeTweaks).height ?? CUBE_H) * roomSwell, 3.0, 14.0, CUBE_H)
           : 0;
 
       rig.primaryLineMat.opacity = wireOpacity;
       rig.cellMat.uniforms.u_tileOpacity.value = tileOpacity;
-      rig.cellMat.uniforms.u_bass.value = finiteClamp(frame.bassPunch * bassMul, 0, 2.5, 0);
+      rig.cellMat.uniforms.u_bass.value = finiteClamp(frame.kickPulse * bassMul, 0, 2.5, 0);
       // Lit tiles flash together on the kick; steady when there is no kick or motion is reduced
       const kickShare = rm ? 0 : TILE_KICK_SHARE * frame.kickPresence * Math.min(1, bassMul);
       rig.cellMat.uniforms.u_kickLight.value = 1 - kickShare * (1 - frame.flashPulse);

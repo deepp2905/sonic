@@ -20,6 +20,12 @@ const RIBBON_H = 370;
 const RIBBON_MID_Y = RIBBON_H / 2; // 185
 const RIBBON_SAMPLES = 72;
 
+/** Deep bass stretches the waves; slow enough that single hits don't whip the ends */
+const STRETCH_SEC = 0.25;
+const STRETCH = 0.9;
+/** Sideways travel in radians per second at 125 BPM */
+const FLOW_SPEED = 1.6;
+
 const RIBBON_SPRING = { stiffness: 320, damping: 32, mass: 0.9 } as const;
 
 const STRAND_INDICES = Array.from({ length: STRANDS }, (_, i) => i);
@@ -105,11 +111,10 @@ export function Study06Ribbon({
 
   useEffect(() => {
     let phase = 0;
-    const bassHit = new EasedHit();
     const kickHit = new EasedHit();
     const snareHit = new EasedHit();
     const hatHit = new EasedHit();
-    let lastDriftTime = engine.getMotionFrame().driftTime;
+    let slowSub = 0;
 
     // Pre-allocated buffers — zero GC allocations per frame
     const sampleX = new Float32Array(RIBBON_SAMPLES);
@@ -142,14 +147,12 @@ export function Study06Ribbon({
       micSilenceMV.set(frame.micSilenceMix);
 
       // Drum hits use a quick ease so the whole ribbon swells with them instead of jumping
-      const sBass = bassHit.step(frame.bassPunch, frame.dtMs);
       const sSnare = snareHit.step(frame.snarePulse, frame.dtMs);
       const sHat = hatHit.step(frame.hatPulse, frame.dtMs);
-      const sSub = clamp01(subS.get());
+      slowSub += (clamp01(subS.get()) - slowSub) * (1 - Math.exp(-frame.dtSec / STRETCH_SEC));
       const sKick = kickHit.step(frame.kickPulse, frame.dtMs);
       const sMid = clamp01(midS.get());
       const sAir = clamp01(airS.get());
-      const sBeat = clamp01(frame.beatPulse);
       const sEnergy = clamp01(energyS.get());
       const sBreak = clamp01(breakS.get());
       const sBuild = clamp01(buildS.get());
@@ -160,19 +163,14 @@ export function Study06Ribbon({
       const sMicSilence = clamp01(micSilenceS.get());
       const silenceActive = Math.max(0, 1 - sMicSilence);
 
-      // Advance phase from driftTime (zero sweep when reducedMotion or mic silence)
-      const driftNow = Number.isFinite(frame.driftTime) ? frame.driftTime : lastDriftTime;
-      const driftDelta = Math.min(0.15, Math.max(0, driftNow - lastDriftTime));
-      lastDriftTime = driftNow;
-
+      // Travel holds steady with the tempo (zero sweep when reducedMotion or mic silence)
       if (!isReduced) {
         phase +=
-          driftDelta *
-          (1.4 +
-            sEnergy * 1.6 * reactMul +
-            sBuild * sTension * 0.8 +
-            sDrop * 0.65 -
-            sBreak * 0.35) *
+          frame.dtSec *
+          FLOW_SPEED *
+          (frame.bpm / 125) *
+          (1 + sBuild * sTension * 0.4 + sDrop * 0.35 - sBreak * 0.25) *
+          (1 - sCalm * 0.5) *
           flowMul *
           silenceActive;
       }
@@ -186,7 +184,7 @@ export function Study06Ribbon({
       const ampScale = (isReduced ? 0.22 : structureAmp) * silenceActive;
 
       const baseAmp =
-        (44 + (sBass * 60 + sSub * 42 + sKick * 30) * bassMul + sBeat * 14 * reactMul) *
+        (40 + sKick * 125 * bassMul) *
         ampMul *
         ampScale;
       const midHarmonic =
@@ -196,6 +194,8 @@ export function Study06Ribbon({
       const standMix = isReduced ? 0 : technoMix * 0.6 * clamp01(frame.beatLock);
       const airRipple =
         (3 + sAir * 12 + sHat * 9 + sDrop * 10) * (1 + raveMix * 0.8) * reactMul * ampScale;
+
+      const stretch = isReduced ? 0 : slowSub * STRETCH * bassMul;
 
       const twistStrength =
         Math.max(
@@ -230,7 +230,9 @@ export function Study06Ribbon({
           const env = Math.pow(Math.sin(sampleT * Math.PI), 0.78);
           const theta = sampleT * Math.PI * 2;
 
-          const travel = Math.sin(theta * strandFreq + phase + strandPhase);
+          const travel = Math.sin(
+            theta * strandFreq - (theta - Math.PI) * stretch + phase + strandPhase
+          );
           const stand = Math.sin(theta * 2.0 + strandPhase * 0.5) * frame.beatSwing * 0.6;
           const wave1 = (travel + (stand - travel) * standMix) * baseAmp;
           const wave2 =

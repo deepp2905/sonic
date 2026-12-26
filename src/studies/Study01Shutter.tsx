@@ -15,6 +15,8 @@ export interface Study01ShutterProps {
 const SHUTTER_SLATS = 20;
 /** Slats that move together in the techno feel */
 const BLOCK_SLATS = 5;
+/** How slowly the orb breathes with the sub, in seconds */
+const ORB_BREATH_SEC = 0.15;
 
 interface SlatGeometry {
   index: number;
@@ -154,6 +156,9 @@ export function Study01Shutter({
       }
     }
 
+    // Sub with the individual hits smoothed out, so the orb breathes instead of twitching
+    let slowSub = 0;
+
     const applyFrame = (frame: Readonly<MotionFrame>) => {
       const t = tweaksRef.current;
       const reactMul = clamp(safeNum(t.reactivity, 1), 0.2, 2.5);
@@ -169,10 +174,11 @@ export function Study01Shutter({
       const bassPunch = clamp(safeNum(frame.bassPunch, 0), 0, 1);
       const micSilenceMix = clamp(safeNum(frame.micSilenceMix, 0), 0, 1);
       const subWeight = clamp(safeNum(frame.subWeight, 0), 0, 1);
+      slowSub += (subWeight - slowSub) * (1 - Math.exp(-dtSec / ORB_BREATH_SEC));
+      const midBody = clamp(safeNum(frame.midBody, 0), 0, 1);
       const kickPulse = clamp(safeNum(frame.kickPulse, 0), 0, 1);
       const snarePulse = clamp(safeNum(frame.snarePulse, 0), 0, 1);
       const hatPulse = clamp(safeNum(frame.hatPulse, 0), 0, 1);
-      const beatPulse = clamp(safeNum(frame.beatPulse, 0), 0, 1);
       const energy = clamp(safeNum(frame.energy, 0), 0, 1);
       const sceneTension = clamp(safeNum(frame.sceneTension, 0), 0, 1);
       const luminanceBoost = clamp(safeNum(frame.luminanceBoost, 0), 0, 1);
@@ -210,14 +216,14 @@ export function Study01Shutter({
         1.38
       );
 
-      // Layer 1: Outer ambient glow driven by glow tweak + subtle bass pulse
+      // Layer 1: Outer ambient glow brightness follows the mids, size follows the orb
       const haloEl = haloRef.current;
       if (haloEl) {
         const haloCalm = 1 - breakdownMix * 0.28;
         const glowBase = glowLevel * (isLight ? 0.55 : 0.9);
         const haloOpacity = clamp(
           glowBase * (0.5 + 0.5 * micActive) +
-            (bassPunch * 0.12 * bassMul + energy * 0.06 * reactMul + luminanceBoost * 0.06) *
+            (midBody * 0.2 * reactMul + luminanceBoost * 0.06) *
               haloCalm *
               micActive,
           0,
@@ -228,9 +234,7 @@ export function Study01Shutter({
           const haloScale = clamp(
             1 +
               (0.025 * idleBreath +
-                bassPunch * 0.16 * bassMul +
-                subWeight * 0.08 * bassMul +
-                energy * 0.06 * reactMul +
+                slowSub * 0.4 * bassMul +
                 dropMix * 0.05) *
                 (1 - breakdownMix * 0.4) *
                 micActive,
@@ -241,13 +245,13 @@ export function Study01Shutter({
         }
       }
 
-      // Layer 2: Whole slatted orb bass-driven breathing (blends to 1.0 in mic silence)
+      // Layer 2: Whole slatted orb breathes with the sub (blends to 1.0 in mic silence)
       const stackEl = stackRef.current;
       if (stackEl && !reducedMotion) {
         const orbScaleRaw =
           0.94 +
           0.036 * idleBreath +
-          (bassPunch * 0.14 + subWeight * 0.085 + kickPulse * 0.055 + dropMix * 0.05) *
+          (slowSub * 0.4 + dropMix * 0.05) *
             breathMul *
             bassMul;
         const orbScaleActive = clamp(orbScaleRaw, 0.88, 1.28);
@@ -262,9 +266,7 @@ export function Study01Shutter({
         speedMul;
       const cosAmp = 0.38 - breakdownMix * 0.12;
       const rawAmpBase =
-        (32 +
-          (bassPunch * 92 + kickPulse * 56 + subWeight * 44) * bassMul +
-          (beatPulse * 20 + energy * 34 + buildOsc * 20) * reactMul) *
+        (36 + kickPulse * 165 * bassMul + buildOsc * 20 * reactMul) *
         travelMul *
         activityScale *
         structureSpread *
@@ -302,7 +304,7 @@ export function Study01Shutter({
                 buildOsc * 0.65
             ) *
               0.62 +
-            Math.cos(geo.t * Math.PI * 5.0 - driftTime * 0.68 * speedMul - subWeight * 1.15) *
+            Math.cos(geo.t * Math.PI * 5.0 - driftTime * 0.68 * speedMul) *
               cosAmp *
               rippleAmount +
             dropSCurve * dropMix * 0.55;
@@ -324,8 +326,7 @@ export function Study01Shutter({
           const rawScaleX = clamp(
             1 +
               (0.24 * Math.abs(wave) +
-                bassPunch * 0.1 * bassMul +
-                kickPulse * 0.06 * bassMul +
+                kickPulse * 0.16 * bassMul +
                 dropMix * 0.06) *
                 scaleSpreadFactor *
                 travelMul,
@@ -343,9 +344,7 @@ export function Study01Shutter({
             0.9 -
               breakdownMix * 0.04 +
               spec * 0.06 +
-              energy * 0.04 +
-              beatPulse * 0.02 +
-              bassPunch * 0.04 +
+              kickPulse * 0.08 +
               dropMix * 0.02,
             0.82,
             1

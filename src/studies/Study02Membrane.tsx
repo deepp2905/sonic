@@ -526,12 +526,12 @@ function MatrixStage({
         peakPos[c] = clamp01(px);
         peakVel[c] = Math.abs(pv) < 1e-4 && Math.abs(pTgt - peakPos[c]) < 1e-4 ? 0 : pv;
 
-        // Subtle bass-driven dot/bar scale pulse (eased to 1.0 in mic silence & reduced motion)
+        // Subtle kick-driven dot/bar scale pulse (eased to 1.0 in mic silence & reduced motion)
         colPulse[c] = isReduced
           ? 1
           : clamp(
               1 +
-                frame.bassPunch *
+                frame.kickPulse *
                   0.16 *
                   bassMul *
                   (W_BASS[c] + (W_BASS[foldColumn(c)] - W_BASS[c]) * frame.raveMix) *

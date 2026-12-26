@@ -53,6 +53,21 @@ Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weig
 - `energy` — slow rolling envelope so breakdowns stay sparse and drops hit
 - `beatPhase` — `0..1` phase locked to BPM, plus 64-bin `spectrum` and 128-sample `waveform`
 
+### What Drives What
+Each property has one lead signal, and one movement per study (in bold) belongs to the kick. Builds, drops and the genre feel shape everything on top.
+
+| Study | Kick | Sub | Mids | Highs | Tempo |
+| --- | --- | --- | --- | --- | --- |
+| 01 Shutter | **Slat slide** | Orb size | Glow, wave bend | Slat jitter | — |
+| 02 Membrane | **Low columns**, dot size | — | Middle columns | High columns | — |
+| 03 Horizon | **Centre spires** | Slow ripple | Side spires | Outer spires, tips | — |
+| 04 Sculpture | **Size** | Camera | Folds and swirl | Sparkle | Spin |
+| 05 Corridor | **Tiles** | Curve, camera | Height | — | Speed |
+| 06 Ribbon | **Wave height** | Wave width | Twist | Fine ripple | Flow speed |
+| 07 Cylinder | **Tiles** | Curve, camera | Radius | — | Speed |
+
+Corridor and Cylinder also shorten slightly through a build and open out on the drop.
+
 ---
 
 ## Palette & Mode System

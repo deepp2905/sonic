@@ -85,37 +85,35 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
   ) {
     float calmMask = 1.0 - uMicSilence;
     float activeMotion = uMotion * calmMask;
-    float kickDrive = uKick * activeMotion;
-    float bassDrive = uBass * uBassPunch * activeMotion;
     float midDrive = uMid * uReactivity * activeMotion;
 
     // House: broad slow folds. Rave: small busy ones.
     vec3 flowP = baseDir * (1.15 - u_genre.x * 0.3 + u_genre.z * 0.45 + midDrive * 0.24) + vec3(uTime * 0.16, -uTime * 0.12, uTime * 0.09);
-    vec3 curl = sampleCurlField3D(flowP, uTime + kickDrive * 0.3 + bassDrive * 0.4);
+    vec3 curl = sampleCurlField3D(flowP, uTime + midDrive * 0.4);
 
     // Divergence-free tangential eddy (project curl onto sphere tangent plane)
     vec3 tangCurl = curl - baseDir * dot(curl, baseDir);
 
     float foldA = dot(curl, vec3(0.58, 0.52, 0.62));
-    float foldB = 0.34 * sin(baseDir.x * 5.2 - baseDir.y * 4.4 + baseDir.z * 3.8 + uTime * 0.55 + uSub * activeMotion * 1.4);
+    float foldB = 0.34 * sin(baseDir.x * 5.2 - baseDir.y * 4.4 + baseDir.z * 3.8 + uTime * 0.55 + midDrive * 1.2);
     foldOut = (foldA + foldB * 0.4) * calmMask;
 
-    // 3x reactivity + 5x bass curl displacement with travelling harmonic bass ripple
-    float amp = (0.06 + activeMotion * ((uKick * 0.12 + uBass * 0.16 * uBassPunch) + (uMid * 0.09 + uAir * 0.06) * uReactivity)) * uCurlStrength * calmMask;
+    // Mids fold and ripple the surface; the kick only changes its size
+    float amp = (0.06 + activeMotion * uMid * 0.30 * uReactivity) * uCurlStrength * calmMask;
     amp = min(amp, 0.42) * (1.0 + u_genre.x * 0.2 - u_genre.y * 0.5);
 
-    float bassRipple = sin(baseDir.y * 6.5 - uTime * 4.2 + baseDir.x * 2.5) * uBass * uBassPunch * 0.08 * activeMotion;
-    float breathe = 1.0 + activeMotion * (uSub * 0.05 + uBass * 0.10 * uBassPunch + uOnset * 0.04 + uEnergy * 0.04 * uReactivity);
+    float midRipple = sin(baseDir.y * 6.5 - uTime * 4.2 + baseDir.x * 2.5) * midDrive * 0.06;
+    float breathe = 1.0 + activeMotion * uKick * 0.18 * uBassPunch;
     float swellFactor = mix(1.0, uSwell, activeMotion);
     // Techno: stacked machined rings that part on the kick. Rave: spikes lifted by hats and kick.
     float rings = clamp(sin(baseDir.y * 13.0) * 1.8, -1.0, 1.0);
     float spikes = pow(abs(sin(baseDir.x * 8.0 + uTime * 0.5) * sin(baseDir.y * 8.0) * sin(baseDir.z * 8.0 - uTime * 0.4)), 1.5);
     float genreShape = u_genre.y * rings * (0.045 + uKick * 0.065) + u_genre.z * spikes * (0.11 + uAir * 0.14 + uKick * 0.12);
-    float radius = (baseR * breathe + (foldA + foldB) * amp + bassRipple * (1.0 - u_genre.y) + genreShape * activeMotion) * swellFactor;
+    float radius = (baseR * breathe + (foldA + foldB) * amp + midRipple * (1.0 - u_genre.y) + genreShape * activeMotion) * swellFactor;
 
     // Tangential curl swirl gently capped so particles stay framed even at max sliders
     float curlMod = mix(1.0, clamp(uCurlGain, 0.0, 2.0), activeMotion);
-    float swirlAmp = (0.04 + activeMotion * (uMid * 0.08 * uReactivity + uAir * 0.05 * uReactivity + uBass * 0.08 * uBassPunch)) * uCurlStrength * calmMask;
+    float swirlAmp = (0.04 + activeMotion * uMid * 0.18 * uReactivity) * uCurlStrength * calmMask;
     swirlAmp = min(swirlAmp * mix(1.0, 0.65 + curlMod * 0.35, 0.5), 0.30) * (1.0 - u_genre.y * 0.75);
     return baseDir * radius + tangCurl * swirlAmp;
   }
@@ -221,9 +219,9 @@ const STIPPLE_VERTEX_SHADER = /* glsl */ `
       u_motion, u_micSilence, u_reactivity, u_bassPunch, u_curlStrength, u_swell, u_curlGain
     );
 
-    // Air-band and bass micro-lift along surface normal (zero in mic silence)
+    // Highs sparkle: micro-lift along surface normal (zero in mic silence)
     float spark = 0.5 + 0.5 * sin(u_time * 3.4 + aSeed * 62.8318);
-    displaced += nObj * (spark * activeMotion * (u_air * 0.036 * u_reactivity + u_bass * 0.025 * u_bassPunch));
+    displaced += nObj * (spark * activeMotion * u_air * 0.055 * u_reactivity);
 
     vec4 worldPos = modelMatrix * vec4(displaced, 1.0);
     vec3 worldNormal = normalize(mat3(modelMatrix) * nObj);
@@ -248,7 +246,7 @@ const STIPPLE_VERTEX_SHADER = /* glsl */ `
     float ridgeWeight = smoothstep(-0.3, 1.05, foldVal);
     float basePx = mix(1.35, 2.55, aSeed * 0.52 + vDiff * 0.28 + ridgeWeight * 0.20);
     float lightScale = mix(1.0, 0.96, u_isLight);
-    float energyBoost = 1.0 + activeMotion * (u_bass * 0.42 * u_bassPunch + u_air * spark * 0.28 * u_reactivity);
+    float energyBoost = 1.0 + activeMotion * u_air * spark * 0.55 * u_reactivity;
 
     gl_PointSize = clamp(basePx * lightScale * u_particleSize * energyBoost * perspective * u_dpr, 1.0 * u_dpr, 8.0 * u_dpr);
     gl_Position = projectionMatrix * mvPos;
@@ -653,13 +651,10 @@ export function Study04Sculpture({
       const curlMul = stepTweaks.curlStrength;
       const spinMul = stepTweaks.spinSpeed;
 
-      // 5x bass swell (easing smoothly back to 1.0 in mic silence, framed cleanly)
+      // The kick swells the whole body (easing smoothly back to 1.0 in mic silence, framed cleanly)
       const rawSwell =
         1.0 +
-        (bassHit.value * 0.08 +
-          kickHit.value * 0.09 +
-          stepFrame.subWeight * 0.04) *
-          bassMul +
+        kickHit.value * 0.19 * bassMul +
         stepFrame.dropMix * 0.10 -
         stepFrame.breakdownMix * 0.05 +
         (stepFrame.idleBreath - 0.5) * 0.03 * reactMul;
@@ -668,8 +663,7 @@ export function Study04Sculpture({
       // Curl gain scales with curlStrength & eases to 0.0 in mic silence
       const rawCurl =
         (0.85 +
-          stepFrame.energy * 0.45 * reactMul +
-          bassHit.value * 0.32 * bassMul +
+          stepFrame.midBody * 0.85 * reactMul +
           stepFrame.buildMix * 0.42 +
           stepFrame.dropMix * 0.62 -
           stepFrame.breakdownMix * 0.22) *
@@ -684,21 +678,19 @@ export function Study04Sculpture({
         stepFrame.cameraSway * 0.14 * reactMul;
       const tiltTarget = stepReduced ? 0.14 : 0.14 + (rawTilt - 0.14) * micActive;
 
-      // Dynamic camera Z breath (easing back to CAMERA_Z in mic silence)
+      // Camera leans in with the sub (easing back to CAMERA_Z in mic silence)
       const rawCamZ =
         CAMERA_Z +
         stepFrame.breakdownMix * 0.48 -
         stepFrame.dropMix * 0.55 -
         stepFrame.buildMix * 0.20 -
-        bassHit.value * 0.2 * bassMul;
+        stepFrame.subWeight * 0.45 * bassMul;
       const camZTarget = stepReduced ? CAMERA_Z : CAMERA_Z + (rawCamZ - CAMERA_Z) * micActive;
 
-      // Boosted orbit spin speed (easing smoothly to 0 in mic silence)
+      // Spin holds steady with the tempo (easing smoothly to 0 in mic silence)
       const targetSpinSpeed = stepReduced
         ? 0
-        : (0.22 +
-            stepFrame.energy * 0.42 * reactMul +
-            stepFrame.midBody * 0.25 * reactMul +
+        : (0.48 * (stepFrame.bpm / 125) +
             stepFrame.buildMix * 0.20 +
             stepFrame.dropMix * 0.24 -
             stepFrame.breakdownMix * 0.08) *
