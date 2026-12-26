@@ -242,7 +242,7 @@ async function probeWebGL(cdp) {
   })()`);
 }
 
-async function waitForStudy05(cdp, timeoutMs = 15000) {
+async function waitForCorridorStudy(cdp, expectedTitle, timeoutMs = 15000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const s = await cdp.evaluate(`(() => ({
@@ -253,7 +253,7 @@ async function waitForStudy05(cdp, timeoutMs = 15000) {
       hasEngine: Boolean(window.__sonicEngine),
     }))()`);
     if (
-      s.title === '05 / CORRIDOR' &&
+      s.title === expectedTitle &&
       !s.hasLoader &&
       s.hasCanvas &&
       s.hasTelemetry &&
@@ -263,49 +263,16 @@ async function waitForStudy05(cdp, timeoutMs = 15000) {
     }
     await sleep(120);
   }
-  throw new Error('Timed out waiting for Study 05 to initialize.');
-}
-
-async function openPopover(cdp) {
-  await cdp.send('Input.dispatchMouseEvent', {
-    type: 'mouseMoved',
-    x: VIEWPORT_WIDTH / 2,
-    y: VIEWPORT_HEIGHT - 40,
-  });
-  await sleep(100);
-  await cdp.evaluate(`(() => {
-    const popover = document.getElementById('sonic-tuning-popover');
-    if (popover?.classList.contains('is-open')) return;
-    document.querySelector('button.dock-tuning-btn')?.click();
-  })()`);
-  await sleep(180);
-}
-
-async function closePopover(cdp) {
-  await dispatchKey(cdp, 'Escape', 'Escape', 27);
-  await sleep(120);
-  const open = await cdp.evaluate(
-    `Boolean(document.getElementById('sonic-tuning-popover')?.classList.contains('is-open'))`
-  );
-  if (open) {
-    await cdp.evaluate(`document.querySelector('button.dock-tuning-btn')?.click()`);
-    await sleep(100);
-  }
+  throw new Error(`Timed out waiting for ${expectedTitle} to initialize.`);
 }
 
 async function selectVariant(cdp, variant) {
-  const label = variant === 'cube' ? 'CUBE' : 'CYLINDER';
-  await openPopover(cdp);
-  const res = await cdp.evaluate(`(() => {
-    const popover = document.getElementById('sonic-tuning-popover');
-    const buttons = Array.from(popover?.querySelectorAll('.variant-grid button') || []);
-    const target = buttons.find((b) => b.textContent.trim().toUpperCase() === ${JSON.stringify(label)});
-    if (!target) return { ok: false, avail: buttons.map((b) => b.textContent.trim()) };
-    target.click();
-    return { ok: true };
-  })()`);
-  if (!res?.ok) throw new Error(`Failed to select ${variant}: ${JSON.stringify(res)}`);
-  await closePopover(cdp);
+  const key = variant === 'cube' ? '5' : '7';
+  const code = variant === 'cube' ? 'Digit5' : 'Digit7';
+  const keyCode = variant === 'cube' ? 53 : 55;
+  const expectedTitle = variant === 'cube' ? '05 / CORRIDOR' : '07 / CYLINDER';
+  await dispatchKey(cdp, key, code, keyCode);
+  await waitForCorridorStudy(cdp, expectedTitle);
 
   const deadline = Date.now() + 4000;
   while (Date.now() < deadline) {
@@ -313,7 +280,7 @@ async function selectVariant(cdp, variant) {
     if (shape === variant) return;
     await sleep(80);
   }
-  throw new Error(`Study 05 did not switch to shape=${variant}`);
+  throw new Error(`Study did not switch to shape=${variant}`);
 }
 
 async function startPhaseMonitor(cdp) {
@@ -619,7 +586,7 @@ async function main() {
 
     // Switch to Study 05
     await dispatchKey(cdp, '5', 'Digit5', 53);
-    await waitForStudy05(cdp);
+    await waitForCorridorStudy(cdp, '05 / CORRIDOR');
     await sleep(800);
 
     const results = {};
@@ -680,17 +647,23 @@ async function main() {
     }
     await dispatchKey(cdp, 'd', 'KeyD', 68); // light -> dark
 
-    // Toggle reduced motion ON via popover button
-    await openPopover(cdp);
+    // Toggle reduced motion ON via right-edge inspector On button
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: VIEWPORT_WIDTH / 2,
+      y: VIEWPORT_HEIGHT - 40,
+    });
+    await sleep(100);
+    await cdp.evaluate(`document.querySelector('button.dock-tuning-btn')?.click()`);
+    await sleep(200);
     const rmToggled = await cdp.evaluate(`(() => {
-      const popover = document.getElementById('sonic-tuning-popover');
-      const btns = Array.from(popover?.querySelectorAll('button') || []);
-      const rmBtn = btns.find((b) => /REDUCED/i.test(b.textContent || ''));
-      if (!rmBtn) return false;
-      rmBtn.click();
+      const group = document.querySelector('#sonic-tuning-popover [aria-label="Reduced Motion"]');
+      const onBtn = group ? Array.from(group.querySelectorAll('button')).find((b) => b.textContent.trim() === 'On') : null;
+      if (!onBtn) return false;
+      onBtn.click();
       return true;
     })()`);
-    await closePopover(cdp);
+    await dispatchKey(cdp, 'Escape', 'Escape', 27);
     await sleep(3000);
     const rmTelemetry = await cdp.evaluate(`window.__SONIC_STUDY05__`);
     console.log(`  [reducedMotion toggled=${rmToggled}] speed=${rmTelemetry?.speed?.toFixed(2)}, curvScale=${rmTelemetry?.curvScale?.toFixed(3)}, bankRad=${rmTelemetry?.bankRad?.toFixed(5)}, rm=${rmTelemetry?.reducedMotion}`);

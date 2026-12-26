@@ -25,16 +25,7 @@ const STUDIES = [
     name: 'Study 02 Membrane (dot-matrix)',
     key: '2',
     expectedTitle: '02 / MEMBRANE',
-    variantLabel: 'DOT MATRIX',
     expectedMedium: 'DOT-MATRIX LED SPECTRUM',
-    requiresCanvas: false,
-  },
-  {
-    name: 'Study 02 Membrane (sine-ribbon)',
-    key: '2',
-    expectedTitle: '02 / MEMBRANE',
-    variantLabel: 'SINE RIBBON',
-    expectedMedium: 'PHASE-TWISTED SINE RIBBON',
     requiresCanvas: false,
   },
   {
@@ -55,15 +46,20 @@ const STUDIES = [
     name: 'Study 05 Corridor (cube)',
     key: '5',
     expectedTitle: '05 / CORRIDOR',
-    variantLabel: 'CUBE',
     expectedMedium: 'NULL SIGNAL WIREFRAME PORTAL',
     requiresCanvas: true,
   },
   {
-    name: 'Study 05 Corridor (cylinder)',
-    key: '5',
-    expectedTitle: '05 / CORRIDOR',
-    variantLabel: 'CYLINDER',
+    name: 'Study 06 Ribbon',
+    key: '6',
+    expectedTitle: '06 / RIBBON',
+    expectedMedium: 'PHASE-TWISTED SINE RIBBON',
+    requiresCanvas: false,
+  },
+  {
+    name: 'Study 07 Cylinder',
+    key: '7',
+    expectedTitle: '07 / CYLINDER',
     expectedMedium: 'CYLINDRICAL WIREFRAME PORTAL',
     requiresCanvas: true,
   },
@@ -572,9 +568,6 @@ async function runSession(modeLabel, extraArgs) {
     for (const study of STUDIES) {
       await dispatchDigitKey(cdp, study.key);
       await waitForStudyReady(cdp, study);
-      if (study.variantLabel) {
-        await selectVariantViaPopover(cdp, study.variantLabel, study.expectedMedium);
-      }
       const activeState = await cdp.evaluate(`({
         title: document.querySelector('.hud-study-title')?.textContent?.trim() || '',
         popoverOpen: Boolean(document.getElementById('sonic-tuning-popover')?.classList.contains('is-open')),
@@ -587,6 +580,7 @@ async function runSession(modeLabel, extraArgs) {
       const stats = computeStats(timestamps, WINDOW_MS);
       results.push({
         name: study.name,
+        expectedMedium: study.expectedMedium,
         activeState,
         ...stats,
       });
@@ -643,7 +637,7 @@ function printReport(report) {
   console.log('Active state verification:');
   for (const r of report.results) {
     console.log(
-      `  - ${r.name}: title="${r.activeState.title}", medium="${r.activeState.medium}", popoverOpen=${r.activeState.popoverOpen}, canvases=${r.activeState.canvasCount}`
+      `  - ${r.name}: title="${r.activeState.title}", shape=${r.activeState.shape ?? 'n/a'}, popoverOpen=${r.activeState.popoverOpen}, canvases=${r.activeState.canvasCount}`
     );
   }
 
