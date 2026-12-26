@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
+import { DEFAULT_STUDY_TWEAKS, type HorizonTweaks } from './studyTweaks';
 
 export interface Study03HorizonProps {
   engine: AudioEngine;
   paletteId: PaletteId;
   mode: ColorMode;
   reducedMotion: boolean;
+  tweaks?: HorizonTweaks;
 }
 
 const SPECTRUM_SIZE = 64;
@@ -31,11 +33,21 @@ uniform float u_motion;
 uniform float u_isLight;
 
 uniform float u_sub;
+uniform float u_bass;
 uniform float u_kick;
 uniform float u_mid;
 uniform float u_air;
 uniform float u_onset;
 uniform float u_energy;
+uniform float u_micSilence;
+
+uniform float u_reactivity;
+uniform float u_bassPunch;
+uniform float u_spireHeight;
+uniform float u_colorRichness;
+uniform float u_colorFlow;
+uniform float u_coreGlow;
+uniform float u_isMonoPalette;
 
 uniform float u_breakMix;
 uniform float u_buildMix;
@@ -49,10 +61,14 @@ uniform vec3 u_ink;
 uniform vec3 u_stops[5];
 uniform sampler2D u_spectrum;
 
-const float HORIZON_Y = 0.64;
+const float HORIZON_Y = 0.72;
 const float NUM_SPIRES = 40.0;
 const float SPAN_W = 1040.0 / 1440.0;
-const float MAX_UP_H = 0.36;
+const float MAX_UP_H = 0.56;
+
+float pingPong01(float x) {
+  return 1.0 - abs(fract(x * 0.5) * 2.0 - 1.0);
+}
 
 vec3 samplePalette5(float t) {
   float x = clamp(t, 0.0, 1.0) * 4.0;
@@ -60,6 +76,27 @@ vec3 samplePalette5(float t) {
   if (x < 2.0) return mix(u_stops[1], u_stops[2], x - 1.0);
   if (x < 3.0) return mix(u_stops[2], u_stops[3], x - 2.0);
   return mix(u_stops[3], u_stops[4], x - 3.0);
+}
+
+vec3 sampleVivid5(float t) {
+  float x = clamp(t, 0.0, 1.0) * 4.0;
+  vec3 c0 = vec3(0.165, 0.208, 1.0);
+  vec3 c1 = vec3(0.0, 0.898, 1.0);
+  vec3 c2 = vec3(1.0, 0.353, 0.212);
+  vec3 c3 = vec3(1.0, 0.784, 0.239);
+  vec3 c4 = vec3(0.851, 0.118, 0.522);
+  if (x < 1.0) return mix(c0, c1, x);
+  if (x < 2.0) return mix(c1, c2, x - 1.0);
+  if (x < 3.0) return mix(c2, c3, x - 2.0);
+  return mix(c3, c4, x - 3.0);
+}
+
+vec3 sampleHorizonColor(float t) {
+  float w = pingPong01(t);
+  vec3 palCol = samplePalette5(w);
+  vec3 vividCol = sampleVivid5(w);
+  float monoToVivid = u_isMonoPalette * smoothstep(0.25, 1.1, u_colorRichness);
+  return mix(palCol, vividCol, monoToVivid);
 }
 
 float spireAmplitude(float idx) {
@@ -81,25 +118,40 @@ float spireAmplitude(float idx) {
   float specRaw = texture2D(u_spectrum, vec2(clamp(u * 0.92 + 0.04, 0.02, 0.98), 0.5)).r;
   float spec = mix(specSym, specRaw, 0.20);
 
-  // Band coupling: kick/onset drive center cathedral, mid drives flanks, air/build drive outer wings
-  float bandDrive =
-    centralCathedral * (u_kick * 0.46 + u_onset * 0.22 + u_sub * 0.16) +
-    flankButtress * 1.45 * (u_mid * 0.56 + u_energy * 0.18) +
-    outerWing * 2.65 * (u_air * 0.68 + u_mid * 0.14 + u_buildMix * 0.26 + u_tension * 0.12);
+  // High-contrast dynamic response: 3x overall reactivity + 5x bass surge
+  float specLift = spec * 0.95 * u_reactivity * (0.38 + 0.62 * env);
+  float bassSurge = (centralCathedral * 1.15 + flankButtress * 0.85) * u_bass * u_bassPunch * 0.95;
+  float bassWave = 0.18 * sin(sym * 9.0 - u_time * 4.5) * u_bass * u_bassPunch * (0.45 + 0.55 * (1.0 - sym));
 
-  // Softly compress base body (0.06..0.60) and preserve stepped organ-pipe crown with zero plateau
-  float rawBody = env * (0.30 + spec * 0.40 + bandDrive * 0.46);
-  float body = 0.06 + 0.54 * (rawBody / (0.50 + rawBody));
+  float bandDrive = (
+    centralCathedral * (u_kick * 0.82 + u_onset * 0.50 + u_sub * 0.32) +
+    flankButtress * 1.45 * (u_mid * 0.78 + u_energy * 0.28) +
+    outerWing * 2.45 * (u_air * 0.90 + u_mid * 0.22 + u_buildMix * 0.28 + u_tension * 0.14)
+  ) * u_reactivity;
 
-  // Gentle alive silhouette breathing in silence driven by u_calmIdle and continuous u_time
-  float idleBreath = 1.0 + sin(u_time * 0.6 + idx * 0.35) * (0.032 + u_calmIdle * 0.055);
-  float structScale = 1.0 - u_breakMix * 0.34 + u_buildMix * 0.08 + u_dropMix * 0.22;
-  float crownLive = centerCrown * (0.80 + u_kick * 0.22);
+  // Continuous living wave drift so spires never feel static
+  float waveDrift = sin(u_time * 1.35 + idx * 0.48) * 0.09 * (0.55 + 0.45 * organCadence);
+  float idleBreath = 1.0 + sin(u_time * 0.6 + idx * 0.35) * (0.03 + u_calmIdle * 0.05);
+  float structScale = 1.0 - u_breakMix * 0.26 + u_buildMix * 0.10 + u_dropMix * 0.24;
+  float crownLive = centerCrown * (0.28 + u_kick * 0.42 * u_reactivity + u_bass * u_bassPunch * 0.36);
+
+  // Quiet troughs stay low (0.08-0.16) while bass hits launch spires to 0.88-0.98
+  float baseFloor = 0.065 + 0.085 * env * organCadence;
+  float liveAmp = (
+    baseFloor +
+    (specLift + bandDrive) * (0.72 + 0.28 * organCadence) +
+    bassSurge * (0.76 + 0.24 * organCadence) +
+    bassWave +
+    waveDrift +
+    crownLive
+  ) * structScale * idleBreath;
 
   // Static architectural silhouette when reducedMotion is active
   float calmAmp = (0.06 + 0.50 * env / (0.45 + env)) * organCadence + centerCrown * 1.05;
-  float liveAmp = (body * organCadence + crownLive) * structScale * idleBreath;
-  return clamp(mix(calmAmp, liveAmp, u_motion), 0.04, 0.96);
+  float rawFinalAmp = mix(calmAmp, liveAmp, u_motion);
+
+  // Mic-silence resting default: all 40 bars settle evenly at uniform height 0.18
+  return clamp(mix(rawFinalAmp, 0.18, u_micSilence), 0.04, 0.98);
 }
 
 void main() {
@@ -121,8 +173,10 @@ void main() {
   vec3 coreTint = mix(u_ink, vec3(1.0), 1.0 - u_isLight);
 
   // 40 Cathedral Waveform Spires + Axial Cores
-  if (uv.y <= HORIZON_Y + py * 2.0 && uv.y >= HORIZON_Y - MAX_UP_H - 0.04) {
+  if (uv.y <= HORIZON_Y + py * 2.0 && uv.y >= 0.04) {
     float dy = HORIZON_Y - uv.y;
+    float heightScale = clamp(u_spireHeight, 0.4, 1.5);
+    float flowPhase = u_time * u_colorFlow * 0.22 + u_bass * 0.25;
     vec3 spireAccum = col;
 
     for (int o = -1; o <= 1; o++) {
@@ -132,8 +186,7 @@ void main() {
       float u = (idx + 0.5) / NUM_SPIRES;
       float cx = startX + (idx + 0.5) * stepX;
       float amp = spireAmplitude(idx);
-      float h = amp * MAX_UP_H;
-      vec3 sCol = samplePalette5(u);
+      float h = min(amp * MAX_UP_H * heightScale, HORIZON_Y - 0.06);
 
       // Crisp anti-aliased tapered trapezoid
       float tH = clamp(dy / max(0.0005, h), 0.0, 1.0);
@@ -143,16 +196,34 @@ void main() {
       float sMask = maskX * maskY;
 
       if (sMask > 0.001) {
-        // Subtle base-to-tip tonal depth
-        float baseGlow = (1.0 - tH) * (0.14 + u_kick * 0.06 + u_onset * 0.05 + u_lumBoost * 0.14);
-        vec3 fillCol = mix(sCol, mix(coreTint, sCol, 0.45), baseGlow * (1.0 - u_isLight * 0.55));
+        // Rich base-to-tip chromatic flow across u, tH, time, and bass
+        float basePhase = u * 1.15 + flowPhase;
+        vec3 baseCol = sampleHorizonColor(basePhase) * mix(0.68, 0.86, u_isLight);
+        vec3 midCol = sampleHorizonColor(basePhase + 0.20 + tH * 0.34);
+        vec3 tipCol = sampleHorizonColor(basePhase + 0.44 + tH * 0.56);
+
+        vec3 baseToMid = mix(baseCol, midCol, smoothstep(0.0, 0.52, tH));
+        vec3 fillCol = mix(baseToMid, tipCol, smoothstep(0.45, 1.0, tH));
+
+        // Luminous contrasting tip lift with bass & energy
+        float tipLift = smoothstep(0.50, 1.0, tH) * (0.12 + u_bass * u_bassPunch * 0.24 + u_energy * 0.14);
+        vec3 tipBright = mix(tipCol + vec3(0.18), vec3(1.0), 0.42);
+        fillCol = mix(fillCol, tipBright, clamp(tipLift * mix(1.0, 0.38, u_isLight), 0.0, 0.72));
+
+        // Luma-preserving saturation boost driven by u_colorRichness
+        float luma = dot(fillCol, vec3(0.2126, 0.7152, 0.0722));
+        fillCol = clamp(mix(vec3(luma), fillCol, 0.35 + u_colorRichness * 0.85), 0.0, 1.0);
+
+        // Subtle base tonal depth
+        float baseGlow = (1.0 - tH) * (0.10 + u_kick * 0.05 + u_onset * 0.04 + u_lumBoost * 0.10);
+        fillCol = mix(fillCol, mix(coreTint, fillCol, 0.55), baseGlow * (1.0 - u_isLight * 0.65));
 
         // Luminous thin axial core needle along center of tall spires (dark mode only)
         float coreHalfW = max(px * 0.55, tipHalfW * 0.36);
         float coreX = 1.0 - smoothstep(coreHalfW * 0.32, coreHalfW * 1.48, abs(uv.x - cx));
         float tallWeight = smoothstep(0.18, 0.56, amp);
-        float coreAlpha = coreX * tallWeight * (0.36 + 0.42 * (1.0 - tH * 0.52)) * mix(0.95, 0.0, u_isLight);
-        fillCol = mix(fillCol, coreTint, coreAlpha);
+        float coreAlpha = coreX * tallWeight * (0.36 + 0.42 * (1.0 - tH * 0.52)) * mix(0.95, 0.0, u_isLight) * u_coreGlow * (1.0 - u_micSilence * 0.85);
+        fillCol = mix(fillCol, coreTint, clamp(coreAlpha, 0.0, 1.0));
 
         // Governed internal luminance lift via u_lumBoost without harsh strobing
         float lumLift = 0.90 + u_energy * 0.10 + u_lumBoost * 0.24;
@@ -227,16 +298,19 @@ export function Study03Horizon({
   paletteId,
   mode,
   reducedMotion,
+  tweaks = DEFAULT_STUDY_TWEAKS.horizon,
 }: Study03HorizonProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const paletteRef = useRef<PaletteId>(paletteId);
   const modeRef = useRef<ColorMode>(mode);
   const reducedMotionRef = useRef<boolean>(reducedMotion);
+  const tweaksRef = useRef<HorizonTweaks>(tweaks);
 
   // Keep latest props in refs so uniform updates never recreate WebGL context
   paletteRef.current = paletteId;
   modeRef.current = mode;
   reducedMotionRef.current = reducedMotion;
+  tweaksRef.current = tweaks;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -324,11 +398,20 @@ export function Study03Horizon({
     const uMotion = gl.getUniformLocation(program, 'u_motion');
     const uIsLight = gl.getUniformLocation(program, 'u_isLight');
     const uSub = gl.getUniformLocation(program, 'u_sub');
+    const uBass = gl.getUniformLocation(program, 'u_bass');
     const uKick = gl.getUniformLocation(program, 'u_kick');
     const uMid = gl.getUniformLocation(program, 'u_mid');
     const uAir = gl.getUniformLocation(program, 'u_air');
     const uOnset = gl.getUniformLocation(program, 'u_onset');
     const uEnergy = gl.getUniformLocation(program, 'u_energy');
+    const uMicSilence = gl.getUniformLocation(program, 'u_micSilence');
+    const uReactivity = gl.getUniformLocation(program, 'u_reactivity');
+    const uBassPunch = gl.getUniformLocation(program, 'u_bassPunch');
+    const uSpireHeight = gl.getUniformLocation(program, 'u_spireHeight');
+    const uColorRichness = gl.getUniformLocation(program, 'u_colorRichness');
+    const uColorFlow = gl.getUniformLocation(program, 'u_colorFlow');
+    const uCoreGlow = gl.getUniformLocation(program, 'u_coreGlow');
+    const uIsMonoPalette = gl.getUniformLocation(program, 'u_isMonoPalette');
     const uBreakMix = gl.getUniformLocation(program, 'u_breakMix');
     const uBuildMix = gl.getUniformLocation(program, 'u_buildMix');
     const uDropMix = gl.getUniformLocation(program, 'u_dropMix');
@@ -410,6 +493,9 @@ export function Study03Horizon({
       if (uInk) gl.uniform3f(uInk, ink[0], ink[1], ink[2]);
       if (uStops) gl.uniform3fv(uStops, stopBuffer);
       if (uIsLight) gl.uniform1f(uIsLight, m === 'light' ? 1.0 : 0.0);
+      if (uIsMonoPalette) {
+        gl.uniform1f(uIsMonoPalette, pId === 'mono-raw' || pId === 'mono-mineral' ? 1.0 : 0.0);
+      }
     };
 
     const renderFrame = (frame: Readonly<MotionFrame>) => {
@@ -458,15 +544,25 @@ export function Study03Horizon({
         spectrumBytes
       );
 
+      const t = tweaksRef.current;
+
       if (uRes) gl.uniform2f(uRes, width, height);
       if (uTime) gl.uniform1f(uTime, shaderTime);
       if (uMotion) gl.uniform1f(uMotion, isReduced ? 0.0 : 1.0);
       if (uSub) gl.uniform1f(uSub, frame.subWeight);
+      if (uBass) gl.uniform1f(uBass, frame.bassPunch);
       if (uKick) gl.uniform1f(uKick, frame.kickPulse);
       if (uMid) gl.uniform1f(uMid, frame.midBody);
       if (uAir) gl.uniform1f(uAir, frame.airShimmer);
       if (uOnset) gl.uniform1f(uOnset, frame.beatPulse * 0.65);
       if (uEnergy) gl.uniform1f(uEnergy, frame.energy);
+      if (uMicSilence) gl.uniform1f(uMicSilence, frame.micSilenceMix);
+      if (uReactivity) gl.uniform1f(uReactivity, t.reactivity);
+      if (uBassPunch) gl.uniform1f(uBassPunch, t.bassPunch);
+      if (uSpireHeight) gl.uniform1f(uSpireHeight, t.spireHeight);
+      if (uColorRichness) gl.uniform1f(uColorRichness, t.colorRichness);
+      if (uColorFlow) gl.uniform1f(uColorFlow, t.colorFlow);
+      if (uCoreGlow) gl.uniform1f(uCoreGlow, t.coreGlow);
       if (uBreakMix) gl.uniform1f(uBreakMix, frame.breakdownMix);
       if (uBuildMix) gl.uniform1f(uBuildMix, frame.buildMix);
       if (uDropMix) gl.uniform1f(uDropMix, frame.dropMix);
