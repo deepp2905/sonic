@@ -60,8 +60,8 @@ const CYL_SECTORS = 8;
 // Batched wireframe cell geometry
 const CELL_Z_SEGS = 4;
 const CELL_CUBE_V_SEGS = 1;
-const CELL_CYL_V_SEGS = 4;
-const CELL_INSET = 0.996;
+const CELL_CYL_V_SEGS = 8;
+const CELL_INSET = 1.0;
 
 // World-anchored cell field pool sizes
 const MAX_CELL_ENTRIES = 64;
@@ -227,7 +227,7 @@ ${GLSL_OKLAB}
 
 void main() {
   if (vAlpha < 0.002) discard;
-  float edge = smoothstep(0.0, 0.032, vUv.x) * smoothstep(1.0, 0.968, vUv.x) * smoothstep(0.0, 0.032, vUv.y) * smoothstep(1.0, 0.968, vUv.y);
+  float edge = smoothstep(0.0, 0.008, vUv.x) * smoothstep(1.0, 0.992, vUv.x) * smoothstep(0.0, 0.008, vUv.y) * smoothstep(1.0, 0.992, vUv.y);
   float shade = 0.88 + 0.12 * sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159);
   vec3 col = samplePalette(vColorT, u_s0, u_s1, u_s2, u_s3) * shade;
   float nearFade = smoothstep(0.3, 2.6, vViewZ);
