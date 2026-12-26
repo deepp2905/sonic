@@ -244,8 +244,9 @@ export function Study06Ribbon({
             (0.4 + 0.6 * sampleT);
 
           const rawOffset = (wave1 + wave2 + wave3) * env * strandGain;
-          const clampedOffset = Math.max(-162, Math.min(162, rawOffset));
-          const y = RIBBON_MID_Y + clampedOffset;
+          // Smooth tanh soft-knee keeps sine crests rounded without flat horizontal clipping
+          const smoothOffset = Math.tanh(rawOffset / 156) * 156;
+          const y = RIBBON_MID_Y + smoothOffset;
 
           if (isCenter) {
             centerY[i] = y;
