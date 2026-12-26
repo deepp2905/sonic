@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Study 02 / MEMBRANE — Motion Spring Matrix & Phase-Twisted Sine Ribbon
-   Zero CSS transitions on Motion-animated layers (single motion engine).
+   Study 02 / MEMBRANE — Spring Matrix (Dot / Segmented Bars / Halftone)
+   Zero CSS transitions on JS-animated layers (single motion engine).
    ========================================================================== */
 
 .s02-root {
@@ -15,26 +15,19 @@
   justify-content: center;
 }
 
-/* Shared centered stage frame */
+/* Centered stage frame */
 .s02-stage-wrap {
   position: relative;
   z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-}
-
-.s02-stage-wrap--matrix {
   width: min(760px, 84vw);
-}
-
-.s02-stage-wrap--ribbon {
-  width: min(920px, 88vw);
 }
 
 /* Matrix grid: 20 columns × 12 rows */
 .s02-matrix {
-  --s02-gap: clamp(3px, 0.45vw, 6px);
+  --s02-gap: 5px;
   position: relative;
   width: 100%;
   aspect-ratio: 760 / 340;
@@ -70,13 +63,13 @@
   justify-content: center;
 }
 
-/* Individual LED dot / bar sprite (updated directly via MotionValue events) */
+/* Individual LED dot / bar sprite (updated directly via spring integrator) */
 .s02-cell {
   display: block;
   transform-origin: center center;
   will-change: transform, opacity;
   background-color: var(--ink);
-  opacity: 0.045;
+  opacity: 0.05;
 }
 
 .s02-cell--dot {
@@ -134,18 +127,4 @@
   border-radius: 2px;
   background-color: var(--accent);
   opacity: 1;
-}
-
-/* Sine Ribbon SVG container */
-.s02-ribbon {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 920 / 370;
-}
-
-.s02-ribbon-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
 }
