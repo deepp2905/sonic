@@ -17,7 +17,7 @@ import {
   CorridorPath,
   PhraseBendScheduler,
   createCorridorSample,
-  hashUint,
+  type CorridorSample,
 } from './corridorPath';
 import type { CorridorShape } from './studies';
 
@@ -30,42 +30,43 @@ export interface Study05CorridorProps {
 }
 
 /* ==========================================================================
-   Shared Architectural Constants (all elements loop seamlessly into void fog)
+   Shared Architectural Constants (endless curving wireframe into exp2 fog)
    ========================================================================== */
-const TUNNEL_DEPTH = 64.0;
-const RAIL_D_START = -2.0;
-const RAIL_SPAN = TUNNEL_DEPTH - RAIL_D_START; // 66.0
 const BAY_COUNT = 17;
-const BAY_SPACING = 4.0; // 17 * 4 = 68 covering d in [-4, +64]
+const BAY_SPACING = 4.0;
+const VISIBLE_BAYS = BAY_COUNT - 1; // 16
+const RAIL_D_START = -4.0;
+const TUNNEL_DEPTH = 64.0;
+const RAIL_SPAN = 68.0; // covers d in [-4, +64]
 const RAIL_SEGMENTS = 56;
-const FOG_DENSITY = 0.044; // exp(-(0.044*64)^2) = 0.00036 => 99.96% fogged into void
+const FOG_DENSITY = 0.044;
 const VANISH_DEPTH = 62.0;
 const CAMERA_FOV = 54;
 const CAMERA_Z = 0.4;
-
-const DASH_SIZE = 0.65;
-const GAP_SIZE = 0.55;
-const DASH_PERIOD = DASH_SIZE + GAP_SIZE; // 1.20
-
-const PANEL_CYCLE = 84.0;
-const PANEL_RECYCLE_MARGIN = 2.0;
 
 // Mode A: Rectangular tunnel
 const CUBE_W = 10.6;
 const CUBE_H = 6.2;
 const CUBE_HW = CUBE_W / 2;
 const CUBE_HH = CUBE_H / 2;
+const CUBE_SECTORS = 4;
 
 // Mode B: Elliptical cylindrical bore
 const CYL_RX = 5.4;
 const CYL_RY = 4.2;
 const CYL_RING_SEGMENTS = 64;
-const CYL_GEN_COUNT = 16;
+const CYL_SECTORS = 8;
 
-const SHUTTER_SLIT_COUNT = 18;
-const DEG2RAD = Math.PI / 180;
-const PHASE_HASH_SEED = 0x51a7c3;
-const SCROLL_WRAP_LEN = Math.PI * 200;
+// Batched wireframe cell geometry
+const CELL_Z_SEGS = 4;
+const CELL_CUBE_V_SEGS = 1;
+const CELL_CYL_V_SEGS = 4;
+const CELL_INSET = 0.996;
+
+// World-anchored cell field pool sizes
+const MAX_CELL_ENTRIES = 64;
+const MAX_CELL_RUNNERS = 6;
+const MAX_ALPHA_STEP_DELTA = 0.09;
 
 interface Study05Telemetry {
   shape: CorridorShape;
@@ -75,21 +76,25 @@ interface Study05Telemetry {
   bankRad: number;
   bayMinD: number;
   bayMaxD: number;
-  panelMinD: number;
-  panelMaxD: number;
-  panelRecycleCount: number;
-  spillRecycleCount: number;
-  dashPhase: number;
+  bayRecycleCount: number;
+  activeCellCount: number;
+  totalCellsCount: number;
+  cellLitEvents: number;
+  cellRecycleCount: number;
+  maxCellAlphaDelta: number;
   vanishX: number;
   vanishY: number;
   vanishZ: number;
-  reticleX: number;
-  reticleY: number;
   phraseBendCount: number;
   dropBendCount: number;
   calmIdle: number;
   reducedMotion: boolean;
   hasEndWall: false;
+  hasPanels: false;
+  hasFloorSpill: false;
+  hasDashedRails: false;
+  hasReticle: false;
+  hasVoidGlow: false;
 }
 
 /**
@@ -183,443 +188,573 @@ vec3 applyExp2Fog(vec3 color, vec3 fogColor, float density, float viewZ) {
 `;
 
 /* ==========================================================================
-   Shader: Glowing Wall Slabs & Curved Arc Panels (world-traveling)
+   Shader: Single-Draw-Call Batched Wireframe Cell Mesh
    ========================================================================== */
-const PANEL_VERT = /* glsl */ `
+const CELL_VERT = /* glsl */ `
+attribute float aAlpha;
+attribute float aColorT;
+
 varying vec2 vUv;
+varying float vAlpha;
+varying float vColorT;
 varying float vViewZ;
+
 void main() {
   vUv = uv;
+  vAlpha = aAlpha;
+  vColorT = aColorT;
   vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
   vViewZ = -mvPos.z;
   gl_Position = projectionMatrix * mvPos;
 }
 `;
 
-const PANEL_FRAG = /* glsl */ `
+const CELL_FRAG = /* glsl */ `
 uniform vec3 u_s0;
 uniform vec3 u_s1;
 uniform vec3 u_s2;
 uniform vec3 u_s3;
 uniform vec3 u_fogColor;
 uniform float u_fogDensity;
-uniform float u_time;
-uniform float u_scrollS;
-uniform float u_mid;
-uniform float u_kick;
-uniform float u_onset;
-uniform float u_energy;
-uniform float u_air;
-uniform float u_breakMix;
-uniform float u_buildMix;
-uniform float u_dropMix;
-uniform float u_lumBoost;
-uniform float u_tension;
-uniform float u_phase;
-uniform float u_wallSide;
 uniform float u_isLight;
 
 varying vec2 vUv;
+varying float vAlpha;
+varying float vColorT;
 varying float vViewZ;
 
 ${GLSL_OKLAB}
 
 void main() {
-  // Texture stays attached to each traveling panel; subtle slow internal shimmer drifts calmly
-  float flow = u_time * (0.09 + u_tension * 0.03) + u_phase * 1.4 + u_mid * 0.18 + sin(u_scrollS * 0.05) * 0.04;
-  float diag = vUv.x * 0.62 + (1.0 - vUv.y) * 0.48;
-  float wave = sin(diag * 3.4 + flow * 1.2) * 0.07;
-  float gradT = clamp(diag + wave + u_buildMix * 0.04 - u_breakMix * 0.03, 0.0, 1.0);
-
-  vec3 warmCol = samplePalette(gradT * 0.56, u_s0, u_s1, u_s2, u_s3);
-  vec3 coolCol = samplePalette(0.46 + gradT * 0.54, u_s0, u_s1, u_s2, u_s3);
-  vec3 col = mix(warmCol, coolCol, step(0.0, u_wallSide));
-
-  // Subtle internal architectural light stratification
-  float band = 0.5 + 0.5 * sin(vUv.y * 10.0 + u_phase * 0.8 + flow * (0.75 + u_tension * 0.3));
-  float shimmer = band * (0.025 + u_air * 0.045 + u_buildMix * 0.02);
-
-  // Governed luminous lift (calm, never clipping)
-  float dropLift = u_dropMix * 0.06 + u_lumBoost * 0.08;
-  float breakCalm = 1.0 - u_breakMix * 0.08;
-  float gain = mix(
-    (0.88 + u_energy * 0.16 + u_kick * 0.22 + u_onset * 0.14 + shimmer + dropLift) * breakCalm,
-    (0.94 + u_energy * 0.05 + u_kick * 0.08 + u_onset * 0.04 + shimmer * 0.3 + dropLift * 0.35) * mix(1.0, 0.96, u_breakMix),
-    u_isLight
-  );
-  col = col * gain;
-  if (u_isLight < 0.5) {
-    col += (1.0 - col) * (u_onset * 0.06 + u_kick * 0.04 + u_lumBoost * 0.04);
-  }
-
-  // Crisp frameless anti-aliased light-box edges
-  float edgeX = smoothstep(0.0, 0.010, vUv.x) * smoothstep(1.0, 0.990, vUv.x);
-  float edgeY = smoothstep(0.0, 0.012, vUv.y) * smoothstep(1.0, 0.988, vUv.y);
-  float mask = edgeX * edgeY;
-
-  float core = sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159);
-  col += (u_isLight > 0.5 ? -0.015 : 0.05) * core * (0.35 + u_kick * 0.40 + u_dropMix * 0.18);
-
-  vec3 fogged = applyExp2Fog(clamp(col, 0.0, 1.0), u_fogColor, u_fogDensity, vViewZ);
-  float fogFade = clamp(exp(-(u_fogDensity * vViewZ) * (u_fogDensity * vViewZ)), 0.0, 1.0);
-  float alpha = mask * fogFade * mix(
-    0.88 + u_kick * 0.06 + u_energy * 0.04 + u_lumBoost * 0.03 - u_breakMix * 0.04,
-    0.92 + u_kick * 0.04 + u_lumBoost * 0.02 - u_breakMix * 0.02,
-    u_isLight
-  );
-
-  gl_FragColor = vec4(fogged, clamp(alpha, 0.0, 1.0));
-}
-`;
-
-/* ==========================================================================
-   Shader: Paired Floor Light-Spill Reflections & Lower Barrel Bounce Ribbons
-   ========================================================================== */
-const SPILL_FRAG = /* glsl */ `
-uniform vec3 u_s0;
-uniform vec3 u_s1;
-uniform vec3 u_s2;
-uniform vec3 u_s3;
-uniform vec3 u_fogColor;
-uniform float u_fogDensity;
-uniform float u_time;
-uniform float u_scrollS;
-uniform float u_mid;
-uniform float u_kick;
-uniform float u_onset;
-uniform float u_energy;
-uniform float u_breakMix;
-uniform float u_buildMix;
-uniform float u_dropMix;
-uniform float u_lumBoost;
-uniform float u_tension;
-uniform float u_phase;
-uniform float u_invertX;
-uniform float u_isLight;
-
-varying vec2 vUv;
-varying float vViewZ;
-
-${GLSL_OKLAB}
-
-void main() {
-  float across = mix(vUv.x, 1.0 - vUv.x, u_invertX);
-  float lateralFade = pow(clamp(1.0 - across, 0.0, 1.0), 2.1);
-
-  // Soft longitudinal ends matching the paired wall panel
-  float longFade = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
-
-  float flow = u_time * (0.10 + u_tension * 0.03) + u_phase * 1.7 + u_mid * 0.22 + sin(u_scrollS * 0.05) * 0.04;
-  float t = clamp(vUv.y * 0.72 + across * 0.35 + sin(flow + vUv.y * 3.0) * 0.08, 0.0, 1.0);
-  vec3 col = samplePalette(t, u_s0, u_s1, u_s2, u_s3);
-
-  float structureLift = u_dropMix * 0.05 + u_lumBoost * 0.07 + u_buildMix * 0.025 - u_breakMix * 0.04;
-  float strength = mix(
-    0.26 + u_energy * 0.12 + u_kick * 0.18 + u_onset * 0.10 + structureLift,
-    0.22 + u_energy * 0.07 + u_kick * 0.10 + u_onset * 0.05 + structureLift * 0.48,
-    u_isLight
-  );
-
-  vec3 fogged = applyExp2Fog(col, u_fogColor, u_fogDensity, vViewZ);
-  float fogFade = clamp(exp(-(u_fogDensity * vViewZ) * (u_fogDensity * vViewZ)), 0.0, 1.0);
-  float alpha = lateralFade * longFade * fogFade * max(0.08, strength);
-  gl_FragColor = vec4(fogged, clamp(alpha, 0.0, 0.65));
-}
-`;
-
-/* ==========================================================================
-   Shader: Edgeless Atmospheric Radial Void Glow at Vanishing Point
-   (Replaces the hard rectangular/elliptical end wall completely)
-   ========================================================================== */
-const VOID_GLOW_FRAG = /* glsl */ `
-uniform vec3 u_s0;
-uniform vec3 u_s1;
-uniform vec3 u_s2;
-uniform vec3 u_s3;
-uniform float u_time;
-uniform float u_kick;
-uniform float u_onset;
-uniform float u_energy;
-uniform float u_breakMix;
-uniform float u_buildMix;
-uniform float u_dropMix;
-uniform float u_lumBoost;
-uniform float u_tension;
-uniform float u_isLight;
-
-varying vec2 vUv;
-
-${GLSL_OKLAB}
-
-void main() {
-  vec2 p = (vUv - 0.5) * 2.0;
-  float r = length(p);
-  // Pure edgeless Gaussian radial bloom dissolving completely before plane edge
-  float falloff = exp(-r * r * 4.4) * smoothstep(1.0, 0.12, r);
-  float core = exp(-r * r * 14.0);
-
-  float gradT = clamp(0.35 + 0.35 * sin(u_time * (0.14 + u_tension * 0.06)) + (1.0 - r) * 0.25, 0.0, 1.0);
-  vec3 outerCol = samplePalette(gradT, u_s0, u_s1, u_s2, u_s3);
-  vec3 innerCol = samplePalette(clamp(gradT - 0.18, 0.0, 1.0), u_s0, u_s1, u_s2, u_s3);
-  vec3 col = mix(outerCol, mix(innerCol, vec3(1.0), u_isLight > 0.5 ? 0.08 : 0.28), core);
-
-  float lift = u_dropMix * 0.05 + u_lumBoost * 0.06 + u_buildMix * 0.025 - u_breakMix * 0.03;
-  float darkAlpha = falloff * (0.16 + u_energy * 0.07 + u_kick * 0.055 + u_onset * 0.03 + lift);
-  float lightAlpha = falloff * (0.10 + u_energy * 0.045 + u_kick * 0.035 + u_onset * 0.02 + lift * 0.5);
-  float alpha = mix(clamp(darkAlpha, 0.0, 0.34), clamp(lightAlpha, 0.0, 0.22), u_isLight);
-
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
-}
-`;
-
-/* ==========================================================================
-   Shader: Translucent 3D Curved Cylindrical Interior Barrel Mesh
-   (World-distance scrolling bands & bounce texture — dissolves into void fog)
-   ========================================================================== */
-const BARREL_VERT = /* glsl */ `
-varying vec2 vUv;
-varying vec3 vNormalWorld;
-varying vec3 vViewDir;
-varying float vViewZ;
-
-void main() {
-  vUv = uv;
-  vec4 worldPos = modelMatrix * vec4(position, 1.0);
-  vNormalWorld = normalize(mat3(modelMatrix) * normal);
-  vViewDir = normalize(cameraPosition - worldPos.xyz);
-  vec4 mvPos = viewMatrix * worldPos;
-  vViewZ = -mvPos.z;
-  gl_Position = projectionMatrix * mvPos;
-}
-`;
-
-const BARREL_FRAG = /* glsl */ `
-uniform vec3 u_s1;
-uniform vec3 u_s2;
-uniform vec3 u_ink;
-uniform vec3 u_fogColor;
-uniform float u_fogDensity;
-uniform float u_time;
-uniform float u_scrollS;
-uniform float u_tunnelDepth;
-uniform float u_energy;
-uniform float u_kick;
-uniform float u_breakMix;
-uniform float u_buildMix;
-uniform float u_dropMix;
-uniform float u_lumBoost;
-uniform float u_tension;
-uniform float u_isLight;
-
-varying vec2 vUv;
-varying vec3 vNormalWorld;
-varying vec3 vViewDir;
-varying float vViewZ;
-
-${GLSL_OKLAB}
-
-void main() {
-  // Grazing Fresnel rim along the inner curved cylindrical wall
-  float ndv = abs(dot(normalize(vNormalWorld), normalize(vViewDir)));
-  float fresnel = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.2);
-
-  // World-anchored longitudinal bands & bounce texture travel toward the camera at exact sNow speed
-  float worldZ = u_scrollS + vUv.y * u_tunnelDepth;
-  float longBand = 0.5 + 0.5 * sin(worldZ * 0.7853982); // 8-unit harmonic aligned to BAY_SPACING=4
-  float fineGrain = 0.5 + 0.5 * sin(worldZ * 3.1415926 + vUv.x * 12.56637);
-  float sideGlow = pow(abs(cos(vUv.x * 6.2831853)), 1.6);
-
-  vec3 bounceCol = mix(
-    u_s1,
-    u_s2,
-    clamp(0.5 + 0.5 * sin(vUv.x * 6.2831853 + worldZ * 0.065 + u_time * (0.15 + u_tension * 0.06)), 0.0, 1.0)
-  );
-  vec3 tint = mix(u_ink * 0.45, bounceCol, 0.58 + longBand * 0.24 + fineGrain * 0.08);
-
-  float lift = u_dropMix * 0.025 + u_lumBoost * 0.035 + u_buildMix * 0.015 - u_breakMix * 0.015;
-  float baseAlpha = mix(0.052, 0.030, u_isLight);
-  float rimAlpha = fresnel * mix(0.11 + u_tension * 0.02, 0.065 + u_tension * 0.01, u_isLight);
-  float texMod = (0.72 + longBand * 0.34 + fineGrain * 0.14);
-  float bounceAlpha = sideGlow * 0.055 * texMod * (0.65 + u_energy * 0.35 + u_kick * 0.18 + lift * 2.0);
-
-  // Smooth exponential fog fade into pure void (NO far-end brightening wall!)
+  if (vAlpha < 0.002) discard;
+  float edge = smoothstep(0.0, 0.032, vUv.x) * smoothstep(1.0, 0.968, vUv.x) * smoothstep(0.0, 0.032, vUv.y) * smoothstep(1.0, 0.968, vUv.y);
+  float shade = 0.88 + 0.12 * sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159);
+  vec3 col = samplePalette(vColorT, u_s0, u_s1, u_s2, u_s3) * shade;
+  float nearFade = smoothstep(0.3, 2.6, vViewZ);
   float f = u_fogDensity * vViewZ;
   float fogFade = clamp(exp(-(f * f)), 0.0, 1.0);
-  float nearFade = smoothstep(0.0, 0.06, vUv.y);
-  float alpha = (baseAlpha + rimAlpha + bounceAlpha * mix(1.0, 0.52, u_isLight)) * fogFade * nearFade;
-
-  vec3 fogged = applyExp2Fog(tint, u_fogColor, u_fogDensity, vViewZ);
-  gl_FragColor = vec4(fogged, clamp(alpha, 0.0, 0.28));
+  vec3 fogged = applyExp2Fog(clamp(col, 0.0, 1.0), u_fogColor, u_fogDensity, vViewZ);
+  float alpha = clamp(vAlpha * edge * nearFade * fogFade * mix(0.76, 0.64, u_isLight), 0.0, 0.80);
+  gl_FragColor = vec4(fogged, alpha);
 }
 `;
 
 /* ==========================================================================
-   Procedural Geometry & World-Anchored Recycling Rig
+   World-Anchored Rhythm Cell Field (Pre-Allocated, Zero Per-Frame GC)
    ========================================================================== */
-interface PanelUnit {
-  id: number;
-  side: -1 | 1;
-  sStart: number;
-  length: number;
-  recycleCount: number;
-  phase: number;
-  padFrac: number;
-  angleStart: number;
-  angleEnd: number;
-  wallGeo: THREE.BufferGeometry;
-  wallMat: THREE.ShaderMaterial;
-  spillGeo: THREE.BufferGeometry;
-  spillMat: THREE.ShaderMaterial;
-  wallSegZ: number;
-  wallSegV: number;
-  spillSegZ: number;
-  spillSegV: number;
-  spillWidth: number;
+interface CellEntry {
+  active: boolean;
+  worldBay: number;
+  sector: number;
+  alpha: number;
+  targetAlpha: number;
+  colorT: number;
+  ageSec: number;
+  holdSec: number;
+  fadeInTau: number;
+  fadeOutTau: number;
 }
 
-interface DashedRailEntry {
-  line: THREE.Line;
-  geo: THREE.BufferGeometry;
-  posAttr: THREE.BufferAttribute;
-  distAttr: THREE.BufferAttribute;
-  idx: number;
+interface CellRunner {
+  active: boolean;
+  worldBay: number;
+  sector: number;
+  colorT: number;
+  energy: number;
+  stepsLeft: number;
+  stepTimer: number;
+  stepInterval: number;
 }
 
+class CorridorCellField {
+  private readonly entries: CellEntry[] = [];
+  private readonly runners: CellRunner[] = [];
+  private rngState = 0x9e3779b9;
+  private prevBeatPhase = -1;
+  private prevKickPulse = 0;
+  private timeSinceTrigger = 0.5;
+  private silenceTimer = 0;
+  private beatCounter = 0;
+  private baseColorT = 0.18;
+
+  public sectors: number;
+  public gridAlpha: Float32Array;
+  public gridColorT: Float32Array;
+  public activeCellCount = 0;
+  public cellLitEvents = 0;
+  public cellRecycleCount = 0;
+  public maxCellAlphaDelta = 0;
+
+  constructor(initialSectors: number) {
+    for (let i = 0; i < MAX_CELL_ENTRIES; i++) {
+      this.entries.push({
+        active: false,
+        worldBay: 0,
+        sector: 0,
+        alpha: 0,
+        targetAlpha: 0,
+        colorT: 0,
+        ageSec: 0,
+        holdSec: 1,
+        fadeInTau: 0.14,
+        fadeOutTau: 0.85,
+      });
+    }
+    for (let i = 0; i < MAX_CELL_RUNNERS; i++) {
+      this.runners.push({
+        active: false,
+        worldBay: 0,
+        sector: 0,
+        colorT: 0,
+        energy: 0,
+        stepsLeft: 0,
+        stepTimer: 0,
+        stepInterval: 0.3,
+      });
+    }
+    this.sectors = initialSectors;
+    this.gridAlpha = new Float32Array(VISIBLE_BAYS * initialSectors);
+    this.gridColorT = new Float32Array(VISIBLE_BAYS * initialSectors);
+  }
+
+  private rand(): number {
+    let x = this.rngState;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    this.rngState = x >>> 0;
+    return this.rngState / 4294967296;
+  }
+
+  public reset(sectors: number, baseBay: number): void {
+    for (let i = 0; i < MAX_CELL_ENTRIES; i++) {
+      this.entries[i].active = false;
+      this.entries[i].alpha = 0;
+      this.entries[i].targetAlpha = 0;
+    }
+    for (let i = 0; i < MAX_CELL_RUNNERS; i++) {
+      this.runners[i].active = false;
+    }
+    if (this.sectors !== sectors) {
+      this.sectors = sectors;
+      this.gridAlpha = new Float32Array(VISIBLE_BAYS * sectors);
+      this.gridColorT = new Float32Array(VISIBLE_BAYS * sectors);
+    } else {
+      this.gridAlpha.fill(0);
+      this.gridColorT.fill(0);
+    }
+    this.rngState = 0x9e3779b9;
+    this.prevBeatPhase = -1;
+    this.prevKickPulse = 0;
+    this.timeSinceTrigger = 0.5;
+    this.silenceTimer = 0;
+    this.beatCounter = 0;
+    this.baseColorT = 0.18;
+    this.activeCellCount = 0;
+    this.cellLitEvents = 0;
+    this.cellRecycleCount = 0;
+    this.maxCellAlphaDelta = 0;
+    this.seedInitial(baseBay, sectors);
+  }
+
+  public seedInitial(baseBay: number, sectors: number): void {
+    const sA = sectors > 4 ? 2 : 1;
+    const sB = sectors > 4 ? 6 : 3;
+    this.spawnCell(baseBay + 3, sA, 0.34, 0.22, 1.8, 0.40, 1.45, sectors, 0.24);
+    this.spawnCell(baseBay + 6, sB, 0.28, 0.64, 2.0, 0.40, 1.45, sectors, 0.18);
+    this.scatter(baseBay, sectors);
+  }
+
+  private countActiveLit(): number {
+    let count = 0;
+    for (let i = 0; i < MAX_CELL_ENTRIES; i++) {
+      const e = this.entries[i];
+      if (e.active && e.targetAlpha > 0.04 && e.ageSec < e.holdSec) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private findEntry(worldBay: number, sector: number): CellEntry | null {
+    for (let i = 0; i < MAX_CELL_ENTRIES; i++) {
+      const e = this.entries[i];
+      if (e.active && e.worldBay === worldBay && e.sector === sector) {
+        return e;
+      }
+    }
+    return null;
+  }
+
+  private spawnCell(
+    worldBay: number,
+    sector: number,
+    targetAlpha: number,
+    colorT: number,
+    holdSec: number,
+    fadeInTau: number,
+    fadeOutTau: number,
+    sectors: number,
+    initialAlpha = 0
+  ): boolean {
+    const clampedSector = ((sector % sectors) + sectors) % sectors;
+    const existing = this.findEntry(worldBay, clampedSector);
+    if (existing) {
+      existing.targetAlpha = Math.max(existing.alpha, targetAlpha);
+      existing.colorT = ((colorT % 1) + 1) % 1;
+      existing.ageSec = 0;
+      existing.holdSec = holdSec;
+      existing.fadeInTau = fadeInTau;
+      existing.fadeOutTau = fadeOutTau;
+      this.cellLitEvents++;
+      return true;
+    }
+
+    const maxLit = sectors === CUBE_SECTORS ? 10 : 18;
+    if (this.countActiveLit() >= maxLit) return false;
+
+    for (let i = 0; i < MAX_CELL_ENTRIES; i++) {
+      const e = this.entries[i];
+      if (!e.active) {
+        e.active = true;
+        e.worldBay = worldBay;
+        e.sector = clampedSector;
+        e.alpha = initialAlpha;
+        e.targetAlpha = targetAlpha;
+        e.colorT = ((colorT % 1) + 1) % 1;
+        e.ageSec = 0;
+        e.holdSec = holdSec;
+        e.fadeInTau = fadeInTau;
+        e.fadeOutTau = fadeOutTau;
+        this.cellLitEvents++;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private launchRunner(
+    worldBay: number,
+    sector: number,
+    colorT: number,
+    energy: number,
+    stepsLeft: number,
+    stepInterval: number
+  ): void {
+    for (let i = 0; i < MAX_CELL_RUNNERS; i++) {
+      const r = this.runners[i];
+      if (!r.active) {
+        r.active = true;
+        r.worldBay = worldBay;
+        r.sector = sector;
+        r.colorT = ((colorT % 1) + 1) % 1;
+        r.energy = energy;
+        r.stepsLeft = stepsLeft;
+        r.stepTimer = stepInterval;
+        r.stepInterval = stepInterval;
+        return;
+      }
+    }
+  }
+
+  public update(
+    dtSec: number,
+    frame: Readonly<MotionFrame>,
+    sNow: number,
+    shape: CorridorShape,
+    rm: boolean
+  ): void {
+    if (dtSec <= 0) return;
+
+    const sectors = shape === 'cube' ? CUBE_SECTORS : CYL_SECTORS;
+    const baseBay = Math.floor(sNow / BAY_SPACING);
+    const isQuiet = !frame.playing || frame.calmIdle >= 0.65 || rm;
+
+    // 1. Smooth exponential ease on every active entry with clamped delta
+    for (let i = 0; i < MAX_CELL_ENTRIES; i++) {
+      const e = this.entries[i];
+      if (!e.active) continue;
+
+      e.ageSec += dtSec;
+      const goal = e.ageSec < e.holdSec ? e.targetAlpha : 0;
+      const tau = e.ageSec < e.holdSec ? e.fadeInTau : e.fadeOutTau;
+      const k = 1 - Math.exp(-dtSec / Math.max(0.01, tau));
+      const rawNext = e.alpha + (goal - e.alpha) * k;
+      let delta = rawNext - e.alpha;
+      if (delta > MAX_ALPHA_STEP_DELTA) delta = MAX_ALPHA_STEP_DELTA;
+      else if (delta < -MAX_ALPHA_STEP_DELTA) delta = -MAX_ALPHA_STEP_DELTA;
+      e.alpha = finiteClamp(e.alpha + delta, 0, 1, 0);
+
+      const absDelta = Math.abs(delta);
+      if (absDelta > this.maxCellAlphaDelta) {
+        this.maxCellAlphaDelta = absDelta;
+      }
+
+      if (e.worldBay < baseBay - 1 || (e.ageSec >= e.holdSec && e.alpha < 0.004)) {
+        e.active = false;
+        e.alpha = 0;
+        e.targetAlpha = 0;
+        this.cellRecycleCount++;
+      }
+    }
+
+    // 2. Step active wave runners into the distance
+    const maxRunnerBay = baseBay + 14;
+    for (let i = 0; i < MAX_CELL_RUNNERS; i++) {
+      const r = this.runners[i];
+      if (!r.active) continue;
+
+      r.stepTimer -= dtSec;
+      if (r.stepTimer <= 0) {
+        r.worldBay += r.energy > 0.55 ? 2 : 1;
+        if (r.worldBay > maxRunnerBay) {
+          r.active = false;
+          continue;
+        }
+        r.colorT = (r.colorT + 0.085) % 1;
+        r.energy *= 0.84;
+        this.spawnCell(
+          r.worldBay,
+          r.sector,
+          r.energy,
+          r.colorT,
+          isQuiet ? 1.55 : 0.85,
+          isQuiet ? 0.42 : 0.14,
+          isQuiet ? 1.5 : 0.85,
+          sectors
+        );
+        r.stepsLeft--;
+        if (r.stepsLeft <= 0 || r.energy < 0.05) {
+          r.active = false;
+        } else {
+          r.stepTimer = r.stepInterval;
+        }
+      }
+    }
+
+    // 3. Beat detection or calm silence/reduced-motion cadence
+    this.timeSinceTrigger += dtSec;
+    this.silenceTimer += dtSec;
+
+    const beatWrap = this.prevBeatPhase > 0.72 && frame.beatPhase < 0.28;
+    const kickEdge =
+      frame.kickPulse > 0.42 && this.prevKickPulse <= 0.42 && frame.beatConfidence < 0.45;
+    const beatTriggered = (beatWrap || kickEdge) && this.timeSinceTrigger >= 0.34;
+
+    this.prevBeatPhase = frame.beatPhase;
+    this.prevKickPulse = frame.kickPulse;
+
+    if (!isQuiet) {
+      if (beatTriggered) {
+        this.timeSinceTrigger = 0;
+        this.silenceTimer = 0;
+        this.beatCounter++;
+
+        let count = 0;
+        let alphaBase = 0.56;
+        let alphaSpan = 0.10;
+        let holdSec = 0.95;
+
+        if (frame.breakdownMix > 0.5) {
+          if (this.beatCounter % 2 === 0) {
+            count = 1;
+            alphaBase = 0.36;
+            alphaSpan = 0;
+            holdSec = 1.35;
+          }
+        } else if (frame.dropMix > 0.5) {
+          count =
+            shape === 'cube'
+              ? 2 + (this.rand() < 0.5 ? 0 : 1)
+              : 3 + (this.rand() < 0.5 ? 0 : 1);
+          alphaBase = 0.76;
+          alphaSpan = 0.08;
+          holdSec = 0.90;
+        } else if (frame.buildMix > 0.5) {
+          count = shape === 'cube' ? 2 : 3;
+          alphaBase = 0.66;
+          alphaSpan = 0.10;
+          holdSec = 0.85;
+        } else {
+          count =
+            shape === 'cube'
+              ? 1 + (this.rand() < 0.5 ? 0 : 1)
+              : 2;
+          alphaBase = 0.56;
+          alphaSpan = 0.10;
+          holdSec = 0.95;
+        }
+
+        let firstBay = -1;
+        let firstSector = -1;
+        let firstColorT = this.baseColorT;
+        let firstAlpha = alphaBase;
+
+        for (let c = 0; c < count; c++) {
+          const bayOffset = 2 + Math.floor(this.rand() * 4); // baseBay + 2 .. baseBay + 5
+          const bay = baseBay + bayOffset;
+          const sector = Math.floor(this.rand() * sectors);
+          const alphaTarget = alphaBase + (alphaSpan > 0 ? this.rand() * alphaSpan : 0);
+          const colorT = (this.baseColorT + c * 0.09) % 1;
+
+          const spawned = this.spawnCell(
+            bay,
+            sector,
+            alphaTarget,
+            colorT,
+            holdSec,
+            0.14,
+            0.85,
+            sectors
+          );
+          if (spawned && firstBay < 0) {
+            firstBay = bay;
+            firstSector = sector;
+            firstColorT = colorT;
+            firstAlpha = alphaTarget;
+          }
+        }
+
+        if (firstBay >= 0) {
+          const stepInterval = finiteClamp(
+            (60 / Math.max(60, frame.bpm)) * 0.5,
+            0.22,
+            0.38,
+            0.25
+          );
+          const stepsLeft = this.rand() < 0.5 ? 5 : 6;
+          this.launchRunner(firstBay, firstSector, firstColorT, firstAlpha, stepsLeft, stepInterval);
+        }
+
+        this.baseColorT = (this.baseColorT + 0.06 + this.rand() * 0.05) % 1;
+      }
+    } else if (this.silenceTimer >= 2.4) {
+      this.silenceTimer = 0;
+      const bay = baseBay + 3 + Math.floor(this.rand() * 4); // baseBay + 3 .. baseBay + 6
+      const sector = Math.floor(this.rand() * sectors);
+      const colorT = this.baseColorT;
+      if (this.spawnCell(bay, sector, 0.30, colorT, 1.6, 0.40, 1.45, sectors)) {
+        this.launchRunner(bay, sector, colorT, 0.30, 3, 0.55);
+      }
+      this.baseColorT = (this.baseColorT + 0.07) % 1;
+    }
+  }
+
+  public scatter(baseBay: number, sectors: number): void {
+    this.gridAlpha.fill(0);
+    this.gridColorT.fill(0);
+
+    for (let i = 0; i < MAX_CELL_ENTRIES; i++) {
+      const e = this.entries[i];
+      if (!e.active) continue;
+      const relBay = e.worldBay - baseBay;
+      if (relBay < 0 || relBay >= VISIBLE_BAYS) continue;
+      if (e.sector < 0 || e.sector >= sectors) continue;
+      const idx = relBay * sectors + e.sector;
+      if (e.alpha > this.gridAlpha[idx]) {
+        this.gridAlpha[idx] = e.alpha;
+        this.gridColorT[idx] = e.colorT;
+      }
+    }
+
+    let count = 0;
+    const total = VISIBLE_BAYS * sectors;
+    for (let i = 0; i < total; i++) {
+      if (this.gridAlpha[i] > 0.04) count++;
+    }
+    this.activeCellCount = count;
+  }
+}
+
+/* ==========================================================================
+   Procedural Wireframe + Batched Cell Rig
+   ========================================================================== */
 interface CorridorRig {
   shape: CorridorShape;
+  sectors: number;
+  totalCellsCount: number;
   group: THREE.Group;
   disposables: {
     geometries: THREE.BufferGeometry[];
     materials: THREE.Material[];
   };
   primaryLineMat: THREE.LineBasicMaterial;
-  dashedLineMat: THREE.LineDashedMaterial;
-  shaderMaterials: THREE.ShaderMaterial[];
-  voidGlowMesh: THREE.Mesh;
-  baysGeo: THREE.BufferGeometry;
-  solidRailsGeo: THREE.BufferGeometry;
-  dashedRails: DashedRailEntry[];
-  panels: PanelUnit[];
-  barrelGeo?: THREE.BufferGeometry;
-  panelRecycleCount: number;
-  spillRecycleCount: number;
+  cellMat: THREE.ShaderMaterial;
+  bayRecycleCount: number;
   bayMinD: number;
   bayMaxD: number;
-  panelMinD: number;
-  panelMaxD: number;
-  updateGeometry: (sNow: number, path: CorridorPath, bankRad: number) => void;
+  updateGeometry: (
+    sNow: number,
+    path: CorridorPath,
+    gridAlpha: Float32Array,
+    gridColorT: Float32Array
+  ) => void;
 }
 
-function createColorUniforms(tokens: PaletteModeTokens) {
+function createCellUniforms(tokens: PaletteModeTokens, isLight: boolean) {
   return {
     u_s0: { value: hexToSrgbVec3(tokens.stops[0], new THREE.Vector3()) },
     u_s1: { value: hexToSrgbVec3(tokens.stops[1], new THREE.Vector3()) },
     u_s2: { value: hexToSrgbVec3(tokens.stops[2], new THREE.Vector3()) },
     u_s3: { value: hexToSrgbVec3(tokens.stops[3], new THREE.Vector3()) },
-    u_ink: { value: hexToSrgbVec3(tokens.ink, new THREE.Vector3()) },
     u_fogColor: { value: hexToSrgbVec3(tokens.bg, new THREE.Vector3()) },
     u_fogDensity: { value: FOG_DENSITY },
-    u_time: { value: 0 },
-    u_scrollS: { value: 0 },
-    u_tunnelDepth: { value: RAIL_SPAN },
-    u_mid: { value: 0.25 },
-    u_kick: { value: 0 },
-    u_onset: { value: 0 },
-    u_energy: { value: 0.3 },
-    u_air: { value: 0.1 },
-    u_breakMix: { value: 0 },
-    u_buildMix: { value: 0 },
-    u_dropMix: { value: 0 },
-    u_lumBoost: { value: 0 },
-    u_tension: { value: 0 },
-    u_isLight: { value: 0 },
+    u_isLight: { value: isLight ? 1 : 0 },
   };
 }
 
-function buildIndexedGrid(segZ: number, segV: number): THREE.BufferGeometry {
+function buildBatchedCellsGeometry(
+  totalCells: number,
+  zSegs: number,
+  vSegs: number
+): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
-  const vertCount = (segZ + 1) * (segV + 1);
-  const positions = new Float32Array(vertCount * 3);
-  const uvs = new Float32Array(vertCount * 2);
+  const vertsPerCell = (zSegs + 1) * (vSegs + 1);
+  const totalVerts = totalCells * vertsPerCell;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const aAlpha = new Float32Array(totalVerts);
+  const aColorT = new Float32Array(totalVerts);
+  const indices = new Uint16Array(totalCells * zSegs * vSegs * 6);
 
   let uvPtr = 0;
-  for (let iz = 0; iz <= segZ; iz++) {
-    const u = iz / segZ;
-    for (let iv = 0; iv <= segV; iv++) {
-      const v = iv / segV;
-      uvs[uvPtr++] = u;
-      uvs[uvPtr++] = v;
-    }
-  }
+  let idxPtr = 0;
+  const stride = vSegs + 1;
 
-  const indices: number[] = [];
-  const stride = segV + 1;
-  for (let iz = 0; iz < segZ; iz++) {
-    for (let iv = 0; iv < segV; iv++) {
-      const a = iz * stride + iv;
-      const b = a + 1;
-      const c = a + stride;
-      const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+  for (let c = 0; c < totalCells; c++) {
+    const baseVert = c * vertsPerCell;
+    for (let iz = 0; iz <= zSegs; iz++) {
+      const u = iz / zSegs;
+      for (let iv = 0; iv <= vSegs; iv++) {
+        const v = iv / vSegs;
+        uvs[uvPtr++] = u;
+        uvs[uvPtr++] = v;
+      }
+    }
+    for (let iz = 0; iz < zSegs; iz++) {
+      for (let iv = 0; iv < vSegs; iv++) {
+        const a = baseVert + iz * stride + iv;
+        const b = a + 1;
+        const d0 = a + stride;
+        const d1 = d0 + 1;
+        indices[idxPtr++] = a;
+        indices[idxPtr++] = d0;
+        indices[idxPtr++] = b;
+        indices[idxPtr++] = b;
+        indices[idxPtr++] = d0;
+        indices[idxPtr++] = d1;
+      }
     }
   }
 
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
+  geo.setAttribute('aAlpha', new THREE.BufferAttribute(aAlpha, 1));
+  geo.setAttribute('aColorT', new THREE.BufferAttribute(aColorT, 1));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
   return geo;
 }
-
-function buildFloorGrid(segZ: number, segX: number): THREE.BufferGeometry {
-  const geo = new THREE.BufferGeometry();
-  const vertCount = (segZ + 1) * (segX + 1);
-  const positions = new Float32Array(vertCount * 3);
-  const uvs = new Float32Array(vertCount * 2);
-
-  let uvPtr = 0;
-  for (let iz = 0; iz <= segZ; iz++) {
-    const v = iz / segZ;
-    for (let ix = 0; ix <= segX; ix++) {
-      const u = ix / segX;
-      uvs[uvPtr++] = u;
-      uvs[uvPtr++] = v;
-    }
-  }
-
-  const indices: number[] = [];
-  const stride = segX + 1;
-  for (let iz = 0; iz < segZ; iz++) {
-    for (let ix = 0; ix < segX; ix++) {
-      const a = iz * stride + ix;
-      const b = a + 1;
-      const c = a + stride;
-      const d = c + 1;
-      indices.push(a, b, c, b, d, c);
-    }
-  }
-
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  return geo;
-}
-
-const PANEL_DEFS: readonly {
-  side: -1 | 1;
-  sStart: number;
-  length: number;
-  padFrac: number;
-  phase: number;
-  angleStartDeg: number;
-  angleEndDeg: number;
-}[] = [
-  { side: -1, sStart: 6, length: 13.5, padFrac: 0.16, phase: 0.0, angleStartDeg: 152, angleEndDeg: 208 },
-  { side: -1, sStart: 34, length: 12.5, padFrac: 0.19, phase: 1.7, angleStartDeg: 158, angleEndDeg: 202 },
-  { side: -1, sStart: 61, length: 14.0, padFrac: 0.17, phase: 3.4, angleStartDeg: 154, angleEndDeg: 206 },
-  { side: 1, sStart: 18, length: 14.0, padFrac: 0.16, phase: 2.6, angleStartDeg: -28, angleEndDeg: 28 },
-  { side: 1, sStart: 46, length: 12.0, padFrac: 0.19, phase: 4.3, angleStartDeg: -22, angleEndDeg: 22 },
-  { side: 1, sStart: 72, length: 13.5, padFrac: 0.17, phase: 5.9, angleStartDeg: -26, angleEndDeg: 26 },
-];
 
 function createCorridorRig(
   shape: CorridorShape,
@@ -629,7 +764,6 @@ function createCorridorRig(
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
-  const shaderMaterials: THREE.ShaderMaterial[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -639,132 +773,62 @@ function createCorridorRig(
     materials.push(m);
     return m;
   };
-  const trackShader = (m: THREE.ShaderMaterial): THREE.ShaderMaterial => {
-    materials.push(m);
-    shaderMaterials.push(m);
-    return m;
-  };
 
   const primaryLineMat = trackMat(
     new THREE.LineBasicMaterial({
       color: new THREE.Color(tokens.ink),
       transparent: true,
-      opacity: 0.24,
+      opacity: isLight ? 0.24 : 0.26,
       depthWrite: false,
     })
   );
 
-  const dashedLineMat = trackMat(
-    new THREE.LineDashedMaterial({
-      color: new THREE.Color(tokens.ink),
-      transparent: true,
-      opacity: 0.11,
-      dashSize: DASH_SIZE,
-      gapSize: GAP_SIZE,
-      depthWrite: false,
-    })
-  );
-
-  const makePanelMat = (phase: number, wallSide: -1 | 1) => {
-    const u = createColorUniforms(tokens);
-    u.u_isLight.value = isLight ? 1 : 0;
-    return trackShader(
-      new THREE.ShaderMaterial({
-        vertexShader: PANEL_VERT,
-        fragmentShader: PANEL_FRAG,
-        uniforms: {
-          ...u,
-          u_phase: { value: phase },
-          u_wallSide: { value: wallSide },
-        },
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        fog: false,
-      })
-    );
-  };
-
-  const makeSpillMat = (phase: number, invertX: number) => {
-    const u = createColorUniforms(tokens);
-    u.u_isLight.value = isLight ? 1 : 0;
-    return trackShader(
-      new THREE.ShaderMaterial({
-        vertexShader: PANEL_VERT,
-        fragmentShader: SPILL_FRAG,
-        uniforms: {
-          ...u,
-          u_phase: { value: phase },
-          u_invertX: { value: invertX },
-        },
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        fog: false,
-      })
-    );
-  };
-
-  // Single edgeless radial vanishing-point atmospheric void glow (NO end wall!)
-  const glowUniforms = createColorUniforms(tokens);
-  glowUniforms.u_isLight.value = isLight ? 1 : 0;
-  const glowMat = trackShader(
+  const cellMat = trackMat(
     new THREE.ShaderMaterial({
-      vertexShader: PANEL_VERT,
-      fragmentShader: VOID_GLOW_FRAG,
-      uniforms: glowUniforms,
+      vertexShader: CELL_VERT,
+      fragmentShader: CELL_FRAG,
+      uniforms: createCellUniforms(tokens, isLight),
       transparent: true,
       depthWrite: false,
-      depthTest: true,
+      side: THREE.DoubleSide,
       fog: false,
     })
   );
-  const voidGlowGeo = trackGeo(new THREE.PlaneGeometry(28, 28));
-  const voidGlowMesh = new THREE.Mesh(voidGlowGeo, glowMat);
-  voidGlowMesh.renderOrder = 1;
-  voidGlowMesh.frustumCulled = false;
-  group.add(voidGlowMesh);
 
-  const panels: PanelUnit[] = [];
-  const dashedRails: DashedRailEntry[] = [];
   const smp = createCorridorSample();
+  const sliceSamples: CorridorSample[] = [];
+  for (let iz = 0; iz <= CELL_Z_SEGS; iz++) {
+    sliceSamples.push(createCorridorSample());
+  }
 
   const rigState = {
-    panelRecycleCount: 0,
-    spillRecycleCount: 0,
+    prevBaseBay: NaN,
+    bayRecycleCount: 0,
     bayMinD: 0,
     bayMaxD: TUNNEL_DEPTH,
-    panelMinD: 0,
-    panelMaxD: TUNNEL_DEPTH,
   };
 
-  const recyclePanelsIfNeeded = (sNow: number) => {
-    let pMin = Infinity;
-    let pMax = -Infinity;
-    for (let i = 0; i < panels.length; i++) {
-      const pu = panels[i];
-      if (pu.sStart + pu.length < sNow - PANEL_RECYCLE_MARGIN) {
-        pu.sStart += PANEL_CYCLE;
-        pu.recycleCount++;
-        pu.phase = hashUint(pu.id * 97 + pu.recycleCount, PHASE_HASH_SEED) * Math.PI * 2;
-        pu.wallMat.uniforms.u_phase.value = pu.phase;
-        pu.spillMat.uniforms.u_phase.value = pu.phase;
-        rigState.panelRecycleCount++;
-        rigState.spillRecycleCount++;
-      }
-      const dStart = pu.sStart - sNow;
-      const dEnd = dStart + pu.length;
-      if (dStart < pMin) pMin = dStart;
-      if (dEnd > pMax) pMax = dEnd;
+  const trackBayRecycle = (baseBay: number) => {
+    if (Number.isNaN(rigState.prevBaseBay)) {
+      rigState.prevBaseBay = baseBay;
+      return;
     }
-    rigState.panelMinD = pMin;
-    rigState.panelMaxD = pMax;
+    if (baseBay > rigState.prevBaseBay) {
+      rigState.bayRecycleCount += baseBay - rigState.prevBaseBay;
+      rigState.prevBaseBay = baseBay;
+    } else if (baseBay < rigState.prevBaseBay) {
+      rigState.prevBaseBay = baseBay;
+    }
   };
 
   if (shape === 'cube') {
     /* ------------------------------------------------------------------------
-       Mode A: Rectangular Endless Corridor
+       Mode A: Rectangular Wireframe Corridor (17 bays + 4 solid rails + 64 cells)
        ------------------------------------------------------------------------ */
+    const sectors = CUBE_SECTORS;
+    const totalCellsCount = VISIBLE_BAYS * sectors;
+    const vertsPerCell = (CELL_Z_SEGS + 1) * (CELL_CUBE_V_SEGS + 1);
+
     const baysGeo = trackGeo(new THREE.BufferGeometry());
     baysGeo.setAttribute(
       'position',
@@ -785,74 +849,40 @@ function createCorridorRig(
     solidRailsLines.renderOrder = 5;
     group.add(solidRailsLines);
 
-    for (let i = 0; i < 4; i++) {
-      const geo = trackGeo(new THREE.BufferGeometry());
-      const posAttr = new THREE.BufferAttribute(new Float32Array((RAIL_SEGMENTS + 1) * 3), 3);
-      const distAttr = new THREE.BufferAttribute(new Float32Array(RAIL_SEGMENTS + 1), 1);
-      geo.setAttribute('position', posAttr);
-      geo.setAttribute('lineDistance', distAttr);
-      const line = new THREE.Line(geo, dashedLineMat);
-      line.frustumCulled = false;
-      line.renderOrder = 5;
-      dashedRails.push({ line, geo, posAttr, distAttr, idx: i });
-      group.add(line);
-    }
+    const cellsGeo = trackGeo(
+      buildBatchedCellsGeometry(totalCellsCount, CELL_Z_SEGS, CELL_CUBE_V_SEGS)
+    );
+    const cellsMesh = new THREE.Mesh(cellsGeo, cellMat);
+    cellsMesh.frustumCulled = false;
+    cellsMesh.renderOrder = 3;
+    group.add(cellsMesh);
 
-    const spillWidth = CUBE_W * 0.28;
-    for (let i = 0; i < PANEL_DEFS.length; i++) {
-      const def = PANEL_DEFS[i];
-      const wallGeo = trackGeo(buildIndexedGrid(14, 1));
-      const wallMat = makePanelMat(def.phase, def.side);
-      const wallMesh = new THREE.Mesh(wallGeo, wallMat);
-      wallMesh.frustumCulled = false;
-      wallMesh.renderOrder = 4;
-      group.add(wallMesh);
-
-      const spillGeo = trackGeo(buildFloorGrid(14, 4));
-      const spillMat = makeSpillMat(def.phase, def.side === -1 ? 0.0 : 1.0);
-      const spillMesh = new THREE.Mesh(spillGeo, spillMat);
-      spillMesh.frustumCulled = false;
-      spillMesh.renderOrder = 3;
-      group.add(spillMesh);
-
-      panels.push({
-        id: i,
-        side: def.side,
-        sStart: def.sStart,
-        length: def.length,
-        recycleCount: 0,
-        phase: def.phase,
-        padFrac: def.padFrac,
-        angleStart: def.angleStartDeg * DEG2RAD,
-        angleEnd: def.angleEndDeg * DEG2RAD,
-        wallGeo,
-        wallMat,
-        spillGeo,
-        spillMat,
-        wallSegZ: 14,
-        wallSegV: 1,
-        spillSegZ: 14,
-        spillSegV: 4,
-        spillWidth,
-      });
-    }
-
-    const corners: [number, number][] = [
+    const corners: readonly [number, number][] = [
       [-CUBE_HW, CUBE_HH],
       [CUBE_HW, CUBE_HH],
       [CUBE_HW, -CUBE_HH],
       [-CUBE_HW, -CUBE_HH],
     ];
-    const midAxes: [number, number][] = [
-      [0, CUBE_HH],
-      [0, -CUBE_HH],
-      [-CUBE_HW, 0],
-      [CUBE_HW, 0],
+    // 0: top TL->TR, 1: right TR->BR, 2: bottom BR->BL, 3: left BL->TL
+    const inHW = CUBE_HW * CELL_INSET;
+    const inHH = CUBE_HH * CELL_INSET;
+    const sectorEnds: readonly [number, number, number, number][] = [
+      [-inHW, inHH, inHW, inHH],
+      [inHW, inHH, inHW, -inHH],
+      [inHW, -inHH, -inHW, -inHH],
+      [-inHW, -inHH, -inHW, inHH],
     ];
 
-    const updateGeometry = (sNow: number, path: CorridorPath, bankRad: number) => {
-      // 1. World-anchored rectangular bay frames moving toward camera at sNow
+    const updateGeometry = (
+      sNow: number,
+      path: CorridorPath,
+      gridAlpha: Float32Array,
+      gridColorT: Float32Array
+    ) => {
       const baseBay = Math.floor(sNow / BAY_SPACING);
+      trackBayRecycle(baseBay);
+
+      // 1. 17 rectangular bay rings
       const bayAttr = baysGeo.getAttribute('position') as THREE.BufferAttribute;
       const bp = bayAttr.array as Float32Array;
       let ptr = 0;
@@ -860,8 +890,7 @@ function createCorridorRig(
       let bMax = -Infinity;
 
       for (let i = 0; i < BAY_COUNT; i++) {
-        const sBay = (baseBay + i) * BAY_SPACING;
-        const d = sBay - sNow;
+        const d = (baseBay + i) * BAY_SPACING - sNow;
         if (d < bMin) bMin = d;
         if (d > bMax) bMax = d;
         path.sampleFrame(d, smp);
@@ -873,22 +902,17 @@ function createCorridorRig(
         const uyh = smp.uy * CUBE_HH;
         const uzh = smp.uz * CUBE_HH;
 
-        // 4 corners: TL, TR, BR, BL
         const tlx = smp.px - rxw + uxh, tly = smp.py - ryw + uyh, tlz = smp.pz - rzw + uzh;
         const trx = smp.px + rxw + uxh, try_ = smp.py + ryw + uyh, trz = smp.pz + rzw + uzh;
         const brx = smp.px + rxw - uxh, bry = smp.py + ryw - uyh, brz = smp.pz + rzw - uzh;
         const blx = smp.px - rxw - uxh, bly = smp.py - ryw - uyh, blz = smp.pz - rzw - uzh;
 
-        // Top
         bp[ptr++] = tlx; bp[ptr++] = tly; bp[ptr++] = tlz;
         bp[ptr++] = trx; bp[ptr++] = try_; bp[ptr++] = trz;
-        // Right
         bp[ptr++] = trx; bp[ptr++] = try_; bp[ptr++] = trz;
         bp[ptr++] = brx; bp[ptr++] = bry; bp[ptr++] = brz;
-        // Bottom
         bp[ptr++] = brx; bp[ptr++] = bry; bp[ptr++] = brz;
         bp[ptr++] = blx; bp[ptr++] = bly; bp[ptr++] = blz;
-        // Left
         bp[ptr++] = blx; bp[ptr++] = bly; bp[ptr++] = blz;
         bp[ptr++] = tlx; bp[ptr++] = tly; bp[ptr++] = tlz;
       }
@@ -896,7 +920,7 @@ function createCorridorRig(
       rigState.bayMinD = bMin;
       rigState.bayMaxD = bMax;
 
-      // 2. Solid corner rails curving smoothly along spine
+      // 2. 4 solid corner rails
       const solidAttr = solidRailsGeo.getAttribute('position') as THREE.BufferAttribute;
       const sp = solidAttr.array as Float32Array;
       ptr = 0;
@@ -919,122 +943,65 @@ function createCorridorRig(
       }
       solidAttr.needsUpdate = true;
 
-      // 3. Dashed mid-axis rails locked to world distance sNow
-      const dashPhase = ((sNow % DASH_PERIOD) + DASH_PERIOD) % DASH_PERIOD;
-      for (let i = 0; i < dashedRails.length; i++) {
-        const dr = dashedRails[i];
-        const ox = midAxes[dr.idx][0];
-        const oy = midAxes[dr.idx][1];
-        const p = dr.posAttr.array as Float32Array;
-        const dist = dr.distAttr.array as Float32Array;
-        let dp = 0;
-        let cumDist = dashPhase;
-        let prevX = 0;
-        let prevY = 0;
-        let prevZ = 0;
-        for (let s = 0; s <= RAIL_SEGMENTS; s++) {
-          const d = RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN;
-          path.sampleFrame(d, smp);
-          const x = smp.px + smp.rx * ox + smp.ux * oy;
-          const y = smp.py + smp.ry * ox + smp.uy * oy;
-          const z = smp.pz + smp.rz * ox + smp.uz * oy;
-          p[dp++] = x;
-          p[dp++] = y;
-          p[dp++] = z;
-          if (s > 0) {
-            const dx = x - prevX;
-            const dy = y - prevY;
-            const dz = z - prevZ;
-            cumDist += Math.sqrt(dx * dx + dy * dy + dz * dz);
-          }
-          dist[s] = cumDist;
-          prevX = x;
-          prevY = y;
-          prevZ = z;
+      // 3. Single-draw-call batched cell quads (curved along spine via CELL_Z_SEGS = 4)
+      const cellPosAttr = cellsGeo.getAttribute('position') as THREE.BufferAttribute;
+      const cellAlphaAttr = cellsGeo.getAttribute('aAlpha') as THREE.BufferAttribute;
+      const cellColorTAttr = cellsGeo.getAttribute('aColorT') as THREE.BufferAttribute;
+      const cp = cellPosAttr.array as Float32Array;
+      const ca = cellAlphaAttr.array as Float32Array;
+      const cc = cellColorTAttr.array as Float32Array;
+
+      for (let bi = 0; bi < VISIBLE_BAYS; bi++) {
+        const dBay = (baseBay + bi) * BAY_SPACING - sNow;
+        for (let iz = 0; iz <= CELL_Z_SEGS; iz++) {
+          path.sampleFrame(dBay + (iz / CELL_Z_SEGS) * BAY_SPACING, sliceSamples[iz]);
         }
-        dr.posAttr.needsUpdate = true;
-        dr.distAttr.needsUpdate = true;
-      }
 
-      // 4. Recycling wall panels & paired floor spills (locked 1-to-1)
-      recyclePanelsIfNeeded(sNow);
-      const yFloor = -CUBE_HH + 0.015;
-      const wallInset = 0.04;
-      for (let i = 0; i < panels.length; i++) {
-        const pu = panels[i];
-        const dBase = pu.sStart - sNow;
+        for (let sec = 0; sec < sectors; sec++) {
+          const cellIdx = bi * sectors + sec;
+          const alphaVal = gridAlpha[cellIdx] ?? 0;
+          const colorVal = gridColorT[cellIdx] ?? 0;
+          const e = sectorEnds[sec];
+          const x0 = e[0];
+          const y0 = e[1];
+          const x1 = e[2];
+          const y1 = e[3];
 
-        // Wall slab
-        const wAttr = pu.wallGeo.getAttribute('position') as THREE.BufferAttribute;
-        const wp = wAttr.array as Float32Array;
-        let wPtr = 0;
-        const pad = CUBE_H * pu.padFrac;
-        const yBot = -CUBE_HH + pad;
-        const yTop = CUBE_HH - pad;
-        const ox = pu.side * (CUBE_HW - 0.045);
-        for (let iz = 0; iz <= pu.wallSegZ; iz++) {
-          const d = dBase + (iz / pu.wallSegZ) * pu.length;
-          path.sampleFrame(d, smp);
-          const bx = smp.px + smp.rx * ox;
-          const by = smp.py + smp.ry * ox;
-          const bz = smp.pz + smp.rz * ox;
-          wp[wPtr++] = bx + smp.ux * yBot;
-          wp[wPtr++] = by + smp.uy * yBot;
-          wp[wPtr++] = bz + smp.uz * yBot;
-          wp[wPtr++] = bx + smp.ux * yTop;
-          wp[wPtr++] = by + smp.uy * yTop;
-          wp[wPtr++] = bz + smp.uz * yTop;
-        }
-        wAttr.needsUpdate = true;
+          let vBase = cellIdx * vertsPerCell;
+          let pPtr = vBase * 3;
+          for (let iz = 0; iz <= CELL_Z_SEGS; iz++) {
+            const fs = sliceSamples[iz];
+            cp[pPtr++] = fs.px + fs.rx * x0 + fs.ux * y0;
+            cp[pPtr++] = fs.py + fs.ry * x0 + fs.uy * y0;
+            cp[pPtr++] = fs.pz + fs.rz * x0 + fs.uz * y0;
+            ca[vBase] = alphaVal;
+            cc[vBase] = colorVal;
+            vBase++;
 
-        // Paired floor spill
-        const sAttr = pu.spillGeo.getAttribute('position') as THREE.BufferAttribute;
-        const spArr = sAttr.array as Float32Array;
-        let sPtr = 0;
-        const w = pu.spillWidth;
-        const xLocalStart = pu.side === -1 ? -CUBE_HW + wallInset : CUBE_HW - wallInset - w;
-        for (let iz = 0; iz <= pu.spillSegZ; iz++) {
-          const d = dBase + (iz / pu.spillSegZ) * pu.length;
-          path.sampleFrame(d, smp);
-          const fyX = smp.px + smp.ux * yFloor;
-          const fyY = smp.py + smp.uy * yFloor;
-          const fyZ = smp.pz + smp.uz * yFloor;
-          for (let ix = 0; ix <= pu.spillSegV; ix++) {
-            const lx = xLocalStart + w * (ix / pu.spillSegV);
-            spArr[sPtr++] = fyX + smp.rx * lx;
-            spArr[sPtr++] = fyY + smp.ry * lx;
-            spArr[sPtr++] = fyZ + smp.rz * lx;
+            cp[pPtr++] = fs.px + fs.rx * x1 + fs.ux * y1;
+            cp[pPtr++] = fs.py + fs.ry * x1 + fs.uy * y1;
+            cp[pPtr++] = fs.pz + fs.rz * x1 + fs.uz * y1;
+            ca[vBase] = alphaVal;
+            cc[vBase] = colorVal;
+            vBase++;
           }
         }
-        sAttr.needsUpdate = true;
       }
-
-      // 5. Edgeless atmospheric radial glow positioned at vanishing point
-      path.sampleFrame(VANISH_DEPTH, smp);
-      voidGlowMesh.position.set(smp.px, smp.py, smp.pz);
-      voidGlowMesh.rotation.set(0, 0, bankRad);
+      cellPosAttr.needsUpdate = true;
+      cellAlphaAttr.needsUpdate = true;
+      cellColorTAttr.needsUpdate = true;
     };
-
-    const initPath = new CorridorPath();
-    updateGeometry(0, initPath, 0);
 
     return {
       shape,
+      sectors,
+      totalCellsCount,
       group,
       disposables: { geometries, materials },
       primaryLineMat,
-      dashedLineMat,
-      shaderMaterials,
-      voidGlowMesh,
-      baysGeo,
-      solidRailsGeo,
-      dashedRails,
-      panels,
-      get panelRecycleCount() {
-        return rigState.panelRecycleCount;
-      },
-      get spillRecycleCount() {
-        return rigState.spillRecycleCount;
+      cellMat,
+      get bayRecycleCount() {
+        return rigState.bayRecycleCount;
       },
       get bayMinD() {
         return rigState.bayMinD;
@@ -1042,19 +1009,17 @@ function createCorridorRig(
       get bayMaxD() {
         return rigState.bayMaxD;
       },
-      get panelMinD() {
-        return rigState.panelMinD;
-      },
-      get panelMaxD() {
-        return rigState.panelMaxD;
-      },
       updateGeometry,
     };
   }
 
   /* --------------------------------------------------------------------------
-     Mode B: Elliptical 3D Cylindrical Endless Bore
+     Mode B: Elliptical Wireframe Cylinder (17 rings + 8 solid rails + 128 cells)
      -------------------------------------------------------------------------- */
+  const sectors = CYL_SECTORS;
+  const totalCellsCount = VISIBLE_BAYS * sectors;
+  const vertsPerCell = (CELL_Z_SEGS + 1) * (CELL_CYL_V_SEGS + 1);
+
   const baysGeo = trackGeo(new THREE.BufferGeometry());
   baysGeo.setAttribute(
     'position',
@@ -1068,68 +1033,20 @@ function createCorridorRig(
   const solidRailsGeo = trackGeo(new THREE.BufferGeometry());
   solidRailsGeo.setAttribute(
     'position',
-    new THREE.BufferAttribute(new Float32Array(8 * RAIL_SEGMENTS * 2 * 3), 3)
+    new THREE.BufferAttribute(new Float32Array(CYL_SECTORS * RAIL_SEGMENTS * 2 * 3), 3)
   );
   const solidRailsLines = new THREE.LineSegments(solidRailsGeo, primaryLineMat);
   solidRailsLines.frustumCulled = false;
   solidRailsLines.renderOrder = 5;
   group.add(solidRailsLines);
 
-  for (let i = 0; i < 8; i++) {
-    const geo = trackGeo(new THREE.BufferGeometry());
-    const posAttr = new THREE.BufferAttribute(new Float32Array((RAIL_SEGMENTS + 1) * 3), 3);
-    const distAttr = new THREE.BufferAttribute(new Float32Array(RAIL_SEGMENTS + 1), 1);
-    geo.setAttribute('position', posAttr);
-    geo.setAttribute('lineDistance', distAttr);
-    const line = new THREE.Line(geo, dashedLineMat);
-    line.frustumCulled = false;
-    line.renderOrder = 5;
-    dashedRails.push({ line, geo, posAttr, distAttr, idx: i * 2 + 1 });
-    group.add(line);
-  }
-
-  // Translucent 3D curved interior barrel mesh (48 radial × 36 longitudinal)
-  const BARREL_RAD_SEGS = 48;
-  const BARREL_Z_SEGS = 36;
-  const barrelGeo = trackGeo(buildIndexedGrid(BARREL_RAD_SEGS, BARREL_Z_SEGS));
-  const barrelNormals = new Float32Array((BARREL_RAD_SEGS + 1) * (BARREL_Z_SEGS + 1) * 3);
-  barrelGeo.setAttribute('normal', new THREE.BufferAttribute(barrelNormals, 3));
-
-  // Precompute local unit inward elliptical normals & cross-section offsets once
-  const barrelCos = new Float32Array(BARREL_RAD_SEGS + 1);
-  const barrelSin = new Float32Array(BARREL_RAD_SEGS + 1);
-  const barrelLnx = new Float32Array(BARREL_RAD_SEGS + 1);
-  const barrelLny = new Float32Array(BARREL_RAD_SEGS + 1);
-  for (let ir = 0; ir <= BARREL_RAD_SEGS; ir++) {
-    const angle = (ir / BARREL_RAD_SEGS) * Math.PI * 2;
-    const ca = Math.cos(angle);
-    const sa = Math.sin(angle);
-    barrelCos[ir] = ca * CYL_RX;
-    barrelSin[ir] = -sa * CYL_RY;
-    const rnx = -ca / CYL_RX;
-    const rny = sa / CYL_RY;
-    const invLen = 1 / Math.sqrt(rnx * rnx + rny * rny);
-    barrelLnx[ir] = rnx * invLen;
-    barrelLny[ir] = rny * invLen;
-  }
-
-  const barrelUniforms = createColorUniforms(tokens);
-  barrelUniforms.u_isLight.value = isLight ? 1 : 0;
-  const barrelMat = trackShader(
-    new THREE.ShaderMaterial({
-      vertexShader: BARREL_VERT,
-      fragmentShader: BARREL_FRAG,
-      uniforms: barrelUniforms,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      fog: false,
-    })
+  const cellsGeo = trackGeo(
+    buildBatchedCellsGeometry(totalCellsCount, CELL_Z_SEGS, CELL_CYL_V_SEGS)
   );
-  const barrelMesh = new THREE.Mesh(barrelGeo, barrelMat);
-  barrelMesh.frustumCulled = false;
-  barrelMesh.renderOrder = 2;
-  group.add(barrelMesh);
+  const cellsMesh = new THREE.Mesh(cellsGeo, cellMat);
+  cellsMesh.frustumCulled = false;
+  cellsMesh.renderOrder = 3;
+  group.add(cellsMesh);
 
   // Precompute elliptical ring trig once
   const ringOx = new Float32Array(CYL_RING_SEGMENTS);
@@ -1140,51 +1057,37 @@ function createCorridorRig(
     ringOy[s] = -Math.sin(a) * CYL_RY;
   }
 
-  // 6 recycling curved arc wall panels paired 1-to-1 with 6 lower-barrel floor bounce ribbons
-  for (let i = 0; i < PANEL_DEFS.length; i++) {
-    const def = PANEL_DEFS[i];
-    const wallGeo = trackGeo(buildIndexedGrid(14, 8));
-    const wallMat = makePanelMat(def.phase, def.side);
-    const wallMesh = new THREE.Mesh(wallGeo, wallMat);
-    wallMesh.frustumCulled = false;
-    wallMesh.renderOrder = 4;
-    group.add(wallMesh);
-
-    const spillGeo = trackGeo(buildFloorGrid(14, 8));
-    const spillMat = makeSpillMat(def.phase, def.side === -1 ? 0.0 : 1.0);
-    const spillMesh = new THREE.Mesh(spillGeo, spillMat);
-    spillMesh.frustumCulled = false;
-    spillMesh.renderOrder = 3;
-    group.add(spillMesh);
-
-    panels.push({
-      id: i,
-      side: def.side,
-      sStart: def.sStart,
-      length: def.length,
-      recycleCount: 0,
-      phase: def.phase,
-      padFrac: def.padFrac,
-      angleStart: def.angleStartDeg * DEG2RAD,
-      angleEnd: def.angleEndDeg * DEG2RAD,
-      wallGeo,
-      wallMat,
-      spillGeo,
-      spillMat,
-      wallSegZ: 14,
-      wallSegV: 8,
-      spillSegZ: 14,
-      spillSegV: 8,
-      spillWidth: 0,
-    });
+  // Precompute rail offsets and inset curved arc offsets per sector once
+  const railOx = new Float32Array(CYL_SECTORS);
+  const railOy = new Float32Array(CYL_SECTORS);
+  const arcPtsPerSector = CELL_CYL_V_SEGS + 1;
+  const arcOx = new Float32Array(CYL_SECTORS * arcPtsPerSector);
+  const arcOy = new Float32Array(CYL_SECTORS * arcPtsPerSector);
+  const inRx = CYL_RX * CELL_INSET;
+  const inRy = CYL_RY * CELL_INSET;
+  const sectorStepAngle = (2 * Math.PI) / CYL_SECTORS;
+  for (let g = 0; g < CYL_SECTORS; g++) {
+    const a0 = g * sectorStepAngle;
+    railOx[g] = Math.cos(a0) * CYL_RX;
+    railOy[g] = -Math.sin(a0) * CYL_RY;
+    for (let iv = 0; iv <= CELL_CYL_V_SEGS; iv++) {
+      const a = a0 + (iv / CELL_CYL_V_SEGS) * sectorStepAngle;
+      const idx = g * arcPtsPerSector + iv;
+      arcOx[idx] = Math.cos(a) * inRx;
+      arcOy[idx] = -Math.sin(a) * inRy;
+    }
   }
 
-  const bounceStartRad = 118 * DEG2RAD;
-  const bounceEndRad = 62 * DEG2RAD;
-
-  const updateGeometry = (sNow: number, path: CorridorPath, bankRad: number) => {
-    // 1. World-anchored elliptical rib rings
+  const updateGeometry = (
+    sNow: number,
+    path: CorridorPath,
+    gridAlpha: Float32Array,
+    gridColorT: Float32Array
+  ) => {
     const baseBay = Math.floor(sNow / BAY_SPACING);
+    trackBayRecycle(baseBay);
+
+    // 1. 17 elliptical bay rings
     const bayAttr = baysGeo.getAttribute('position') as THREE.BufferAttribute;
     const bp = bayAttr.array as Float32Array;
     let ptr = 0;
@@ -1192,8 +1095,7 @@ function createCorridorRig(
     let bMax = -Infinity;
 
     for (let i = 0; i < BAY_COUNT; i++) {
-      const sBay = (baseBay + i) * BAY_SPACING;
-      const d = sBay - sNow;
+      const d = (baseBay + i) * BAY_SPACING - sNow;
       if (d < bMin) bMin = d;
       if (d > bMax) bMax = d;
       path.sampleFrame(d, smp);
@@ -1216,14 +1118,13 @@ function createCorridorRig(
     rigState.bayMinD = bMin;
     rigState.bayMaxD = bMax;
 
-    // 2. 8 primary solid generator rails
+    // 2. 8 solid longitudinal generator rails
     const solidAttr = solidRailsGeo.getAttribute('position') as THREE.BufferAttribute;
     const sp = solidAttr.array as Float32Array;
     ptr = 0;
-    for (let g = 0; g < 8; g++) {
-      const angle = ((g * 2) / CYL_GEN_COUNT) * Math.PI * 2;
-      const ox = Math.cos(angle) * CYL_RX;
-      const oy = -Math.sin(angle) * CYL_RY;
+    for (let g = 0; g < CYL_SECTORS; g++) {
+      const ox = railOx[g];
+      const oy = railOy[g];
       for (let s = 0; s < RAIL_SEGMENTS; s++) {
         const d0 = RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN;
         path.sampleFrame(d0, smp);
@@ -1240,161 +1141,64 @@ function createCorridorRig(
     }
     solidAttr.needsUpdate = true;
 
-    // 3. 8 secondary dashed generator rails locked to sNow
-    const dashPhase = ((sNow % DASH_PERIOD) + DASH_PERIOD) % DASH_PERIOD;
-    for (let i = 0; i < dashedRails.length; i++) {
-      const dr = dashedRails[i];
-      const angle = (dr.idx / CYL_GEN_COUNT) * Math.PI * 2;
-      const ox = Math.cos(angle) * CYL_RX;
-      const oy = -Math.sin(angle) * CYL_RY;
-      const p = dr.posAttr.array as Float32Array;
-      const dist = dr.distAttr.array as Float32Array;
-      let dp = 0;
-      let cumDist = dashPhase;
-      let prevX = 0;
-      let prevY = 0;
-      let prevZ = 0;
-      for (let s = 0; s <= RAIL_SEGMENTS; s++) {
-        const d = RAIL_D_START + (s / RAIL_SEGMENTS) * RAIL_SPAN;
-        path.sampleFrame(d, smp);
-        const x = smp.px + smp.rx * ox + smp.ux * oy;
-        const y = smp.py + smp.ry * ox + smp.uy * oy;
-        const z = smp.pz + smp.rz * ox + smp.uz * oy;
-        p[dp++] = x;
-        p[dp++] = y;
-        p[dp++] = z;
-        if (s > 0) {
-          const dx = x - prevX;
-          const dy = y - prevY;
-          const dz = z - prevZ;
-          cumDist += Math.sqrt(dx * dx + dy * dy + dz * dz);
-        }
-        dist[s] = cumDist;
-        prevX = x;
-        prevY = y;
-        prevZ = z;
+    // 3. Single-draw-call batched curved arc cells
+    const cellPosAttr = cellsGeo.getAttribute('position') as THREE.BufferAttribute;
+    const cellAlphaAttr = cellsGeo.getAttribute('aAlpha') as THREE.BufferAttribute;
+    const cellColorTAttr = cellsGeo.getAttribute('aColorT') as THREE.BufferAttribute;
+    const cp = cellPosAttr.array as Float32Array;
+    const ca = cellAlphaAttr.array as Float32Array;
+    const cc = cellColorTAttr.array as Float32Array;
+
+    for (let bi = 0; bi < VISIBLE_BAYS; bi++) {
+      const dBay = (baseBay + bi) * BAY_SPACING - sNow;
+      for (let iz = 0; iz <= CELL_Z_SEGS; iz++) {
+        path.sampleFrame(dBay + (iz / CELL_Z_SEGS) * BAY_SPACING, sliceSamples[iz]);
       }
-      dr.posAttr.needsUpdate = true;
-      dr.distAttr.needsUpdate = true;
-    }
 
-    // 4. Translucent curved interior barrel mesh (positions + rotated analytical normals)
-    const barrelPosAttr = barrelGeo.getAttribute('position') as THREE.BufferAttribute;
-    const barrelNrmAttr = barrelGeo.getAttribute('normal') as THREE.BufferAttribute;
-    const brp = barrelPosAttr.array as Float32Array;
-    const brn = barrelNrmAttr.array as Float32Array;
-    const stride = BARREL_Z_SEGS + 1;
+      for (let sec = 0; sec < sectors; sec++) {
+        const cellIdx = bi * sectors + sec;
+        const alphaVal = gridAlpha[cellIdx] ?? 0;
+        const colorVal = gridColorT[cellIdx] ?? 0;
+        const arcBase = sec * arcPtsPerSector;
 
-    for (let iz = 0; iz <= BARREL_Z_SEGS; iz++) {
-      const d = RAIL_D_START + (iz / BARREL_Z_SEGS) * RAIL_SPAN;
-      path.sampleFrame(d, smp);
-      for (let ir = 0; ir <= BARREL_RAD_SEGS; ir++) {
-        const vIdx = (ir * stride + iz) * 3;
-        const ox = barrelCos[ir];
-        const oy = barrelSin[ir];
-        brp[vIdx] = smp.px + smp.rx * ox + smp.ux * oy;
-        brp[vIdx + 1] = smp.py + smp.ry * ox + smp.uy * oy;
-        brp[vIdx + 2] = smp.pz + smp.rz * ox + smp.uz * oy;
-
-        const lnx = barrelLnx[ir];
-        const lny = barrelLny[ir];
-        brn[vIdx] = smp.rx * lnx + smp.ux * lny;
-        brn[vIdx + 1] = smp.ry * lnx + smp.uy * lny;
-        brn[vIdx + 2] = smp.rz * lnx + smp.uz * lny;
-      }
-    }
-    barrelPosAttr.needsUpdate = true;
-    barrelNrmAttr.needsUpdate = true;
-
-    // 5. Recycling curved arc wall panels & paired lower-barrel bounce ribbons
-    recyclePanelsIfNeeded(sNow);
-    const rxW = CYL_RX * 0.985;
-    const ryW = CYL_RY * 0.985;
-    const rxS = CYL_RX * 0.988;
-    const ryS = CYL_RY * 0.988;
-
-    for (let i = 0; i < panels.length; i++) {
-      const pu = panels[i];
-      const dBase = pu.sStart - sNow;
-
-      // Wall arc panel
-      const wAttr = pu.wallGeo.getAttribute('position') as THREE.BufferAttribute;
-      const wp = wAttr.array as Float32Array;
-      let wPtr = 0;
-      const a0 = pu.angleStart;
-      const a1 = pu.angleEnd;
-      for (let iz = 0; iz <= pu.wallSegZ; iz++) {
-        const d = dBase + (iz / pu.wallSegZ) * pu.length;
-        path.sampleFrame(d, smp);
-        for (let iv = 0; iv <= pu.wallSegV; iv++) {
-          const a = a0 + (a1 - a0) * (iv / pu.wallSegV);
-          const ox = Math.cos(a) * rxW;
-          const oy = -Math.sin(a) * ryW;
-          wp[wPtr++] = smp.px + smp.rx * ox + smp.ux * oy;
-          wp[wPtr++] = smp.py + smp.ry * ox + smp.uy * oy;
-          wp[wPtr++] = smp.pz + smp.rz * ox + smp.uz * oy;
+        let vBase = cellIdx * vertsPerCell;
+        let pPtr = vBase * 3;
+        for (let iz = 0; iz <= CELL_Z_SEGS; iz++) {
+          const fs = sliceSamples[iz];
+          for (let iv = 0; iv <= CELL_CYL_V_SEGS; iv++) {
+            const ox = arcOx[arcBase + iv];
+            const oy = arcOy[arcBase + iv];
+            cp[pPtr++] = fs.px + fs.rx * ox + fs.ux * oy;
+            cp[pPtr++] = fs.py + fs.ry * ox + fs.uy * oy;
+            cp[pPtr++] = fs.pz + fs.rz * ox + fs.uz * oy;
+            ca[vBase] = alphaVal;
+            cc[vBase] = colorVal;
+            vBase++;
+          }
         }
       }
-      wAttr.needsUpdate = true;
-
-      // Paired lower-barrel bounce ribbon
-      const sAttr = pu.spillGeo.getAttribute('position') as THREE.BufferAttribute;
-      const spArr = sAttr.array as Float32Array;
-      let sPtr = 0;
-      for (let iz = 0; iz <= pu.spillSegZ; iz++) {
-        const d = dBase + (iz / pu.spillSegZ) * pu.length;
-        path.sampleFrame(d, smp);
-        for (let iv = 0; iv <= pu.spillSegV; iv++) {
-          const a = bounceStartRad + (bounceEndRad - bounceStartRad) * (iv / pu.spillSegV);
-          const ox = Math.cos(a) * rxS;
-          const oy = -Math.sin(a) * ryS;
-          spArr[sPtr++] = smp.px + smp.rx * ox + smp.ux * oy;
-          spArr[sPtr++] = smp.py + smp.ry * ox + smp.uy * oy;
-          spArr[sPtr++] = smp.pz + smp.rz * ox + smp.uz * oy;
-        }
-      }
-      sAttr.needsUpdate = true;
     }
-
-    // 6. Edgeless atmospheric radial glow positioned at vanishing point
-    path.sampleFrame(VANISH_DEPTH, smp);
-    voidGlowMesh.position.set(smp.px, smp.py, smp.pz);
-    voidGlowMesh.rotation.set(0, 0, bankRad);
+    cellPosAttr.needsUpdate = true;
+    cellAlphaAttr.needsUpdate = true;
+    cellColorTAttr.needsUpdate = true;
   };
-
-  const initPath = new CorridorPath();
-  updateGeometry(0, initPath, 0);
 
   return {
     shape,
+    sectors,
+    totalCellsCount,
     group,
     disposables: { geometries, materials },
     primaryLineMat,
-    dashedLineMat,
-    shaderMaterials,
-    voidGlowMesh,
-    baysGeo,
-    solidRailsGeo,
-    dashedRails,
-    panels,
-    barrelGeo,
-    get panelRecycleCount() {
-      return rigState.panelRecycleCount;
-    },
-    get spillRecycleCount() {
-      return rigState.spillRecycleCount;
+    cellMat,
+    get bayRecycleCount() {
+      return rigState.bayRecycleCount;
     },
     get bayMinD() {
       return rigState.bayMinD;
     },
     get bayMaxD() {
       return rigState.bayMaxD;
-    },
-    get panelMinD() {
-      return rigState.panelMinD;
-    },
-    get panelMaxD() {
-      return rigState.panelMaxD;
     },
     updateGeometry,
   };
@@ -1415,28 +1219,16 @@ function applyPaletteToRig(
   tokens: PaletteModeTokens,
   isLight: boolean
 ): void {
-  const inkColor = new THREE.Color(tokens.ink);
-  rig.primaryLineMat.color.copy(inkColor);
-  rig.dashedLineMat.color.copy(inkColor);
+  rig.primaryLineMat.color.set(tokens.ink);
+  rig.primaryLineMat.opacity = isLight ? 0.24 : 0.26;
 
-  const s0 = hexToSrgbVec3(tokens.stops[0], new THREE.Vector3());
-  const s1 = hexToSrgbVec3(tokens.stops[1], new THREE.Vector3());
-  const s2 = hexToSrgbVec3(tokens.stops[2], new THREE.Vector3());
-  const s3 = hexToSrgbVec3(tokens.stops[3], new THREE.Vector3());
-  const ink = hexToSrgbVec3(tokens.ink, new THREE.Vector3());
-  const bg = hexToSrgbVec3(tokens.bg, new THREE.Vector3());
-  const lightFlag = isLight ? 1 : 0;
-
-  for (let i = 0; i < rig.shaderMaterials.length; i++) {
-    const u = rig.shaderMaterials[i].uniforms;
-    if (u.u_s0) (u.u_s0.value as THREE.Vector3).copy(s0);
-    if (u.u_s1) (u.u_s1.value as THREE.Vector3).copy(s1);
-    if (u.u_s2) (u.u_s2.value as THREE.Vector3).copy(s2);
-    if (u.u_s3) (u.u_s3.value as THREE.Vector3).copy(s3);
-    if (u.u_ink) (u.u_ink.value as THREE.Vector3).copy(ink);
-    if (u.u_fogColor) (u.u_fogColor.value as THREE.Vector3).copy(bg);
-    if (u.u_isLight) u.u_isLight.value = lightFlag;
-  }
+  const u = rig.cellMat.uniforms;
+  hexToSrgbVec3(tokens.stops[0], u.u_s0.value as THREE.Vector3);
+  hexToSrgbVec3(tokens.stops[1], u.u_s1.value as THREE.Vector3);
+  hexToSrgbVec3(tokens.stops[2], u.u_s2.value as THREE.Vector3);
+  hexToSrgbVec3(tokens.stops[3], u.u_s3.value as THREE.Vector3);
+  hexToSrgbVec3(tokens.bg, u.u_fogColor.value as THREE.Vector3);
+  u.u_isLight.value = isLight ? 1 : 0;
 }
 
 /* ==========================================================================
@@ -1450,13 +1242,6 @@ export function Study05Corridor({
   corridorShape,
 }: Study05CorridorProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const reticleGroupRef = useRef<SVGGElement | null>(null);
-  const reticleCircleRef = useRef<SVGCircleElement | null>(null);
-  const reticleTopRef = useRef<SVGLineElement | null>(null);
-  const reticleBottomRef = useRef<SVGLineElement | null>(null);
-  const reticleLeftRef = useRef<SVGLineElement | null>(null);
-  const reticleRightRef = useRef<SVGLineElement | null>(null);
-
   const sceneRef = useRef<THREE.Scene | null>(null);
   const rigRef = useRef<CorridorRig | null>(null);
 
@@ -1525,22 +1310,21 @@ export function Study05Corridor({
     });
     ro.observe(container);
 
-    // Living 3D path, phrase bend scheduler, and fixed-timestep springs (zero allocs)
+    // Living 3D path, phrase bend scheduler, cell field, and fixed-timestep springs (zero allocs)
     const path = new CorridorPath();
     const phraseScheduler = new PhraseBendScheduler();
+    const cellField = new CorridorCellField(initialRig.sectors);
+    cellField.seedInitial(0, initialRig.sectors);
+
     const stepper = new FixedTimestepStepper(1 / 60, 4);
     const scrollMomentum = new MomentumScalar(0, 1.8, 12.0);
     const curvScaleSpring = new DampedSpring(1.0, 4.8, 4.5, 0.08, 1.8);
     const bankSpring = new DampedSpring(0, 6.0, 5.2, -0.14, 0.14);
     const camZSpring = new DampedSpring(CAMERA_Z, 10, 6.8, -0.35, 1.1);
-    const reticleSpring = new DampedSpring(22, 22, 9.0, 18, 42);
 
-    let shaderTime = 0;
     let prevTs = 0;
-    let prevDriftTime = -1;
     let activeFrame: Readonly<MotionFrame> | null = null;
     let activeRm = false;
-    const vanishCenter = new THREE.Vector3();
     const vanishSample = createCorridorSample();
 
     const win = window as unknown as { __SONIC_STUDY05__?: Study05Telemetry };
@@ -1552,33 +1336,37 @@ export function Study05Corridor({
       bankRad: 0,
       bayMinD: 0,
       bayMaxD: TUNNEL_DEPTH,
-      panelMinD: 0,
-      panelMaxD: TUNNEL_DEPTH,
-      panelRecycleCount: 0,
-      spillRecycleCount: 0,
-      dashPhase: 0,
+      bayRecycleCount: 0,
+      activeCellCount: cellField.activeCellCount,
+      totalCellsCount: initialRig.totalCellsCount,
+      cellLitEvents: cellField.cellLitEvents,
+      cellRecycleCount: 0,
+      maxCellAlphaDelta: 0,
       vanishX: 0,
       vanishY: 0,
       vanishZ: -VANISH_DEPTH,
-      reticleX: width * 0.5,
-      reticleY: height * 0.5,
       phraseBendCount: 0,
       dropBendCount: 0,
       calmIdle: 0,
       reducedMotion: false,
       hasEndWall: false,
+      hasPanels: false,
+      hasFloorSpill: false,
+      hasDashedRails: false,
+      hasReticle: false,
+      hasVoidGlow: false,
     };
     win.__SONIC_STUDY05__ = telemetry;
 
     const stepSimulation = (dtSec: number) => {
       const frame = activeFrame;
-      if (!frame) return;
+      const rig = rigRef.current;
+      if (!frame || !rig) return;
 
       scrollMomentum.snapshotPrev();
       curvScaleSpring.snapshotPrev();
       bankSpring.snapshotPrev();
       camZSpring.snapshotPrev();
-      reticleSpring.snapshotPrev();
 
       if (activeRm) {
         // Reduced motion: slow calm endless drift, nearly straight path, zero banking
@@ -1586,69 +1374,60 @@ export function Study05Corridor({
         curvScaleSpring.step(0.12, dtSec);
         bankSpring.step(0, dtSec);
         camZSpring.step(CAMERA_Z, dtSec);
-        reticleSpring.step(22, dtSec);
         path.pruneExpired(scrollMomentum.value);
-        return;
-      }
-
-      // 1. Forward speed — one shared speed driving rings, rails, dashes, panels, spills & texture
-      const isSilent = !frame.playing || frame.calmIdle > 0.5;
-      let targetSpeed: number;
-      if (isSilent) {
-        targetSpeed = 1.55;
       } else {
-        const grooveSpeed =
-          (frame.bpm / 125) * 4.4 * (0.82 + frame.energy * 0.28) + 0.45 * frame.kickPulse;
-        targetSpeed = 1.55 * frame.calmIdle + grooveSpeed * (1 - frame.calmIdle);
-        // Breakdown eases smoothly toward wide slow glide (~1.75 u/s)
-        targetSpeed = targetSpeed * (1 - frame.breakdownMix) + 1.75 * frame.breakdownMix;
-        // Build accelerates steadily; Drop adds smooth momentum surge
-        targetSpeed += frame.buildMix * (0.9 + frame.sceneTension * 1.1);
-        targetSpeed += frame.dropMix * 1.9;
+        // 1. Forward speed
+        const isSilent = !frame.playing || frame.calmIdle > 0.5;
+        let targetSpeed: number;
+        if (isSilent) {
+          targetSpeed = 1.55;
+        } else {
+          const grooveSpeed =
+            (frame.bpm / 125) * 4.4 * (0.82 + frame.energy * 0.28) + 0.45 * frame.kickPulse;
+          targetSpeed = 1.55 * frame.calmIdle + grooveSpeed * (1 - frame.calmIdle);
+          targetSpeed = targetSpeed * (1 - frame.breakdownMix) + 1.75 * frame.breakdownMix;
+          targetSpeed += frame.buildMix * (0.9 + frame.sceneTension * 1.1);
+          targetSpeed += frame.dropMix * 1.9;
+        }
+        if (targetSpeed < 1.35) targetSpeed = 1.35;
+        scrollMomentum.step(targetSpeed, dtSec, 2.2);
+
+        // 2. Curvature scale
+        let targetCurv = isSilent
+          ? 0.78
+          : (1.0 + frame.energy * 0.14) * (1 - frame.calmIdle) + 0.78 * frame.calmIdle;
+        targetCurv = targetCurv * (1 - frame.breakdownMix) + 0.68 * frame.breakdownMix;
+        targetCurv += frame.buildMix * (0.24 + frame.sceneTension * 0.18);
+        targetCurv += frame.dropMix * 0.28;
+        curvScaleSpring.step(targetCurv, dtSec);
+
+        // 3. Phrase & drop bends attached to distance travelled
+        phraseScheduler.update(dtSec, frame, scrollMomentum.value, path);
+        path.pruneExpired(scrollMomentum.value);
+
+        // 4. Gentle camera banking tied to curvature at camera position
+        const targetBank = finiteClamp(
+          -path.cameraCurvatureX * scrollMomentum.velocity * 2.1,
+          -0.13,
+          0.13,
+          0
+        );
+        bankSpring.step(targetBank, dtSec);
+
+        // 5. Subtle camera depth breathing
+        const targetCamZ =
+          CAMERA_Z +
+          frame.breakdownMix * 0.35 -
+          frame.buildMix * 0.18 -
+          frame.dropMix * 0.3 -
+          frame.cameraZoom * 0.05;
+        camZSpring.step(targetCamZ, dtSec);
       }
-      if (targetSpeed < 1.35) targetSpeed = 1.35;
-      scrollMomentum.step(targetSpeed, dtSec, 2.2);
 
-      // 2. Curvature scale — breakdowns slow & wide, builds tighten, drops sweep, silence drifts gently
-      let targetCurv = isSilent
-        ? 0.78
-        : (1.0 + frame.energy * 0.14) * (1 - frame.calmIdle) + 0.78 * frame.calmIdle;
-      targetCurv = targetCurv * (1 - frame.breakdownMix) + 0.68 * frame.breakdownMix;
-      targetCurv += frame.buildMix * (0.24 + frame.sceneTension * 0.18);
-      targetCurv += frame.dropMix * 0.28;
-      curvScaleSpring.step(targetCurv, dtSec);
-
-      // 3. Phrase & drop bends attached to distance travelled
-      phraseScheduler.update(dtSec, frame, scrollMomentum.value, path);
-      path.pruneExpired(scrollMomentum.value);
-
-      // 4. Gentle camera banking tied to curvature at camera position (never snaps)
-      const targetBank = finiteClamp(
-        -path.cameraCurvatureX * scrollMomentum.velocity * 2.1,
-        -0.13,
-        0.13,
-        0
-      );
-      bankSpring.step(targetBank, dtSec);
-
-      // 5. Subtle camera depth breathing
-      const targetCamZ =
-        CAMERA_Z +
-        frame.breakdownMix * 0.35 -
-        frame.buildMix * 0.18 -
-        frame.dropMix * 0.3 -
-        frame.cameraZoom * 0.05;
-      camZSpring.step(targetCamZ, dtSec);
-
-      // 6. Calm reticle breath
-      const targetReticle =
-        22 +
-        frame.kickPulse * 7.5 +
-        frame.beatPulse * 2.2 +
-        frame.dropMix * 6.0 +
-        frame.buildMix * 2.0 -
-        frame.breakdownMix * 1.5;
-      reticleSpring.step(targetReticle, dtSec);
+      if (cellField.sectors !== rig.sectors) {
+        cellField.reset(rig.sectors, Math.floor(scrollMomentum.value / BAY_SPACING));
+      }
+      cellField.update(dtSec, frame, scrollMomentum.value, rig.shape, activeRm);
     };
 
     const renderFrame = (frame: Readonly<MotionFrame>) => {
@@ -1665,18 +1444,17 @@ export function Study05Corridor({
       activeFrame = frame;
       activeRm = rm;
 
-      const driftDt =
-        prevDriftTime >= 0 ? Math.max(0, Math.min(0.05, frame.driftTime - prevDriftTime)) : 0;
-      prevDriftTime = frame.driftTime;
-      shaderTime += rm
-        ? driftDt * 0.35
-        : driftDt * (1.0 + frame.buildMix * 0.45 + frame.sceneTension * 0.35 + frame.dropMix * 0.3);
-
       const alpha = stepper.advance(rawDt, stepSimulation);
       const scrollZ = scrollMomentum.interpolated(alpha);
       const curvScale = curvScaleSpring.interpolated(alpha);
       const bankRad = rm ? 0 : bankSpring.interpolated(alpha);
       const camZ = rm ? CAMERA_Z : camZSpring.interpolated(alpha);
+
+      if (cellField.sectors !== rig.sectors) {
+        cellField.reset(rig.sectors, Math.floor(scrollZ / BAY_SPACING));
+      }
+      const baseBay = Math.floor(scrollZ / BAY_SPACING);
+      cellField.scatter(baseBay, rig.sectors);
 
       // Rebuild living 3D path lookup table once per rendered frame at exact interpolated state
       path.rebuild(scrollZ, curvScale);
@@ -1685,74 +1463,12 @@ export function Study05Corridor({
       camera.rotation.set(0, 0, bankRad);
       camera.updateMatrixWorld();
 
-      rig.updateGeometry(scrollZ, path, bankRad);
-
-      // Push MotionFrame uniforms directly to GPU shaders
-      const sm = rig.shaderMaterials;
-      const wrappedScroll = ((scrollZ % SCROLL_WRAP_LEN) + SCROLL_WRAP_LEN) % SCROLL_WRAP_LEN;
-      const softOnset = rm ? frame.beatPulse * 0.2 : frame.beatPulse * 0.5;
-      for (let i = 0; i < sm.length; i++) {
-        const u = sm[i].uniforms;
-        if (u.u_time) u.u_time.value = shaderTime;
-        if (u.u_scrollS) u.u_scrollS.value = wrappedScroll;
-        if (u.u_mid) u.u_mid.value = frame.midBody;
-        if (u.u_kick) u.u_kick.value = frame.kickPulse;
-        if (u.u_onset) u.u_onset.value = softOnset;
-        if (u.u_energy) u.u_energy.value = frame.energy;
-        if (u.u_air) u.u_air.value = frame.airShimmer;
-        if (u.u_breakMix) u.u_breakMix.value = frame.breakdownMix;
-        if (u.u_buildMix) u.u_buildMix.value = frame.buildMix;
-        if (u.u_dropMix) u.u_dropMix.value = frame.dropMix;
-        if (u.u_lumBoost) u.u_lumBoost.value = frame.luminanceBoost;
-        if (u.u_tension) u.u_tension.value = frame.sceneTension;
-      }
+      rig.updateGeometry(scrollZ, path, cellField.gridAlpha, cellField.gridColorT);
 
       renderer.render(scene, camera);
 
-      // Project EXACT 3D vanishing point into 2D screen pixels for reticle
+      // Sample vanishing point coordinates for telemetry
       path.sampleFrame(VANISH_DEPTH, vanishSample);
-      vanishCenter.set(vanishSample.px, vanishSample.py, vanishSample.pz);
-      vanishCenter.project(camera);
-      const sx = (vanishCenter.x * 0.5 + 0.5) * width;
-      const sy = (-vanishCenter.y * 0.5 + 0.5) * height;
-
-      const rGroup = reticleGroupRef.current;
-      if (rGroup) {
-        rGroup.setAttribute('transform', `translate(${sx.toFixed(2)}, ${sy.toFixed(2)})`);
-      }
-
-      const radius = rm ? 22 : reticleSpring.interpolated(alpha);
-      const armOuter = radius + 10;
-      const gap = 8;
-
-      const rCircle = reticleCircleRef.current;
-      if (rCircle) {
-        rCircle.setAttribute('r', radius.toFixed(2));
-        if (rm) {
-          rCircle.setAttribute(
-            'opacity',
-            (0.52 + frame.energy * 0.16 + frame.luminanceBoost * 0.12 + frame.kickPulse * 0.08).toFixed(3)
-          );
-        } else {
-          rCircle.setAttribute('opacity', '0.64');
-        }
-      }
-      if (reticleTopRef.current) {
-        reticleTopRef.current.setAttribute('y1', (-gap).toFixed(1));
-        reticleTopRef.current.setAttribute('y2', (-armOuter).toFixed(2));
-      }
-      if (reticleBottomRef.current) {
-        reticleBottomRef.current.setAttribute('y1', gap.toFixed(1));
-        reticleBottomRef.current.setAttribute('y2', armOuter.toFixed(2));
-      }
-      if (reticleLeftRef.current) {
-        reticleLeftRef.current.setAttribute('x1', (-gap).toFixed(1));
-        reticleLeftRef.current.setAttribute('x2', (-armOuter).toFixed(2));
-      }
-      if (reticleRightRef.current) {
-        reticleRightRef.current.setAttribute('x1', gap.toFixed(1));
-        reticleRightRef.current.setAttribute('x2', armOuter.toFixed(2));
-      }
 
       // Mutate pre-allocated telemetry struct in place
       telemetry.shape = rig.shape;
@@ -1762,24 +1478,28 @@ export function Study05Corridor({
       telemetry.bankRad = bankRad;
       telemetry.bayMinD = rig.bayMinD;
       telemetry.bayMaxD = rig.bayMaxD;
-      telemetry.panelMinD = rig.panelMinD;
-      telemetry.panelMaxD = rig.panelMaxD;
-      telemetry.panelRecycleCount = rig.panelRecycleCount;
-      telemetry.spillRecycleCount = rig.spillRecycleCount;
-      telemetry.dashPhase = ((scrollZ % DASH_PERIOD) + DASH_PERIOD) % DASH_PERIOD;
+      telemetry.bayRecycleCount = rig.bayRecycleCount;
+      telemetry.activeCellCount = cellField.activeCellCount;
+      telemetry.totalCellsCount = rig.totalCellsCount;
+      telemetry.cellLitEvents = cellField.cellLitEvents;
+      telemetry.cellRecycleCount = cellField.cellRecycleCount;
+      telemetry.maxCellAlphaDelta = cellField.maxCellAlphaDelta;
       telemetry.vanishX = vanishSample.px;
       telemetry.vanishY = vanishSample.py;
       telemetry.vanishZ = vanishSample.pz;
-      telemetry.reticleX = sx;
-      telemetry.reticleY = sy;
       telemetry.phraseBendCount = phraseScheduler.phraseBendCount;
       telemetry.dropBendCount = phraseScheduler.dropBendCount;
       telemetry.calmIdle = frame.calmIdle;
       telemetry.reducedMotion = rm;
       telemetry.hasEndWall = false;
+      telemetry.hasPanels = false;
+      telemetry.hasFloorSpill = false;
+      telemetry.hasDashedRails = false;
+      telemetry.hasReticle = false;
+      telemetry.hasVoidGlow = false;
     };
 
-    // Draw initial frame synchronously so the reticle starts locked to the vanishing point
+    // Draw initial frame synchronously
     renderFrame(engine.getMotionFrame());
     const unsubscribe = engine.subscribeMotion(renderFrame);
 
@@ -1855,91 +1575,6 @@ export function Study05Corridor({
           height: '100%',
         }}
       />
-
-      {/* Projected lightweight SVG overlay: 18 optical shutter slits + vanishing-point reticle */}
-      <svg
-        aria-hidden="true"
-        style={{
-          position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
-          pointerEvents: 'none',
-          display: 'block',
-        }}
-      >
-        {/* 18 subtle horizontal optical shutter slit hairlines */}
-        {Array.from({ length: SHUTTER_SLIT_COUNT }, (_, i) => {
-          const yPct = `${(((i + 0.5) / SHUTTER_SLIT_COUNT) * 100).toFixed(4)}%`;
-          return (
-            <line
-              key={i}
-              x1="0%"
-              x2="100%"
-              y1={yPct}
-              y2={yPct}
-              stroke="var(--bg)"
-              strokeWidth="1.2"
-              opacity={mode === 'light' ? '0.025' : '0.04'}
-            />
-          );
-        })}
-
-        {/* Precision center focal reticle projected onto 3D vanishing point */}
-        <g ref={reticleGroupRef} style={{ willChange: 'transform' }}>
-          <circle
-            ref={reticleCircleRef}
-            cx="0"
-            cy="0"
-            r="22"
-            fill="none"
-            stroke="var(--ink)"
-            strokeWidth="1"
-            opacity="0.64"
-          />
-          <line
-            ref={reticleTopRef}
-            x1="0"
-            y1="-8"
-            x2="0"
-            y2="-32"
-            stroke="var(--ink)"
-            strokeWidth="1"
-            opacity="0.64"
-          />
-          <line
-            ref={reticleBottomRef}
-            x1="0"
-            y1="8"
-            x2="0"
-            y2="32"
-            stroke="var(--ink)"
-            strokeWidth="1"
-            opacity="0.64"
-          />
-          <line
-            ref={reticleLeftRef}
-            x1="-8"
-            y1="0"
-            x2="-32"
-            y2="0"
-            stroke="var(--ink)"
-            strokeWidth="1"
-            opacity="0.64"
-          />
-          <line
-            ref={reticleRightRef}
-            x1="8"
-            y1="0"
-            x2="32"
-            y2="0"
-            stroke="var(--ink)"
-            strokeWidth="1"
-            opacity="0.64"
-          />
-          <circle cx="0" cy="0" r="2.2" fill="var(--accent)" />
-        </g>
-      </svg>
     </div>
   );
 }
