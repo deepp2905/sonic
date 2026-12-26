@@ -23,7 +23,7 @@ export interface Study04SculptureProps {
 }
 
 const CAMERA_FOV_DEG = 36;
-const CAMERA_Z = 6.2;
+const CAMERA_Z = 7.8;
 const ROOT_TILT_Z = (-14 * Math.PI) / 180;
 const STIPPLE_COUNT = 26_000;
 const KEY_LIGHT_DIR = new THREE.Vector3(-0.34, 0.36, 0.87).normalize();
@@ -97,18 +97,18 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
     foldOut = (foldA + foldB * 0.4) * calmMask;
 
     // 3x reactivity + 5x bass curl displacement with travelling harmonic bass ripple
-    float amp = (0.06 + activeMotion * ((uKick * 0.14 + uBass * 0.20 * uBassPunch) + (uMid * 0.11 + uAir * 0.08) * uReactivity)) * uCurlStrength * calmMask;
-    amp = min(amp, 0.68);
+    float amp = (0.06 + activeMotion * ((uKick * 0.12 + uBass * 0.16 * uBassPunch) + (uMid * 0.09 + uAir * 0.06) * uReactivity)) * uCurlStrength * calmMask;
+    amp = min(amp, 0.42);
 
-    float bassRipple = sin(baseDir.y * 6.5 - uTime * 4.2 + baseDir.x * 2.5) * uBass * uBassPunch * 0.11 * activeMotion;
-    float breathe = 1.0 + activeMotion * (uSub * 0.08 + uBass * 0.16 * uBassPunch + uOnset * 0.06 + uEnergy * 0.05 * uReactivity);
+    float bassRipple = sin(baseDir.y * 6.5 - uTime * 4.2 + baseDir.x * 2.5) * uBass * uBassPunch * 0.08 * activeMotion;
+    float breathe = 1.0 + activeMotion * (uSub * 0.05 + uBass * 0.10 * uBassPunch + uOnset * 0.04 + uEnergy * 0.04 * uReactivity);
     float swellFactor = mix(1.0, uSwell, activeMotion);
     float radius = (baseR * breathe + (foldA + foldB) * amp + bassRipple) * swellFactor;
 
     // Tangential curl swirl gently capped so particles stay framed even at max sliders
-    float curlMod = mix(1.0, clamp(uCurlGain, 0.0, 2.2), activeMotion);
-    float swirlAmp = (0.04 + activeMotion * (uMid * 0.09 * uReactivity + uAir * 0.06 * uReactivity + uBass * 0.10 * uBassPunch)) * uCurlStrength * calmMask;
-    swirlAmp = min(swirlAmp * mix(1.0, 0.65 + curlMod * 0.35, 0.5), 0.48);
+    float curlMod = mix(1.0, clamp(uCurlGain, 0.0, 2.0), activeMotion);
+    float swirlAmp = (0.04 + activeMotion * (uMid * 0.08 * uReactivity + uAir * 0.05 * uReactivity + uBass * 0.08 * uBassPunch)) * uCurlStrength * calmMask;
+    swirlAmp = min(swirlAmp * mix(1.0, 0.65 + curlMod * 0.35, 0.5), 0.30);
     return baseDir * radius + tangCurl * swirlAmp;
   }
 
@@ -232,7 +232,7 @@ const STIPPLE_VERTEX_SHADER = /* glsl */ `
     vSpark = spark;
 
     vec4 mvPos = viewMatrix * worldPos;
-    float perspective = 6.2 / max(1.2, -mvPos.z);
+    float perspective = 7.4 / max(1.2, -mvPos.z);
 
     float ridgeWeight = smoothstep(-0.3, 1.05, foldVal);
     float basePx = mix(1.35, 2.55, aSeed * 0.52 + vDiff * 0.28 + ridgeWeight * 0.20);
@@ -323,9 +323,15 @@ const STIPPLE_FRAGMENT_SHADER = /* glsl */ `
 
   vec3 samplePaletteOklab(vec3 c0, vec3 c1, vec3 c2, vec3 c3, float t) {
     float x = clamp(t, 0.0, 1.0) * 3.0;
-    if (x < 1.0) return mix(srgbToOklab(c0), srgbToOklab(c1), x);
-    if (x < 2.0) return mix(srgbToOklab(c1), srgbToOklab(c2), x - 1.0);
-    return mix(srgbToOklab(c2), srgbToOklab(c3), x - 2.0);
+    vec3 res = vec3(0.0);
+    if (x < 1.0) {
+      res = mix(srgbToOklab(c0), srgbToOklab(c1), x);
+    } else if (x < 2.0) {
+      res = mix(srgbToOklab(c1), srgbToOklab(c2), x - 1.0);
+    } else {
+      res = mix(srgbToOklab(c2), srgbToOklab(c3), x - 2.0);
+    }
+    return res;
   }
 
   void main() {
@@ -658,10 +664,10 @@ export function Study04Sculpture({
 
     // Fixed-timestep (1/60s, maxSubSteps 4) springs & momentum (allocated once per mount)
     const stepper = new FixedTimestepStepper(1 / 60, 4);
-    const swellSpring = new DampedSpring(1.0, 26, 8.6, 0.78, 1.55);
-    const curlSpring = new DampedSpring(1.0, 14, 7.2, 0.0, 3.0);
+    const swellSpring = new DampedSpring(1.0, 26, 8.6, 0.84, 1.24);
+    const curlSpring = new DampedSpring(1.0, 14, 7.2, 0.0, 2.6);
     const tiltXSpring = new DampedSpring(0.14, 12, 6.2, -0.58, 0.78);
-    const camZSpring = new DampedSpring(CAMERA_Z, 12, 6.8, 4.9, 7.4);
+    const camZSpring = new DampedSpring(CAMERA_Z, 12, 6.8, 6.5, 9.0);
     const orbitSpin = new MomentumScalar(0.42, 2.8, 2.2);
 
     let stepFrame: Readonly<MotionFrame> = engine.getMotionFrame();
@@ -683,16 +689,16 @@ export function Study04Sculpture({
       const curlMul = stepTweaks.curlStrength;
       const spinMul = stepTweaks.spinSpeed;
 
-      // 5x bass swell (easing smoothly back to 1.0 in mic silence)
+      // 5x bass swell (easing smoothly back to 1.0 in mic silence, framed cleanly)
       const rawSwell =
         1.0 +
-        (stepFrame.bassPunch * 0.26 +
-          stepFrame.kickPulse * 0.12 +
-          stepFrame.subWeight * 0.08) *
+        (stepFrame.bassPunch * 0.14 +
+          stepFrame.kickPulse * 0.07 +
+          stepFrame.subWeight * 0.04) *
           bassMul +
-        stepFrame.dropMix * 0.18 -
+        stepFrame.dropMix * 0.10 -
         stepFrame.breakdownMix * 0.05 +
-        (stepFrame.idleBreath - 0.5) * 0.04 * reactMul;
+        (stepFrame.idleBreath - 0.5) * 0.03 * reactMul;
       const swellTarget = stepReduced ? 1.0 : 1.0 + (rawSwell - 1.0) * micActive;
 
       // Curl gain scales with curlStrength & eases to 0.0 in mic silence
