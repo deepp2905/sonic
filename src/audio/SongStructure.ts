@@ -11,7 +11,7 @@
  * - Enforces drop cooldown and track-cut suppression to reject false drops.
  */
 
-import type { SignalFeatures } from './SignalAnalyzer';
+import type { SignalFeatures, SignalSourceType } from './SignalAnalyzer';
 import type { BeatClockState } from './BeatClock';
 import { expAlpha, finiteClamp } from '../motion/SpringPrimitives';
 
@@ -56,6 +56,7 @@ export class SongStructure {
   private cutSuppressMs = 0;
   private tensionMemory = 0;
   private silenceAgeMs = 0;
+  private wasLongSilence = false;
 
   // Frozen rolling pre-AGC baselines (updated primarily during steady audible groove)
   private baselineRms = 0.24;
@@ -132,7 +133,8 @@ export class SongStructure {
     dtMs: number,
     features: Readonly<SignalFeatures>,
     beat: Readonly<BeatClockState>,
-    isDemoSilent = false
+    isDemoSilent = false,
+    source: SignalSourceType = 'device'
   ): Readonly<SongStructureState> {
     const safeDtMs = finiteClamp(dtMs, 0.5, 50, 16.67);
     const s = this.state;
@@ -171,10 +173,25 @@ export class SongStructure {
     const high = finiteClamp(features.preAgcHigh, 0, 2, 0);
     const flux = finiteClamp(features.preAgcFlux, 0, 2, 0);
 
-    const isSilence = rms < SILENCE_RMS_THRESHOLD;
+    const silenceThresh = source === 'mic' ? 0.026 : SILENCE_RMS_THRESHOLD;
+    const isSilence = rms < silenceThresh;
     if (isSilence) {
       this.silenceAgeMs += safeDtMs;
+      if (this.silenceAgeMs >= 800) {
+        this.wasLongSilence = true;
+      }
     } else {
+      if (this.wasLongSilence) {
+        // Exiting sustained silence into audio (e.g., sudden loudness spike):
+        // suppress false drops and clear stale tension, while brief 1-beat breath gaps pass through.
+        this.wasLongSilence = false;
+        this.cutSuppressMs = Math.max(this.cutSuppressMs, 2400);
+        this.tensionMemory = 0;
+        this.tension = 0;
+        this.candidateState = 'groove';
+        this.candidateDurationMs = 0;
+        this.dropTrigger = 0;
+      }
       this.silenceAgeMs = 0;
     }
 

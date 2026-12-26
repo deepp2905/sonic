@@ -246,11 +246,7 @@ export class SignalAnalyzer {
     const preAgcLow = clamp((rawSubBase * 0.48 + rawKickBase * 0.52) * micLowGain, 0, 2);
     const preAgcMid = clamp(rawMidBase * (isMic ? 0.85 : 1.0), 0, 2);
     const preAgcHigh = clamp(rawAirBase * (isMic ? 1.35 : 1.0), 0, 2);
-    const preAgcRms = clamp(
-      Math.max(fullRms * (isMic ? 1.35 : 1.0), preAgcLow * 0.52 + preAgcMid * 0.32 + preAgcHigh * 0.16),
-      0,
-      2
-    );
+    const preAgcRms = clamp(fullRms * (isMic ? 1.35 : 1.0), 0, 2);
 
     // Positive half-wave spectral flux across kick, snare, hat, and broadband
     const kickStart = Math.max(0, Math.floor(40 / hzPerBin));

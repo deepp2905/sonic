@@ -942,11 +942,12 @@ export class AudioEngine {
         feats,
         false,
         bpm,
-        this.source === 'demo' && this.synth ? this.synth.getBeatPhase() : beatPhase
+        this.source === 'demo' && this.synth ? this.synth.getBeatPhase() : beatPhase,
+        this.source
       );
 
       // Pure-TS pre-AGC Song Structure classifier (breakdown / build / drop / groove)
-      const ss = this.songStructure.update(dtMs, feats, bc, false);
+      const ss = this.songStructure.update(dtMs, feats, bc, false, this.source);
       this.frame.musicalState = ss.state;
       this.frame.structureConfidence = ss.confidence;
       this.frame.tension = ss.tension;

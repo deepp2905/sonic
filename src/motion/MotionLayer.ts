@@ -265,19 +265,20 @@ export class MotionLayer {
     this.driftTime += dtSec * driftSpeed;
     const idleBreath = 0.5 + 0.5 * Math.sin(this.driftTime * 0.92);
 
-    // 3. Pre-beat anticipation: start rising ~100 ms before the predicted beat
-    //    so the soft eased peak lands ON the beat instead of reacting late.
-    const LEAD_MS = 100;
+    // 3. Pre-beat anticipation: start rising ~160 ms before the predicted beat
+    //    and crest ~45 ms ahead so the two-stage eased beatPulse peaks ON the beat.
+    const LEAD_MS = 160;
+    const CREST_MS = 45;
     let rawAntic = 0;
     if (playing && !isSilence && !input.ambiguousTempo && inConf >= 0.35) {
-      if (inNextBeatMs <= LEAD_MS) {
-        const u = finiteClamp(1 - inNextBeatMs / LEAD_MS, 0, 1, 0);
-        // Smoothstep ramp (zero slope at entry and peak)
-        rawAntic = u * u * (3 - 2 * u) * (0.55 + 0.45 * inConf);
-      } else if (inBeatPhase < 0.08) {
-        // Gentle crest carry right through the beat crossing
-        const u = finiteClamp(1 - inBeatPhase / 0.08, 0, 1, 0);
-        rawAntic = u * (0.5 + 0.35 * inConf);
+      const confGain = 0.55 + 0.45 * inConf;
+      if (inNextBeatMs <= LEAD_MS && inNextBeatMs > CREST_MS) {
+        const u = finiteClamp(1 - (inNextBeatMs - CREST_MS) / (LEAD_MS - CREST_MS), 0, 1, 0);
+        // Smoothstep ramp (zero slope at entry and crest)
+        rawAntic = u * u * (3 - 2 * u) * confGain;
+      } else if (inNextBeatMs <= CREST_MS) {
+        const u = finiteClamp(inNextBeatMs / CREST_MS, 0, 1, 0);
+        rawAntic = (0.72 + 0.28 * u) * confGain;
       }
     }
     const aTau = rawAntic > this.anticipationEnv ? 36 : 190;
@@ -291,38 +292,46 @@ export class MotionLayer {
     const hatTarget = Math.max(inAir * 0.48, inHatOnset > 0.5 ? 0.78 : 0) * cutSoftener;
 
     // Stage 1 -> Stage 2 time constants:
-    //   Attack:  ~42-46ms per stage -> ~95-115ms to reach ~90% smooth peak
-    //   Release: ~240-265ms         -> ~550-620ms to release smoothly
-    const kA1 = expAlpha(dtMs, kickTarget > this.kickStage1 ? 42 : 250);
+    //   Attack:  ~42-46ms per stage -> ~88-115ms to reach ~90% smooth peak
+    //   Release: ~145-160ms         -> ~560-640ms peak->10% release
+    const kA1 = expAlpha(dtMs, kickTarget > this.kickStage1 ? 42 : 148);
     this.kickStage1 += (kickTarget - this.kickStage1) * kA1;
-    const kA2 = expAlpha(dtMs, this.kickStage1 > this.kickEnv ? 44 : 265);
+    const kA2 = expAlpha(dtMs, this.kickStage1 > this.kickEnv ? 44 : 158);
     this.kickEnv += (this.kickStage1 - this.kickEnv) * kA2;
 
-    const sA1 = expAlpha(dtMs, snareTarget > this.snareStage1 ? 45 : 240);
+    const sA1 = expAlpha(dtMs, snareTarget > this.snareStage1 ? 45 : 138);
     this.snareStage1 += (snareTarget - this.snareStage1) * sA1;
-    const sA2 = expAlpha(dtMs, this.snareStage1 > this.snareEnv ? 46 : 255);
+    const sA2 = expAlpha(dtMs, this.snareStage1 > this.snareEnv ? 46 : 148);
     this.snareEnv += (this.snareStage1 - this.snareEnv) * sA2;
 
-    const hA1 = expAlpha(dtMs, hatTarget > this.hatStage1 ? 40 : 215);
+    const hA1 = expAlpha(dtMs, hatTarget > this.hatStage1 ? 40 : 112);
     this.hatStage1 += (hatTarget - this.hatStage1) * hA1;
-    const hA2 = expAlpha(dtMs, this.hatStage1 > this.hatEnv ? 42 : 235);
+    const hA2 = expAlpha(dtMs, this.hatStage1 > this.hatEnv ? 42 : 122);
     this.hatEnv += (this.hatStage1 - this.hatEnv) * hA2;
 
-    const beatTarget = Math.max(this.kickStage1, this.anticipationEnv * 0.92) * cutSoftener;
-    const bA1 = expAlpha(dtMs, beatTarget > this.beatStage1 ? 44 : 255);
+    const beatTarget =
+      Math.max(
+        this.anticipationEnv * 0.96,
+        inKickOnset > 0.5 ? (inConf < 0.35 ? 0.88 : 0.62) : 0
+      ) * cutSoftener;
+    const bA1 = expAlpha(dtMs, beatTarget > this.beatStage1 ? 26 : 148);
     this.beatStage1 += (beatTarget - this.beatStage1) * bA1;
-    const bA2 = expAlpha(dtMs, this.beatStage1 > this.beatEnv ? 46 : 275);
+    const bA2 = expAlpha(dtMs, this.beatStage1 > this.beatEnv ? 28 : 158);
     this.beatEnv += (this.beatStage1 - this.beatEnv) * bA2;
 
     // 5. Calm idle target when paused, silent, or beat confidence is low/ambiguous
     const lowConfFactor =
       !playing || isSilence
         ? 1.0
-        : input.ambiguousTempo
-          ? 0.85
-          : inConf < 0.38
-            ? finiteClamp((0.38 - inConf) / 0.38, 0, 1, 0)
-            : 0;
+        : input.musicalState === 'drop'
+          ? 0.0
+          : input.ambiguousTempo
+            ? 0.85
+            : input.holdingTempo
+              ? Math.min(0.22, inConf < 0.38 ? finiteClamp((0.38 - inConf) / 0.38, 0, 1, 0) : 0)
+              : inConf < 0.38
+                ? finiteClamp((0.38 - inConf) / 0.38, 0, 1, 0)
+                : 0;
     const calmIdle = this.idleSpring.step(lowConfFactor, dtSec);
 
     // 6. Slow interruptible velocity-preserving springs

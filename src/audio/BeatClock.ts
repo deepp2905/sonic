@@ -11,7 +11,7 @@
  * - Tap Tempo, Resync (downbeat 0.0), and Latency Offset (-120ms to +120ms)
  */
 
-import type { SignalFeatures } from './SignalAnalyzer';
+import type { SignalFeatures, SignalSourceType } from './SignalAnalyzer';
 import { shortestPhaseDelta, wrapPhase01 } from '../motion/SpringPrimitives';
 
 export interface BeatClockState {
@@ -69,6 +69,8 @@ export class BeatClock {
   // Kick onset detector state
   private onsetHistory: number[] = [];
   private avgKickFlux = 0.04;
+  private peakKickFlux = 0.22;
+  private peakKickEnergy = 0.22;
   private avgSnareFlux = 0.04;
   private avgHatFlux = 0.04;
   private lastKickOnsetMs = -10000;
@@ -187,6 +189,8 @@ export class BeatClock {
     this.onsetHistory.length = 0;
     this.candidateVotes = 0;
     this.avgKickFlux = 0.04;
+    this.peakKickFlux = Math.max(0.14, this.peakKickFlux * 0.5);
+    this.peakKickEnergy = Math.max(0.12, this.peakKickEnergy * 0.5);
     this.avgSnareFlux = 0.04;
     this.avgHatFlux = 0.04;
     this.ambiguousTempo = false;
@@ -200,6 +204,8 @@ export class BeatClock {
   public notifyTrackCut(): void {
     this.onsetHistory.length = 0;
     this.candidateVotes = 0;
+    this.peakKickFlux = Math.max(0.14, this.peakKickFlux * 0.45);
+    this.peakKickEnergy = Math.max(0.12, this.peakKickEnergy * 0.45);
     this.ambiguousTempo = false;
     this.holdingTempo = true;
     this.confidence *= 0.45;
@@ -225,7 +231,8 @@ export class BeatClock {
     features: Readonly<SignalFeatures>,
     isDemoSilent = false,
     demoBpm = 125,
-    demoPhase = 0
+    demoPhase = 0,
+    source: SignalSourceType = 'device'
   ): Readonly<BeatClockState> {
     const safeDtMs = clamp(dtMs, 0.5, 50);
     const dtSec = safeDtMs * 0.001;
@@ -288,6 +295,7 @@ export class BeatClock {
 
     // 2. Adaptive thresholds for kick, snare, and hi-hat transients
     const kFlux = features.kickWindowFlux;
+    const kEnergy = features.kickWindowEnergy;
     const snFlux = features.snareFlux;
     const htFlux = features.hatFlux;
 
@@ -295,22 +303,36 @@ export class BeatClock {
     const kAlpha = 1 - Math.exp(-safeDtMs / (kFlux > this.avgKickFlux ? 950 : 320));
     this.avgKickFlux += (kFlux - this.avgKickFlux) * kAlpha;
 
+    // Scale-invariant peak trackers reject weak sidechain sub rebounds & chord stabs
+    const silenceThresh = source === 'mic' ? 0.026 : 0.014;
+    const isAudible = features.preAgcRms > silenceThresh;
+    if (isAudible) {
+      const pfAlpha = 1 - Math.exp(-safeDtMs / (kFlux > this.peakKickFlux ? 65 : 4200));
+      this.peakKickFlux = Math.max(0.14, this.peakKickFlux + (kFlux - this.peakKickFlux) * pfAlpha);
+      const peAlpha = 1 - Math.exp(-safeDtMs / (kEnergy > this.peakKickEnergy ? 75 : 4500));
+      this.peakKickEnergy = Math.max(0.12, this.peakKickEnergy + (kEnergy - this.peakKickEnergy) * peAlpha);
+    }
+
     const sAlpha = 1 - Math.exp(-safeDtMs / (snFlux > this.avgSnareFlux ? 700 : 280));
     this.avgSnareFlux += (snFlux - this.avgSnareFlux) * sAlpha;
 
     const hAlpha = 1 - Math.exp(-safeDtMs / (htFlux > this.avgHatFlux ? 600 : 240));
     this.avgHatFlux += (htFlux - this.avgHatFlux) * hAlpha;
 
-    const isAudible = features.preAgcRms > 0.014;
-    const kickRefractoryMs = Math.min(245, Math.max(195, beatPeriodMs * 0.56));
-    const kickThreshold = Math.max(0.055, this.avgKickFlux * 1.48);
+    const kickRefractoryMs = Math.min(330, Math.max(240, beatPeriodMs * 0.66));
+    const kickThreshold = Math.max(0.08, this.avgKickFlux * 1.55, this.peakKickFlux * 0.28);
+    const energyThreshold = Math.max(0.065, this.peakKickEnergy * 0.44);
 
-    if (
-      isAudible &&
+    const isNormalKick =
       nowMs - this.lastKickOnsetMs >= kickRefractoryMs &&
       kFlux > kickThreshold &&
-      features.kickWindowEnergy > 0.065
-    ) {
+      kEnergy > energyThreshold;
+    const isStrongOverride =
+      nowMs - this.lastKickOnsetMs >= 165 &&
+      kFlux > Math.max(0.22, this.peakKickFlux * 0.54) &&
+      kEnergy > Math.max(0.22, this.peakKickEnergy * 0.64);
+
+    if (isAudible && (isNormalKick || isStrongOverride)) {
       s.kickOnset = 1;
       this.lastKickOnsetMs = nowMs;
       this.registerKickOnset(nowMs);
@@ -397,26 +419,41 @@ export class BeatClock {
     hist.fill(0);
 
     const n = this.onsetHistory.length;
+    const addVote = (bpmEst: number, weight: number) => {
+      if (bpmEst < MIN_BPM || bpmEst > MAX_BPM) return;
+      const center = Math.round(bpmEst);
+      for (let off = -2; off <= 2; off++) {
+        const b = center + off;
+        if (b < MIN_BPM || b > MAX_BPM) continue;
+        const dist = b - bpmEst;
+        hist[b - MIN_BPM] += weight * Math.exp(-(dist * dist) / 1.25);
+      }
+    };
+
     for (let i = n - 1; i >= Math.max(0, n - 14); i--) {
       const recency = Math.exp(-(n - 1 - i) * 0.14);
-      for (let j = i - 1; j >= Math.max(0, i - 4); j--) {
-        const ioi = this.onsetHistory[i] - this.onsetHistory[j];
-        if (ioi < 180 || ioi > 1650) continue;
 
-        let bpmEst = 60000 / ioi;
-        // Octave fold into dance-music range [90..165]
-        while (bpmEst < MIN_BPM) bpmEst *= 2;
-        while (bpmEst > MAX_BPM) bpmEst *= 0.5;
-        if (bpmEst < MIN_BPM || bpmEst > MAX_BPM) continue;
+      if (i - 1 >= 0) {
+        const ioi1 = this.onsetHistory[i] - this.onsetHistory[i - 1];
+        if (ioi1 >= 165 && ioi1 <= 1650) {
+          let bpmEst = 60000 / ioi1;
+          while (bpmEst < MIN_BPM) bpmEst *= 2;
+          while (bpmEst > MAX_BPM) bpmEst *= 0.5;
+          addVote(bpmEst, recency * 0.80);
+        }
+      }
 
-        const pairWeight = recency * (i - j === 1 ? 1.0 : 0.42);
-        // Mild Gaussian kernel spreads weight across ±1.5 BPM
-        const center = Math.round(bpmEst);
-        for (let off = -2; off <= 2; off++) {
-          const b = center + off;
-          if (b < MIN_BPM || b > MAX_BPM) continue;
-          const dist = b - bpmEst;
-          hist[b - MIN_BPM] += pairWeight * Math.exp(-(dist * dist) / 1.45);
+      if (i - 2 >= 0) {
+        const ioi2 = this.onsetHistory[i] - this.onsetHistory[i - 2];
+        if (ioi2 >= 650 && ioi2 <= 1450) {
+          addVote(120000 / ioi2, recency * 0.78);
+        }
+      }
+
+      if (i - 4 >= 0) {
+        const ioi4 = this.onsetHistory[i] - this.onsetHistory[i - 4];
+        if (ioi4 >= 1350 && ioi4 <= 2750) {
+          addVote(240000 / ioi4, recency * 0.68);
         }
       }
     }
