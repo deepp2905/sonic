@@ -63,13 +63,16 @@ export interface MotionFrame {
   /** Slow sinusoidal idle breathing scalar (0..1) */
   idleBreath: number;
 
-  // Calm liquid percussion (80–120ms attack, 500–700ms release, pre-beat anticipation)
+  // Calm liquid percussion (snappy responsive attack/release, pre-beat anticipation)
+  bassPunch: number;
   kickPulse: number;
   snarePulse: number;
   hatPulse: number;
   beatPulse: number;
   /** 0..1 smooth anticipation ramp rising ~100ms before the predicted beat */
   anticipation: number;
+  /** 0..1 smooth mix toward resting default states during mic silence */
+  micSilenceMix: number;
 
   // Interruptible velocity-preserving macro channels (DampedSpring outputs)
   energy: number;
@@ -112,8 +115,9 @@ export interface MotionFrame {
 }
 
 export class MotionLayer {
-  // Calm liquid percussion followers (80–120ms attack, 500–700ms release)
-  // Two-stage cascade eliminates sharp instantaneous corner slopes on hit entry.
+  // Responsive percussion followers (two-stage cascade eliminates 1-frame snaps)
+  private bassStage1 = 0;
+  private bassEnv = 0;
   private kickStage1 = 0;
   private kickEnv = 0;
   private snareStage1 = 0;
@@ -124,12 +128,12 @@ export class MotionLayer {
   private beatEnv = 0;
   private anticipationEnv = 0;
 
-  // Slow interruptible velocity-preserving springs (Study 05 architectural elegance)
-  private readonly energySpring = new DampedSpring(0.32, 12, 7.6, 0, 1);
-  private readonly subSpring = new DampedSpring(0.28, 18, 8.8, 0, 1);
-  private readonly midSpring = new DampedSpring(0.22, 20, 9.4, 0, 1);
-  private readonly airSpring = new DampedSpring(0.18, 26, 10.6, 0, 1);
-  private readonly colorSpring = new DampedSpring(0.15, 8, 5.8, 0, 1);
+  // Interruptible velocity-preserving springs tuned for lively response
+  private readonly energySpring = new DampedSpring(0.32, 24, 9.2, 0, 1);
+  private readonly subSpring = new DampedSpring(0.28, 34, 10.5, 0, 1);
+  private readonly midSpring = new DampedSpring(0.22, 34, 10.8, 0, 1);
+  private readonly airSpring = new DampedSpring(0.18, 42, 11.8, 0, 1);
+  private readonly colorSpring = new DampedSpring(0.15, 16, 7.2, 0, 1);
   private readonly camZoomSpring = new DampedSpring(0.0, 10, 6.8, 0, 1);
   private readonly camSwaySpring = new DampedSpring(0.0, 6.5, 5.2, -1, 1);
   private readonly tensionSpring = new DampedSpring(0.0, 12, 7.4, 0, 1);
@@ -137,6 +141,7 @@ export class MotionLayer {
   private readonly buildSpring = new DampedSpring(0.0, 11, 7.0, 0, 1);
   private readonly dropSpring = new DampedSpring(0.0, 16, 8.2, 0, 1);
   private readonly idleSpring = new DampedSpring(0.0, 6, 5.2, 0, 1);
+  private readonly micSilenceSpring = new DampedSpring(0.0, 9.5, 6.2, 0, 1);
   private readonly lumSpring = new DampedSpring(0.0, 18, 9.0, 0, 1);
 
   private elapsedSec = 0;
@@ -163,11 +168,13 @@ export class MotionLayer {
     elapsedSec: 0,
     driftTime: 0,
     idleBreath: 0.5,
+    bassPunch: 0,
     kickPulse: 0,
     snarePulse: 0,
     hatPulse: 0,
     beatPulse: 0,
     anticipation: 0,
+    micSilenceMix: 0,
     energy: 0.32,
     subWeight: 0.28,
     midBody: 0.22,
@@ -236,21 +243,25 @@ export class MotionLayer {
     // 2. Sanitize & clamp ALL incoming values (reject NaN & Infinity)
     const playing = Boolean(input.playing);
     const isSilence = Boolean(input.isSilence);
-    const inSub = playing ? finiteClamp(input.rawSub, 0, 1, 0) : 0;
-    const inKick = playing ? finiteClamp(input.rawKick, 0, 1, 0) : 0;
-    const inMid = playing ? finiteClamp(input.rawMid, 0, 1, 0) : 0;
-    const inAir = playing ? finiteClamp(input.rawAir, 0, 1, 0) : 0;
-    const inEnergy = playing ? finiteClamp(input.rawEnergy, 0, 1, 0) : 0.06;
-    const inKickOnset = playing ? finiteClamp(input.kickOnset, 0, 1, 0) : 0;
-    const inSnareOnset = playing ? finiteClamp(input.snareOnset, 0, 1, 0) : 0;
-    const inHatOnset = playing ? finiteClamp(input.hatOnset, 0, 1, 0) : 0;
+    const micSilenceTarget = input.source === 'mic' && (!playing || isSilence) ? 1.0 : 0.0;
+    const micSilenceMix = this.micSilenceSpring.step(micSilenceTarget, dtSec);
+    const micActive = 1 - micSilenceMix;
+
+    const inSub = playing ? finiteClamp(input.rawSub, 0, 1, 0) * micActive : 0;
+    const inKick = playing ? finiteClamp(input.rawKick, 0, 1, 0) * micActive : 0;
+    const inMid = playing ? finiteClamp(input.rawMid, 0, 1, 0) * micActive : 0;
+    const inAir = playing ? finiteClamp(input.rawAir, 0, 1, 0) * micActive : 0;
+    const inEnergy = playing ? finiteClamp(input.rawEnergy, 0, 1, 0) * micActive : 0.06 * micActive;
+    const inKickOnset = playing ? finiteClamp(input.kickOnset, 0, 1, 0) * micActive : 0;
+    const inSnareOnset = playing ? finiteClamp(input.snareOnset, 0, 1, 0) * micActive : 0;
+    const inHatOnset = playing ? finiteClamp(input.hatOnset, 0, 1, 0) * micActive : 0;
     const inBeatPhase = wrapPhase01(input.beatPhase);
     const inBpm = finiteClamp(input.bpm, 90, 165, 125);
     const inNextBeatMs = finiteClamp(input.nextBeatMs, 0, 2000, 480);
     const inConf = playing ? finiteClamp(input.beatConfidence, 0, 1, 0) : 0;
     const inStructConf = playing ? finiteClamp(input.structureConfidence, 0, 1, 0) : 0;
-    const inTension = playing ? finiteClamp(input.tension, 0, 1, 0) : 0;
-    const inDrop = playing ? finiteClamp(input.dropTrigger, 0, 1, 0) : 0;
+    const inTension = playing ? finiteClamp(input.tension, 0, 1, 0) * micActive : 0;
+    const inDrop = playing ? finiteClamp(input.dropTrigger, 0, 1, 0) * micActive : 0;
 
     // Soft crossfade envelope after source switch or hard cut (never snaps or blanks)
     let cutSoftener = 1.0;
@@ -260,7 +271,7 @@ export class MotionLayer {
       cutSoftener = 0.42 + 0.58 * finiteClamp(u, 0, 1, 1);
     }
 
-    // Always-moving slow drift clock & breathing cycle (stays alive even in silence)
+    // Always-moving slow drift clock & breathing cycle (stays alive even in non-mic silence)
     const driftSpeed = playing && !isSilence ? 0.48 + this.prevEnergyOut * 0.62 : 0.35;
     this.driftTime += dtSec * driftSpeed;
     const idleBreath = 0.5 + 0.5 * Math.sin(this.driftTime * 0.92);
@@ -281,42 +292,70 @@ export class MotionLayer {
         rawAntic = (0.72 + 0.28 * u) * confGain;
       }
     }
-    const aTau = rawAntic > this.anticipationEnv ? 36 : 190;
-    this.anticipationEnv += (rawAntic * cutSoftener - this.anticipationEnv) * expAlpha(dtMs, aTau);
+    const aTau = rawAntic * micActive > this.anticipationEnv ? 28 : 150;
+    this.anticipationEnv += (rawAntic * cutSoftener * micActive - this.anticipationEnv) * expAlpha(dtMs, aTau);
 
-    // 4. Calm liquid percussion: 80–120 ms attack, 500–700 ms release
-    //    Two-stage soft easing ensures zero sharp corners or single-frame snaps.
-    const kickTarget =
-      Math.max(inKick * 0.92, inKickOnset > 0.5 ? 0.92 : 0, this.anticipationEnv * 0.85) * cutSoftener;
-    const snareTarget = Math.max(inMid * 0.42, inSnareOnset > 0.5 ? 0.86 : 0) * cutSoftener;
-    const hatTarget = Math.max(inAir * 0.48, inHatOnset > 0.5 ? 0.78 : 0) * cutSoftener;
+    // 4. Punchy bass & responsive percussion followers (smooth two-stage cascade)
+    const bassRaw = finiteClamp(
+      Math.max(inSub * 1.15, inKick * 1.38, inKickOnset > 0.35 ? 1.0 : 0, this.anticipationEnv * 0.9) *
+        cutSoftener *
+        micActive,
+      0,
+      1,
+      0
+    );
+    const bassTarget = Math.pow(bassRaw, 0.72) * micActive;
+    const ba1 = expAlpha(dtMs, bassTarget > this.bassStage1 ? 14 : 125);
+    this.bassStage1 += (bassTarget - this.bassStage1) * ba1;
+    const ba2 = expAlpha(dtMs, this.bassStage1 > this.bassEnv ? 18 : 165);
+    this.bassEnv += (this.bassStage1 - this.bassEnv) * ba2;
 
-    // Stage 1 -> Stage 2 time constants:
-    //   Attack:  ~42-46ms per stage -> ~88-115ms to reach ~90% smooth peak
-    //   Release: ~145-160ms         -> ~560-640ms peak->10% release
-    const kA1 = expAlpha(dtMs, kickTarget > this.kickStage1 ? 42 : 148);
+    const kickTarget = finiteClamp(
+      Math.max(inKick * 1.28, inKickOnset > 0.35 ? 1.0 : 0, this.anticipationEnv * 0.92) *
+        cutSoftener *
+        micActive,
+      0,
+      1,
+      0
+    );
+    const snareTarget = finiteClamp(
+      Math.max(inMid * 0.75, inSnareOnset > 0.35 ? 0.98 : 0) * cutSoftener * micActive,
+      0,
+      1,
+      0
+    );
+    const hatTarget = finiteClamp(
+      Math.max(inAir * 0.88, inHatOnset > 0.35 ? 0.95 : 0) * cutSoftener * micActive,
+      0,
+      1,
+      0
+    );
+
+    const kA1 = expAlpha(dtMs, kickTarget > this.kickStage1 ? 18 : 110);
     this.kickStage1 += (kickTarget - this.kickStage1) * kA1;
-    const kA2 = expAlpha(dtMs, this.kickStage1 > this.kickEnv ? 44 : 158);
+    const kA2 = expAlpha(dtMs, this.kickStage1 > this.kickEnv ? 20 : 135);
     this.kickEnv += (this.kickStage1 - this.kickEnv) * kA2;
 
-    const sA1 = expAlpha(dtMs, snareTarget > this.snareStage1 ? 45 : 138);
+    const sA1 = expAlpha(dtMs, snareTarget > this.snareStage1 ? 20 : 105);
     this.snareStage1 += (snareTarget - this.snareStage1) * sA1;
-    const sA2 = expAlpha(dtMs, this.snareStage1 > this.snareEnv ? 46 : 148);
+    const sA2 = expAlpha(dtMs, this.snareStage1 > this.snareEnv ? 22 : 120);
     this.snareEnv += (this.snareStage1 - this.snareEnv) * sA2;
 
-    const hA1 = expAlpha(dtMs, hatTarget > this.hatStage1 ? 40 : 112);
+    const hA1 = expAlpha(dtMs, hatTarget > this.hatStage1 ? 16 : 80);
     this.hatStage1 += (hatTarget - this.hatStage1) * hA1;
-    const hA2 = expAlpha(dtMs, this.hatStage1 > this.hatEnv ? 42 : 122);
+    const hA2 = expAlpha(dtMs, this.hatStage1 > this.hatEnv ? 18 : 95);
     this.hatEnv += (this.hatStage1 - this.hatEnv) * hA2;
 
     const beatTarget =
       Math.max(
         this.anticipationEnv * 0.96,
-        inKickOnset > 0.5 ? (inConf < 0.35 ? 0.88 : 0.62) : 0
-      ) * cutSoftener;
-    const bA1 = expAlpha(dtMs, beatTarget > this.beatStage1 ? 26 : 148);
+        inKickOnset > 0.5 ? (inConf < 0.35 ? 0.92 : 0.74) : 0
+      ) *
+      cutSoftener *
+      micActive;
+    const bA1 = expAlpha(dtMs, beatTarget > this.beatStage1 ? 16 : 115);
     this.beatStage1 += (beatTarget - this.beatStage1) * bA1;
-    const bA2 = expAlpha(dtMs, this.beatStage1 > this.beatEnv ? 28 : 158);
+    const bA2 = expAlpha(dtMs, this.beatStage1 > this.beatEnv ? 18 : 130);
     this.beatEnv += (this.beatStage1 - this.beatEnv) * bA2;
 
     // 5. Calm idle target when paused, silent, or beat confidence is low/ambiguous
@@ -334,10 +373,10 @@ export class MotionLayer {
                 : 0;
     const calmIdle = this.idleSpring.step(lowConfFactor, dtSec);
 
-    // 6. Slow interruptible velocity-preserving springs
-    const isBreak = playing && input.musicalState === 'breakdown' ? 1 : 0;
-    const isBuild = playing && input.musicalState === 'build' ? 1 : 0;
-    const isDrop = playing && input.musicalState === 'drop' ? 1 : 0;
+    // 6. Interruptible velocity-preserving springs
+    const isBreak = playing && input.musicalState === 'breakdown' ? micActive : 0;
+    const isBuild = playing && input.musicalState === 'build' ? micActive : 0;
+    const isDrop = playing && input.musicalState === 'drop' ? micActive : 0;
 
     // Subtle smooth velocity lift on fresh confirmed drop (never teleports or spikes)
     if (inDrop > 0.65 && this.lastInputDrop <= 0.65) {
@@ -347,31 +386,43 @@ export class MotionLayer {
     }
     this.lastInputDrop = inDrop;
 
-    const idleEnergyFloor = 0.14 + idleBreath * 0.08;
-    const targetEnergy = inEnergy * (1 - calmIdle * 0.48) + idleEnergyFloor * (calmIdle * 0.48);
-    const targetSub = inSub * (1 - calmIdle * 0.38) + (0.08 + idleBreath * 0.06) * calmIdle;
-    const targetMid = inMid * (1 - calmIdle * 0.35) + (0.06 + idleBreath * 0.05) * calmIdle;
-    const targetAir = inAir * (1 - calmIdle * 0.32) + (0.04 + idleBreath * 0.03) * calmIdle;
+    const idleEnergyFloor = (0.14 + idleBreath * 0.08) * micActive;
+    const targetEnergy =
+      (inEnergy * (1 - calmIdle * 0.48) + idleEnergyFloor * (calmIdle * 0.48)) * micActive;
+    const targetSub =
+      (inSub * (1 - calmIdle * 0.38) + (0.08 + idleBreath * 0.06) * calmIdle) * micActive;
+    const targetMid =
+      (inMid * (1 - calmIdle * 0.35) + (0.06 + idleBreath * 0.05) * calmIdle) * micActive;
+    const targetAir =
+      (inAir * (1 - calmIdle * 0.32) + (0.04 + idleBreath * 0.03) * calmIdle) * micActive;
 
     const breakMix = this.breakSpring.step(isBreak, dtSec);
     const buildMix = this.buildSpring.step(isBuild, dtSec);
     const dropMix = this.dropSpring.step(isDrop, dtSec);
-    const sceneTension = this.tensionSpring.step(Math.max(inTension, buildMix * 0.7), dtSec);
+    const sceneTension = this.tensionSpring.step(Math.max(inTension, buildMix * 0.7) * micActive, dtSec);
 
     const energy = this.energySpring.step(targetEnergy, dtSec);
     const subWeight = this.subSpring.step(targetSub, dtSec);
     const midBody = this.midSpring.step(targetMid, dtSec);
     const airShimmer = this.airSpring.step(targetAir, dtSec);
 
-    const targetColor = finiteClamp(energy * 0.55 + sceneTension * 0.25 + dropMix * 0.35 - breakMix * 0.2, 0, 1, 0);
-    const targetZoom = finiteClamp(energy * 0.35 + dropMix * 0.45 + sceneTension * 0.2 - breakMix * 0.15, 0, 1, 0);
-    const targetSway = Math.sin(this.driftTime * (0.48 + energy * 0.22)) * (0.3 + 0.38 * (1 - calmIdle * 0.4));
-    const targetLum = finiteClamp(
-      inDrop * 0.45 + dropMix * 0.32 + this.kickEnv * 0.14 * (1 - calmIdle * 0.7),
-      0,
-      1,
-      0
-    );
+    const targetColor =
+      finiteClamp(energy * 0.55 + sceneTension * 0.25 + dropMix * 0.35 - breakMix * 0.2, 0, 1, 0) *
+      micActive;
+    const targetZoom =
+      finiteClamp(energy * 0.35 + dropMix * 0.45 + sceneTension * 0.2 - breakMix * 0.15, 0, 1, 0) *
+      micActive;
+    const targetSway =
+      Math.sin(this.driftTime * (0.48 + energy * 0.22)) *
+      (0.3 + 0.38 * (1 - calmIdle * 0.4)) *
+      micActive;
+    const targetLum =
+      finiteClamp(
+        inDrop * 0.45 + dropMix * 0.32 + this.kickEnv * 0.14 * (1 - calmIdle * 0.7),
+        0,
+        1,
+        0
+      ) * micActive;
 
     const colorShift = this.colorSpring.step(targetColor, dtSec);
     const cameraZoom = this.camZoomSpring.step(targetZoom, dtSec);
@@ -429,26 +480,28 @@ export class MotionLayer {
     this.prevColorOut = safeColor;
     this.prevLumOut = safeLum;
 
-    // 7. Sanitize & calmly smooth spectrum[64] (44ms attack / 240ms release) and waveform[128]
+    // 7. Sanitize & responsively smooth spectrum[64] (20ms attack / 150ms release) and waveform[128]
     const specOut = this.frame.spectrum;
     const specIn = input.spectrum;
     const sCount = Math.min(MOTION_SPECTRUM_BINS, specIn ? specIn.length : 0);
     for (let i = 0; i < MOTION_SPECTRUM_BINS; i++) {
-      const raw = i < sCount && playing ? finiteClamp(specIn[i], 0, 1, 0) : 0;
-      const idleWave = 0.04 + 0.035 * Math.sin(this.driftTime * 0.85 + i * 0.2);
-      const target = Math.max(raw * (1 - calmIdle * 0.45), idleWave * (0.35 + calmIdle * 0.65));
-      const tau = target > specOut[i] ? 44 : 240;
+      const raw = i < sCount && playing ? finiteClamp(specIn[i] * 1.28, 0, 1, 0) * micActive : 0;
+      const idleWave = (0.04 + 0.035 * Math.sin(this.driftTime * 0.85 + i * 0.2)) * micActive;
+      const target =
+        Math.max(raw * (1 - calmIdle * 0.45), idleWave * (0.35 + calmIdle * 0.65)) * micActive;
+      const tau = target > specOut[i] ? 20 : 150;
       specOut[i] = finiteClamp(specOut[i] + (target - specOut[i]) * expAlpha(dtMs, tau), 0, 1, 0);
     }
 
     const waveOut = this.frame.waveform;
     const waveIn = input.waveform;
     const wCount = Math.min(MOTION_WAVEFORM_SAMPLES, waveIn ? waveIn.length : 0);
-    const wAlpha = expAlpha(dtMs, 38);
+    const wAlpha = expAlpha(dtMs, 30);
     for (let i = 0; i < MOTION_WAVEFORM_SAMPLES; i++) {
-      const raw = i < wCount && playing ? finiteClamp(waveIn[i], -1, 1, 0) : 0;
-      const idleW = Math.sin(this.driftTime * 1.15 + i * 0.12) * 0.07 * Math.max(0.25, calmIdle);
-      const target = raw * (1 - calmIdle * 0.45) + idleW;
+      const raw = i < wCount && playing ? finiteClamp(waveIn[i], -1, 1, 0) * micActive : 0;
+      const idleW =
+        Math.sin(this.driftTime * 1.15 + i * 0.12) * 0.07 * Math.max(0.25, calmIdle) * micActive;
+      const target = (raw * (1 - calmIdle * 0.45) + idleW) * micActive;
       waveOut[i] = finiteClamp(waveOut[i] + (target - waveOut[i]) * wAlpha, -1, 1, 0);
     }
 
@@ -460,11 +513,13 @@ export class MotionLayer {
     f.driftTime = this.driftTime;
     f.idleBreath = finiteClamp(idleBreath, 0, 1, 0.5);
 
+    f.bassPunch = finiteClamp(this.bassEnv, 0, 1, 0);
     f.kickPulse = finiteClamp(this.kickEnv, 0, 1, 0);
     f.snarePulse = finiteClamp(this.snareEnv, 0, 1, 0);
     f.hatPulse = finiteClamp(this.hatEnv, 0, 1, 0);
     f.beatPulse = finiteClamp(this.beatEnv, 0, 1, 0);
     f.anticipation = finiteClamp(this.anticipationEnv, 0, 1, 0);
+    f.micSilenceMix = finiteClamp(micSilenceMix, 0, 1, 0);
 
     f.energy = finiteClamp(safeEnergy, 0, 1, 0);
     f.subWeight = finiteClamp(subWeight, 0, 1, 0);

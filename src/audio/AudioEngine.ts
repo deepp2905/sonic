@@ -30,7 +30,7 @@ export const GENRE_PRESETS: Record<GenrePreset, GenrePresetConfig> = {
     caption: 'Deep Minimal',
     tuning: {
       bpm: 125,
-      sensitivity: 0.95,
+      sensitivity: 1.15,
       attackMs: 20,
       releaseMs: 260,
       latencyOffsetMs: 0,
@@ -42,7 +42,7 @@ export const GENRE_PRESETS: Record<GenrePreset, GenrePresetConfig> = {
     caption: 'Warehouse',
     tuning: {
       bpm: 134,
-      sensitivity: 1.15,
+      sensitivity: 1.3,
       attackMs: 10,
       releaseMs: 140,
       latencyOffsetMs: 0,
@@ -54,7 +54,7 @@ export const GENRE_PRESETS: Record<GenrePreset, GenrePresetConfig> = {
     caption: 'Peak Energy',
     tuning: {
       bpm: 142,
-      sensitivity: 1.35,
+      sensitivity: 1.45,
       attackMs: 12,
       releaseMs: 210,
       latencyOffsetMs: 0,
@@ -629,7 +629,7 @@ export class AudioEngine {
       this.synth?.setBpm(this.tuning.bpm);
     }
     if (typeof partial.sensitivity === 'number') {
-      this.tuning.sensitivity = clamp(partial.sensitivity, 0.4, 2.0);
+      this.tuning.sensitivity = clamp(partial.sensitivity, 0.4, 2.5);
     }
     if (typeof partial.attackMs === 'number') {
       this.tuning.attackMs = clamp(partial.attackMs, 4, 60);
@@ -965,30 +965,41 @@ export class AudioEngine {
       this.frame.holdingTempo = bc.holdingTempo;
       this.frame.ambiguousTempo = bc.ambiguousTempo;
 
-      if (this.source === 'demo' && this.synth) {
-        scaledSub = clamp(rawSub * sensitivity, 0, 1);
-        scaledKick = clamp(rawKick * sensitivity, 0, 1);
-        scaledMid = clamp(rawMid * sensitivity, 0, 1);
-        scaledAir = clamp(rawAir * sensitivity, 0, 1);
-      } else {
-        // Adaptive per-band AGC / noise-floor normalization for live device & mic audio
-        const subNorm = this.updateAdaptiveBand(rawSub, dtMs, 'sub');
-        const kickNorm = this.updateAdaptiveBand(rawKick, dtMs, 'kick');
-        const midNorm = this.updateAdaptiveBand(rawMid, dtMs, 'mid');
-        const airNorm = this.updateAdaptiveBand(rawAir, dtMs, 'air');
+      const micSilent = isMic && ss.isSilence;
 
-        scaledSub = softKnee(Math.pow(subNorm, 0.82) * sensitivity);
-        scaledKick = softKnee(Math.pow(kickNorm, 0.82) * sensitivity);
-        scaledMid = softKnee(midNorm * sensitivity);
-        scaledAir = softKnee(airNorm * sensitivity);
-      }
-
-      if (bc.kickOnset > 0.5) {
-        this.frame.onset = 1.0;
-        scaledKick = clamp(scaledKick + 0.26, 0, 1);
-      } else {
+      if (micSilent) {
+        scaledSub = 0;
+        scaledKick = 0;
+        scaledMid = 0;
+        scaledAir = 0;
         this.frame.onset *= Math.exp(-dtMs / 115);
         if (this.frame.onset < 0.002) this.frame.onset = 0;
+      } else {
+        if (this.source === 'demo' && this.synth) {
+          scaledSub = clamp(rawSub * sensitivity, 0, 1);
+          scaledKick = clamp(rawKick * sensitivity, 0, 1);
+          scaledMid = clamp(rawMid * sensitivity, 0, 1);
+          scaledAir = clamp(rawAir * sensitivity, 0, 1);
+        } else {
+          // Adaptive per-band AGC / noise-floor normalization for live device & mic audio
+          const subNorm = this.updateAdaptiveBand(rawSub, dtMs, 'sub');
+          const kickNorm = this.updateAdaptiveBand(rawKick, dtMs, 'kick');
+          const midNorm = this.updateAdaptiveBand(rawMid, dtMs, 'mid');
+          const airNorm = this.updateAdaptiveBand(rawAir, dtMs, 'air');
+
+          scaledSub = softKnee(Math.pow(subNorm, 0.82) * sensitivity);
+          scaledKick = softKnee(Math.pow(kickNorm, 0.82) * sensitivity);
+          scaledMid = softKnee(midNorm * sensitivity);
+          scaledAir = softKnee(airNorm * sensitivity);
+        }
+
+        if (bc.kickOnset > 0.5) {
+          this.frame.onset = 1.0;
+          scaledKick = clamp(scaledKick + 0.26, 0, 1);
+        } else {
+          this.frame.onset *= Math.exp(-dtMs / 115);
+          if (this.frame.onset < 0.002) this.frame.onset = 0;
+        }
       }
 
       if (bc.snareOnset > 0.5) {
@@ -1032,7 +1043,7 @@ export class AudioEngine {
         const tiltedBin = readBandEnergy(this.freqBins, f0, f1, hzPerBin) * tilt;
         const normalizedBin =
           this.source === 'demo' ? tiltedBin : tiltedBin / this.peakSpec;
-        const rawBin = clamp(normalizedBin * sensitivity, 0, 1);
+        const rawBin = micSilent ? 0 : clamp(normalizedBin * sensitivity, 0, 1);
         spec[i] = smoothAsymmetric(spec[i], rawBin, dtMs, attackMs, releaseMs);
       }
 
