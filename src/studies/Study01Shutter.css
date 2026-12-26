@@ -6,11 +6,9 @@
 
 .study01-root {
   --shutter-r: min(14.8vw, 23.6vh, 222px);
-  --shutter-orb-size: calc(var(--shutter-r) * 2.04);
-  --shutter-halo-size: calc(var(--shutter-r) * 2.85);
+  --shutter-halo-size: calc(var(--shutter-r) * 2.65);
   --shutter-aperture-w: calc(var(--shutter-r) * 2.02);
   --shutter-aperture-h: calc(var(--shutter-r) * 2.18);
-  --shutter-vernier-offset: calc(var(--shutter-r) * 1.236);
 
   position: relative;
   width: 100%;
@@ -38,7 +36,7 @@
   pointer-events: none;
 }
 
-/* Layer 1: Ambient Spectral Halo */
+/* Layer 1: Barely-visible outer ambient glow */
 .study01-halo-wrap {
   width: var(--shutter-halo-size);
   height: var(--shutter-halo-size);
@@ -54,27 +52,11 @@
   transform: translateZ(0);
 }
 
-/* Layer 2: Spectral Core Orb */
-.study01-orb-wrap {
-  width: var(--shutter-orb-size);
-  height: var(--shutter-orb-size);
-  z-index: 2;
-}
-
-.study01-orb {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  filter: blur(4px);
-  will-change: transform, opacity;
-  transform: translateZ(0);
-}
-
-/* Layer 3: 20 Horizontal Fluted-Glass Circular-Chord Louver Slices */
+/* Layer 2: 20 Horizontal Fluted-Glass Circular-Chord Louver Slices */
 .study01-stack-wrap {
   width: var(--shutter-aperture-w);
   height: var(--shutter-aperture-h);
-  z-index: 3;
+  z-index: 2;
 }
 
 .study01-stack {
@@ -84,7 +66,10 @@
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
+  gap: 3px;
   overflow: visible;
+  will-change: transform;
+  transform: translateZ(0);
 }
 
 .study01-slat {
@@ -93,60 +78,19 @@
   min-height: 0;
   border-radius: 2.5px;
   overflow: hidden;
+  background-repeat: no-repeat;
   will-change: transform, opacity;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
 }
 
-/* Tight optical troughs confined strictly between adjacent slices */
-.study01-trough {
-  flex: 0 0 2.5px;
-  height: 2.5px;
-  background-color: var(--bg);
-  opacity: 0.94;
-  border-radius: 999px;
-  pointer-events: none;
-}
-
-/* Layer 4: Flanking Vernier Scale Ticks */
-.study01-vernier {
-  position: absolute;
-  top: 0;
-  height: var(--shutter-aperture-h);
-  transform: translateY(-50%);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  z-index: 4;
-  pointer-events: none;
-}
-
-.study01-vernier--left {
-  right: var(--shutter-vernier-offset);
-  align-items: flex-end;
-}
-
-.study01-vernier--right {
-  left: var(--shutter-vernier-offset);
-  align-items: flex-start;
-}
-
-.study01-tick {
-  height: 1px;
-  flex-shrink: 0;
-}
-
-.study01-tick--major {
-  width: 10px;
-}
-
-.study01-tick--minor {
-  width: 5px;
-}
-
 /* Reduced motion: disable compositor hints for displacement */
 .study01-root[data-reduced-motion='true'] .study01-halo,
-.study01-root[data-reduced-motion='true'] .study01-orb,
+.study01-root[data-reduced-motion='true'] .study01-stack {
+  transform: none;
+  will-change: auto;
+}
+
 .study01-root[data-reduced-motion='true'] .study01-slat {
   transform: none;
   will-change: opacity;

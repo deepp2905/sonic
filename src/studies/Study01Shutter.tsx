@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
 import './Study01Shutter.css';
@@ -11,37 +11,29 @@ export interface Study01ShutterProps {
 }
 
 const SHUTTER_SLATS = 20;
-const VERNIER_TICKS = 11;
 
 interface SlatGeometry {
   index: number;
   t: number;
   chord: number;
   specBin: number;
-  troughChord: number | null;
 }
 
 const SLAT_GEOMETRY: readonly SlatGeometry[] = (() => {
-  const chords: number[] = [];
+  const out: SlatGeometry[] = [];
   for (let i = 0; i < SHUTTER_SLATS; i++) {
     const t = (i + 0.5) / SHUTTER_SLATS;
     const ny = (t - 0.5) * 2;
-    chords.push(Math.sqrt(Math.max(0, 1 - ny * ny * 0.96)));
-  }
-
-  return chords.map((chord, i) => {
-    const t = (i + 0.5) / SHUTTER_SLATS;
-    return {
+    const chord = Math.sqrt(Math.max(0, 1 - ny * ny * 0.96));
+    out.push({
       index: i,
       t,
       chord,
       specBin: Math.min(63, Math.floor(t * 48)),
-      troughChord: i < SHUTTER_SLATS - 1 ? Math.max(chord, chords[i + 1]) : null,
-    };
-  });
+    });
+  }
+  return out;
 })();
-
-const TICK_INDICES = Array.from({ length: VERNIER_TICKS }, (_, i) => i);
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.trim().replace(/^#/, '');
@@ -77,12 +69,10 @@ export function Study01Shutter({
 }: Study01ShutterProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const haloRef = useRef<HTMLDivElement | null>(null);
-  const orbRef = useRef<HTMLDivElement | null>(null);
+  const stackRef = useRef<HTMLDivElement | null>(null);
   const slatRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-  // Persistent phase & per-slat smoothing buffers across palette / mode / reducedMotion toggles
-  const orbAngleRef = useRef(0);
-  const prevDriftTimeRef = useRef<number | null>(null);
+  // Persistent per-slat smoothing buffers across palette / mode / reducedMotion toggles
   const prevDxRef = useRef<Float32Array | null>(null);
   const prevScaleXRef = useRef<Float32Array | null>(null);
   const vpScaleRef = useRef(1);
@@ -101,53 +91,23 @@ export function Study01Shutter({
 
   const visuals = useMemo(() => {
     const [s0, s1, s2, s3] = tokens.stops;
-    const bevelLight = isLight ? 'rgba(255, 255, 255, 0.58)' : 'rgba(255, 255, 255, 0.22)';
-    const bevelDark = isLight ? 'rgba(0, 0, 0, 0.28)' : 'rgba(0, 0, 0, 0.42)';
-    const fresnel = `linear-gradient(180deg, ${bevelLight} 0%, rgba(255, 255, 255, 0.04) 24%, rgba(0, 0, 0, 0) 48%, ${bevelDark} 100%)`;
+    const bevelLight = isLight ? 'rgba(255, 255, 255, 0.50)' : 'rgba(255, 255, 255, 0.18)';
+    const bevelDark = isLight ? 'rgba(0, 0, 0, 0.22)' : 'rgba(0, 0, 0, 0.34)';
+    const fresnel = `linear-gradient(180deg, ${bevelLight} 0%, rgba(255, 255, 255, 0.03) 24%, rgba(0, 0, 0, 0) 48%, ${bevelDark} 100%)`;
 
-    const haloBg = [
-      `radial-gradient(circle at 50% 24%, ${hexToRgba(s3, isLight ? 0.52 : 0.72)} 0%, rgba(0, 0, 0, 0) 50%)`,
-      `radial-gradient(circle at 28% 34%, ${hexToRgba(s0, isLight ? 0.68 : 0.84)} 0%, rgba(0, 0, 0, 0) 56%)`,
-      `radial-gradient(circle at 74% 30%, ${hexToRgba(s2, isLight ? 0.62 : 0.78)} 0%, rgba(0, 0, 0, 0) 54%)`,
-      `radial-gradient(circle at 34% 72%, ${hexToRgba(s2, isLight ? 0.64 : 0.80)} 0%, rgba(0, 0, 0, 0) 58%)`,
-      `radial-gradient(circle at 70% 68%, ${hexToRgba(s1, isLight ? 0.58 : 0.72)} 0%, rgba(0, 0, 0, 0) 55%)`,
-      `radial-gradient(circle at 50% 50%, ${hexToRgba(s2, isLight ? 0.30 : 0.48)} 0%, rgba(0, 0, 0, 0) 70%)`,
-    ].join(', ');
+    // Single barely-visible outer ambient glow
+    const haloBg = `radial-gradient(circle at 50% 50%, ${hexToRgba(s1, 0.52)} 0%, ${hexToRgba(s2, 0.22)} 46%, rgba(0, 0, 0, 0) 72%)`;
 
-    const orbBg = isLight
-      ? [
-          `radial-gradient(circle at 28% 26%, ${hexToRgba(s0, 0.96)} 0%, ${hexToRgba(s1, 0.62)} 42%, rgba(0, 0, 0, 0) 74%)`,
-          `radial-gradient(circle at 74% 28%, ${hexToRgba(s1, 0.92)} 0%, ${hexToRgba(s2, 0.52)} 40%, rgba(0, 0, 0, 0) 72%)`,
-          `radial-gradient(circle at 70% 74%, ${hexToRgba(s0, 0.94)} 0%, ${hexToRgba(s1, 0.56)} 42%, rgba(0, 0, 0, 0) 74%)`,
-          `radial-gradient(circle at 26% 72%, ${hexToRgba(s2, 0.88)} 0%, ${hexToRgba(s3, 0.48)} 38%, rgba(0, 0, 0, 0) 70%)`,
-          `conic-gradient(from 32deg at 50% 50%, ${s0}, ${s1}, ${s2}, ${s0}, ${s1}, ${s0})`,
-        ].join(', ')
-      : [
-          `radial-gradient(circle at 26% 24%, ${hexToRgba(s0, 0.94)} 0%, ${hexToRgba(s0, 0.4)} 34%, rgba(0, 0, 0, 0) 68%)`,
-          `radial-gradient(circle at 76% 24%, ${hexToRgba(s1, 0.92)} 0%, ${hexToRgba(s1, 0.38)} 36%, rgba(0, 0, 0, 0) 70%)`,
-          `radial-gradient(circle at 74% 76%, ${hexToRgba(s2, 0.94)} 0%, ${hexToRgba(s2, 0.42)} 36%, rgba(0, 0, 0, 0) 70%)`,
-          `radial-gradient(circle at 26% 76%, ${hexToRgba(s3, 0.92)} 0%, ${hexToRgba(s3, 0.4)} 35%, rgba(0, 0, 0, 0) 68%)`,
-          `conic-gradient(from 32deg at 50% 50%, ${s0}, ${s1}, ${s2}, ${s3}, ${s0})`,
-        ].join(', ');
-
-    const evenSlatBg = isLight
-      ? `${fresnel}, linear-gradient(90deg, ${hexToRgba(s3, 0.35)} 0%, ${hexToRgba(s2, 0.86)} 18%, ${hexToRgba(s1, 0.94)} 48%, ${hexToRgba(s0, 0.96)} 72%, ${hexToRgba(s2, 0.78)} 88%, ${hexToRgba(s3, 0.32)} 100%)`
-      : `${fresnel}, linear-gradient(90deg, ${hexToRgba(s0, 0.14)} 0%, ${hexToRgba(s0, 0.92)} 22%, ${hexToRgba(s1, 0.95)} 56%, ${hexToRgba(s2, 0.88)} 82%, ${hexToRgba(s3, 0.12)} 100%)`;
-    const oddSlatBg = isLight
-      ? `${fresnel}, linear-gradient(90deg, ${hexToRgba(s2, 0.36)} 0%, ${hexToRgba(s0, 0.92)} 22%, ${hexToRgba(s2, 0.84)} 52%, ${hexToRgba(s1, 0.96)} 78%, ${hexToRgba(s3, 0.36)} 100%)`
-      : `${fresnel}, linear-gradient(90deg, ${hexToRgba(s1, 0.12)} 0%, ${hexToRgba(s2, 0.86)} 26%, ${hexToRgba(s3, 0.92)} 60%, ${hexToRgba(s0, 0.82)} 84%, ${hexToRgba(s1, 0.1)} 100%)`;
+    // One continuous gradient spanning the whole circular orb across all slats
+    const continuousOrbBg = `${fresnel}, linear-gradient(155deg, ${s0} 4%, ${s1} 36%, ${s2} 68%, ${s3} 96%)`;
 
     return {
       haloBg,
-      orbBg,
-      evenSlatBg,
-      oddSlatBg,
+      continuousOrbBg,
       bevelShadow: isLight
-        ? `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}, 0 1px 2px rgba(0, 0, 0, 0.08)`
+        ? `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}, 0 1px 2px rgba(0, 0, 0, 0.06)`
         : `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}`,
-      tickColor: isLight ? 'rgba(15, 16, 20, 0.24)' : 'rgba(244, 244, 242, 0.22)',
-      haloBaseOpacity: isLight ? 0.26 : 0.40,
-      orbBaseOpacity: isLight ? 0.92 : 0.96,
+      haloBaseOpacity: isLight ? 0.04 : 0.07,
     };
   }, [tokens, isLight]);
 
@@ -169,8 +129,7 @@ export function Study01Shutter({
     });
     ro.observe(rootEl);
 
-    const haloBaseOpacity = isLight ? 0.26 : 0.40;
-    const orbBaseOpacity = isLight ? 0.92 : 0.96;
+    const haloBaseOpacity = isLight ? 0.04 : 0.07;
     const prevDx = prevDxRef.current!;
     const prevScaleX = prevScaleXRef.current!;
 
@@ -179,7 +138,7 @@ export function Study01Shutter({
       prevDx.fill(0);
       prevScaleX.fill(1);
       if (haloRef.current) haloRef.current.style.transform = 'none';
-      if (orbRef.current) orbRef.current.style.transform = 'none';
+      if (stackRef.current) stackRef.current.style.transform = 'none';
       for (let i = 0; i < SHUTTER_SLATS; i++) {
         const slatEl = slatRefs.current[i];
         if (slatEl) slatEl.style.transform = 'none';
@@ -213,16 +172,6 @@ export function Study01Shutter({
       const dxEase = 0.16 * frameScale;
       const scaleEase = 0.14 * frameScale;
 
-      // Continuous drift delta (keeps slow alive rotation even in silence / calmIdle === 1)
-      let driftDelta = 0;
-      if (prevDriftTimeRef.current !== null) {
-        const rawDelta = driftTime - prevDriftTimeRef.current;
-        if (rawDelta > 0 && rawDelta < 0.2) {
-          driftDelta = rawDelta;
-        }
-      }
-      prevDriftTimeRef.current = driftTime;
-
       const idleWeight = playing ? calmIdle : 1;
       const activityScale = 1 - 0.65 * idleWeight;
       const buildOsc = buildMix * sceneTension;
@@ -232,48 +181,33 @@ export function Study01Shutter({
         1.38
       );
 
-      // Layer 1: Ambient Spectral Halo
+      // Layer 1: Barely-visible outer ambient glow
       const haloEl = haloRef.current;
       if (haloEl) {
         const haloCalm = 1 - breakdownMix * 0.28;
         const haloOpacity = clamp(
           haloBaseOpacity +
-            (subWeight * 0.08 + energy * 0.06 + beatPulse * 0.03 + idleBreath * 0.025) * haloCalm +
-            luminanceBoost * 0.14,
-          0.12,
-          isLight ? 0.5 : 0.66
+            (subWeight * 0.015 + energy * 0.012 + beatPulse * 0.008 + idleBreath * 0.006) * haloCalm +
+            luminanceBoost * 0.015,
+          0.02,
+          isLight ? 0.07 : 0.11
         );
         haloEl.style.opacity = haloOpacity.toFixed(3);
         if (!reducedMotion) {
           const haloScale =
             1 +
-            (0.018 * idleBreath + subWeight * 0.045 + energy * 0.032 + dropMix * 0.024) *
+            (0.018 * idleBreath + subWeight * 0.04 + energy * 0.028 + dropMix * 0.02) *
               (1 - breakdownMix * 0.45);
           haloEl.style.transform = `translateZ(0) scale(${haloScale.toFixed(4)})`;
         }
       }
 
-      // Layer 2: Spectral Core Orb (calm 6–8% breathing + continuous driftTime rotation)
-      const orbEl = orbRef.current;
-      if (orbEl) {
-        const orbOpacity = clamp(
-          orbBaseOpacity -
-            0.05 -
-            breakdownMix * 0.11 +
-            energy * 0.07 +
-            kickPulse * 0.03 +
-            dropMix * 0.04,
-          isLight ? 0.62 : 0.7,
-          1
-        );
-        orbEl.style.opacity = orbOpacity.toFixed(3);
-        if (!reducedMotion) {
-          const orbDriftRate = 11 + energy * 5 + buildOsc * 6 + dropMix * 3 - breakdownMix * 3.5;
-          orbAngleRef.current = (orbAngleRef.current + driftDelta * orbDriftRate) % 360;
-          const orbScale =
-            0.968 + 0.032 * idleBreath + 0.022 * subWeight + 0.014 * kickPulse + 0.01 * dropMix;
-          orbEl.style.transform = `rotate(${orbAngleRef.current.toFixed(2)}deg) scale(${orbScale.toFixed(4)})`;
-        }
+      // Layer 2: Whole slatted orb breathes calmly (6–8%)
+      const stackEl = stackRef.current;
+      if (stackEl && !reducedMotion) {
+        const orbScale =
+          0.968 + 0.032 * idleBreath + 0.022 * subWeight + 0.014 * kickPulse + 0.01 * dropMix;
+        stackEl.style.transform = `translateZ(0) scale(${orbScale.toFixed(4)})`;
       }
 
       // Layer 3: 20 Horizontal Fluted-Glass Circular-Chord Louver Slices
@@ -302,8 +236,8 @@ export function Study01Shutter({
 
         if (reducedMotion) {
           const gentleOpacity = clamp(
-            0.78 - breakdownMix * 0.04 + idleBreath * 0.03 + energy * 0.09 + kickPulse * 0.05 + spec * 0.06,
-            0.72,
+            0.84 - breakdownMix * 0.04 + idleBreath * 0.03 + energy * 0.08 + kickPulse * 0.04 + spec * 0.05,
+            0.78,
             1
           );
           slatEl.style.opacity = gentleOpacity.toFixed(3);
@@ -337,8 +271,8 @@ export function Study01Shutter({
           prevScaleX[i] = scaleX;
 
           const opacity = clamp(
-            0.84 - breakdownMix * 0.05 + spec * 0.1 + energy * 0.05 + beatPulse * 0.03 + dropMix * 0.03,
-            0.74,
+            0.90 - breakdownMix * 0.04 + spec * 0.06 + energy * 0.04 + beatPulse * 0.02 + dropMix * 0.02,
+            0.82,
             1
           );
 
@@ -366,7 +300,7 @@ export function Study01Shutter({
       aria-hidden="true"
     >
       <div className="study01-anchor">
-        {/* Layer 1: Ambient Spectral Halo */}
+        {/* Layer 1: Barely-visible outer ambient glow */}
         <div className="study01-layer study01-halo-wrap">
           <div
             ref={haloRef}
@@ -378,69 +312,29 @@ export function Study01Shutter({
           />
         </div>
 
-        {/* Layer 2: Spectral Core Orb */}
-        <div className="study01-layer study01-orb-wrap">
-          <div
-            ref={orbRef}
-            className="study01-orb"
-            style={{
-              backgroundImage: visuals.orbBg,
-              opacity: visuals.orbBaseOpacity,
-            }}
-          />
-        </div>
-
-        {/* Layer 3: 20 Horizontal Fluted-Glass Circular-Chord Louver Slices */}
+        {/* Layer 2: 20 Horizontal Fluted-Glass Circular-Chord Louver Slices (one continuous orb gradient) */}
         <div className="study01-layer study01-stack-wrap">
-          <div className="study01-stack">
+          <div ref={stackRef} className="study01-stack">
             {SLAT_GEOMETRY.map((geo) => {
-              const isEven = geo.index % 2 === 0;
+              const posYPct = `${((geo.index / (SHUTTER_SLATS - 1)) * 100).toFixed(4)}%`;
               return (
-                <Fragment key={geo.index}>
-                  <div
-                    ref={(el) => {
-                      slatRefs.current[geo.index] = el;
-                    }}
-                    className="study01-slat"
-                    style={{
-                      width: `calc(var(--shutter-r) * 2.02 * ${geo.chord.toFixed(5)})`,
-                      backgroundImage: isEven ? visuals.evenSlatBg : visuals.oddSlatBg,
-                      boxShadow: visuals.bevelShadow,
-                    }}
-                  />
-                  {geo.troughChord !== null && (
-                    <div
-                      className="study01-trough"
-                      style={{
-                        width: `calc(var(--shutter-r) * 2.12 * ${geo.troughChord.toFixed(5)})`,
-                      }}
-                    />
-                  )}
-                </Fragment>
+                <div
+                  key={geo.index}
+                  ref={(el) => {
+                    slatRefs.current[geo.index] = el;
+                  }}
+                  className="study01-slat"
+                  style={{
+                    width: `calc(var(--shutter-r) * 2.02 * ${geo.chord.toFixed(5)})`,
+                    backgroundImage: visuals.continuousOrbBg,
+                    backgroundSize: '100% 100%, var(--shutter-aperture-w) var(--shutter-aperture-h)',
+                    backgroundPosition: `center center, center ${posYPct}`,
+                    boxShadow: visuals.bevelShadow,
+                  }}
+                />
               );
             })}
           </div>
-        </div>
-
-        {/* Layer 4: Flanking Vernier Scale Ticks */}
-        <div className="study01-vernier study01-vernier--left">
-          {TICK_INDICES.map((i) => (
-            <div
-              key={i}
-              className={`study01-tick ${i % 2 === 0 ? 'study01-tick--major' : 'study01-tick--minor'}`}
-              style={{ backgroundColor: visuals.tickColor }}
-            />
-          ))}
-        </div>
-
-        <div className="study01-vernier study01-vernier--right">
-          {TICK_INDICES.map((i) => (
-            <div
-              key={i}
-              className={`study01-tick ${i % 2 === 0 ? 'study01-tick--major' : 'study01-tick--minor'}`}
-              style={{ backgroundColor: visuals.tickColor }}
-            />
-          ))}
         </div>
       </div>
     </div>
