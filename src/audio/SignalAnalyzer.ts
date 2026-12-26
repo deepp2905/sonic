@@ -40,6 +40,8 @@ export interface SignalFeatures {
   preAgcFlux: number;
   /** Spectral discontinuity score (0..1+) for track-change / hard-cut detection */
   spectralNovelty: number;
+  /** Absolute spectral centroid jump between frames (0..1) — distinguishes track cuts from drops */
+  centroidJump: number;
 }
 
 interface BiquadCoeffs {
@@ -116,6 +118,7 @@ export class SignalAnalyzer {
     preAgcHigh: 0,
     preAgcFlux: 0,
     spectralNovelty: 0,
+    centroidJump: 0,
   };
 
   public reset(): void {
@@ -323,6 +326,7 @@ export class SignalAnalyzer {
     f.preAgcHigh = preAgcHigh;
     f.preAgcFlux = clamp(broadFlux, 0, 2);
     f.spectralNovelty = spectralNovelty;
+    f.centroidJump = clamp(centroidJump, 0, 1);
 
     return f;
   }

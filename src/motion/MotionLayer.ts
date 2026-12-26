@@ -124,6 +124,10 @@ export class MotionLayer {
   private elapsedSec = 0;
   private lastInputDrop = 0;
   private stallFrames = 0;
+  private sourceCrossfadeTimer = 0;
+  private prevEnergyOut = 0.32;
+  private prevLumOut = 0;
+  private prevColorOut = 0.15;
 
   public readonly frame: MotionFrame = {
     dtSec: 1 / 60,
@@ -171,10 +175,19 @@ export class MotionLayer {
 
   /**
    * Called on input switch — keeps current MotionFrame position and velocity
-   * intact so visuals smoothly crossfade without snapping or blanking.
+   * intact and briefly softens attack gain so source switches never snap or flash.
    */
   public notifySourceSwitch(): void {
     this.stallFrames = 1;
+    this.sourceCrossfadeTimer = 0.28;
+  }
+
+  /**
+   * Called on hard track cut — softens transient bursts briefly while
+   * keeping springs smoothly coasting from their current value & velocity.
+   */
+  public notifyTrackCut(): void {
+    this.sourceCrossfadeTimer = 0.24;
   }
 
   public update(rawDtMs: number, input: Readonly<MotionLayerInput>): Readonly<MotionFrame> {
@@ -206,11 +219,19 @@ export class MotionLayer {
     const inTension = playing ? finiteClamp(input.tension, 0, 1, 0) : 0;
     const inDrop = playing ? finiteClamp(input.dropTrigger, 0, 1, 0) : 0;
 
+    // Soft crossfade envelope after source switch or hard cut (never snaps or blanks)
+    let cutSoftener = 1.0;
+    if (this.sourceCrossfadeTimer > 0) {
+      this.sourceCrossfadeTimer = Math.max(0, this.sourceCrossfadeTimer - dtSec);
+      const u = 1 - this.sourceCrossfadeTimer / 0.28;
+      cutSoftener = 0.38 + 0.62 * finiteClamp(u, 0, 1, 1);
+    }
+
     // 3. Fast percussion: 1–2 frame attack (tau 6–10ms), smooth release
     //    Reaches ~90%+ within 2 frames at 60fps (~33ms) while remaining frame-rate independent.
-    const kickTarget = Math.max(inKick, inKickOnset > 0.5 ? 1.0 : 0);
-    const snareTarget = Math.max(inMid * 0.45, inSnareOnset > 0.5 ? 1.0 : 0);
-    const hatTarget = Math.max(inAir * 0.55, inHatOnset > 0.5 ? 1.0 : 0);
+    const kickTarget = Math.max(inKick, inKickOnset > 0.5 ? 1.0 : 0) * cutSoftener;
+    const snareTarget = Math.max(inMid * 0.45, inSnareOnset > 0.5 ? 1.0 : 0) * cutSoftener;
+    const hatTarget = Math.max(inAir * 0.55, inHatOnset > 0.5 ? 1.0 : 0) * cutSoftener;
 
     const kTau = kickTarget > this.kickEnv ? 7.5 : 135;
     const sTau = snareTarget > this.snareEnv ? 8.5 : 115;
@@ -280,6 +301,17 @@ export class MotionLayer {
     const cameraSway = this.camSwaySpring.step(targetSway, dtSec);
     const luminanceBoost = this.lumSpring.step(targetLum, dtSec);
 
+    // Slew-rate guards against sudden loudness spikes / extreme transients
+    const maxEnergyStep = 1.9 * dtSec;
+    const maxColorStep = 1.4 * dtSec;
+    const maxLumStep = 3.6 * dtSec;
+    const safeEnergy = slewClamp(this.prevEnergyOut, energy, maxEnergyStep);
+    const safeColor = slewClamp(this.prevColorOut, colorShift, maxColorStep);
+    const safeLum = slewClamp(this.prevLumOut, luminanceBoost * cutSoftener, maxLumStep);
+    this.prevEnergyOut = safeEnergy;
+    this.prevColorOut = safeColor;
+    this.prevLumOut = safeLum;
+
     // 6. Sanitize & frame-rate-independently smooth spectrum[64] and waveform[128]
     const specOut = this.frame.spectrum;
     const specIn = input.spectrum;
@@ -314,15 +346,15 @@ export class MotionLayer {
     f.hatPulse = finiteClamp(this.hatEnv, 0, 1, 0);
     f.beatPulse = finiteClamp(this.beatEnv, 0, 1, 0);
 
-    f.energy = finiteClamp(energy, 0, 1, 0);
+    f.energy = finiteClamp(safeEnergy, 0, 1, 0);
     f.subWeight = finiteClamp(subWeight, 0, 1, 0);
     f.midBody = finiteClamp(midBody, 0, 1, 0);
     f.airShimmer = finiteClamp(airShimmer, 0, 1, 0);
-    f.colorShift = finiteClamp(colorShift, 0, 1, 0);
+    f.colorShift = finiteClamp(safeColor, 0, 1, 0);
     f.cameraZoom = finiteClamp(cameraZoom, 0, 1, 0);
     f.cameraSway = finiteClamp(cameraSway, -1, 1, 0);
     f.sceneTension = finiteClamp(sceneTension, 0, 1, 0);
-    f.luminanceBoost = finiteClamp(luminanceBoost, 0, 1, 0);
+    f.luminanceBoost = finiteClamp(safeLum, 0, 1, 0);
 
     f.breakdownMix = finiteClamp(breakMix, 0, 1, 0);
     f.buildMix = finiteClamp(buildMix, 0, 1, 0);
@@ -344,4 +376,11 @@ export class MotionLayer {
 
     return f;
   }
+}
+
+function slewClamp(prev: number, next: number, maxDelta: number): number {
+  const diff = next - prev;
+  if (diff > maxDelta) return prev + maxDelta;
+  if (diff < -maxDelta) return prev - maxDelta;
+  return next;
 }

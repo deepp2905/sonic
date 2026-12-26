@@ -116,6 +116,18 @@ export class SongStructure {
     this.stateAgeMs = 0;
   }
 
+  /**
+   * True when the track is currently inside or just leaving a breakdown/build
+   * so incoming bass impact is treated as a drop rather than a hard track cut.
+   */
+  public isExpectingDrop(): boolean {
+    return (
+      this.currentState === 'breakdown' ||
+      this.currentState === 'build' ||
+      this.tensionMemory > 0.25
+    );
+  }
+
   public update(
     dtMs: number,
     features: Readonly<SignalFeatures>,

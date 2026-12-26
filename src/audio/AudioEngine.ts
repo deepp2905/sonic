@@ -182,6 +182,8 @@ export class AudioEngine {
   private lastEmittedAmbig = false;
   private lastEmittedConf = 0;
   private lastEmittedStructure: MusicalState = 'groove';
+  private lastCutNotifyMs = -10000;
+  private avgNovelty = 0.14;
   private rafId: number | null = null;
 
   // Adaptive per-band AGC / noise-floor trackers
@@ -381,17 +383,19 @@ export class AudioEngine {
   }
 
   private resetAdaptiveTrackers(): void {
-    this.peakSub = 0.35;
-    this.peakKick = 0.35;
-    this.peakMid = 0.35;
-    this.peakAir = 0.35;
-    this.peakSpec = 0.35;
-    this.floorSub = 0;
-    this.floorKick = 0;
-    this.floorMid = 0;
-    this.floorAir = 0;
-    this.snarePulse = 0;
-    this.hatPulse = 0;
+    // Softly keep existing peaks in a safe band rather than snapping hard
+    this.peakSub = clamp(this.peakSub, 0.28, 0.85);
+    this.peakKick = clamp(this.peakKick, 0.28, 0.85);
+    this.peakMid = clamp(this.peakMid, 0.28, 0.85);
+    this.peakAir = clamp(this.peakAir, 0.28, 0.85);
+    this.peakSpec = clamp(this.peakSpec, 0.28, 0.85);
+    this.floorSub *= 0.4;
+    this.floorKick *= 0.4;
+    this.floorMid *= 0.4;
+    this.floorAir *= 0.4;
+    this.snarePulse *= 0.5;
+    this.hatPulse *= 0.5;
+    this.avgNovelty = 0.14;
     this.signalAnalyzer.reset();
     this.beatClock.notifySourceSwitch();
     this.songStructure.notifySourceSwitch();
@@ -931,6 +935,21 @@ export class AudioEngine {
         this.source
       );
 
+      // Detect hard cuts / track changes cleanly without mistaking a drop for a cut
+      const novAlpha = 1 - Math.exp(-dtMs / 1600);
+      this.avgNovelty += (feats.spectralNovelty - this.avgNovelty) * novAlpha;
+      const isHardTrackCut =
+        now - this.lastCutNotifyMs > 2800 &&
+        feats.spectralNovelty > Math.max(1.05, this.avgNovelty * 3.2) &&
+        feats.centroidJump > 0.14 &&
+        !this.songStructure.isExpectingDrop();
+      if (isHardTrackCut) {
+        this.lastCutNotifyMs = now;
+        this.beatClock.notifyTrackCut();
+        this.songStructure.notifyTrackCut();
+        this.motionLayer.notifyTrackCut();
+      }
+
       // Pure-TS BeatClock (kick onset, IOI BPM histogram, PLL phase, breakdown hold)
       const bc = this.beatClock.update(
         now,
@@ -972,10 +991,10 @@ export class AudioEngine {
         const midNorm = this.updateAdaptiveBand(rawMid, dtMs, 'mid');
         const airNorm = this.updateAdaptiveBand(rawAir, dtMs, 'air');
 
-        scaledSub = clamp(Math.pow(subNorm, 0.82) * sensitivity, 0, 1);
-        scaledKick = clamp(Math.pow(kickNorm, 0.82) * sensitivity, 0, 1);
-        scaledMid = clamp(midNorm * sensitivity, 0, 1);
-        scaledAir = clamp(airNorm * sensitivity, 0, 1);
+        scaledSub = softKnee(Math.pow(subNorm, 0.82) * sensitivity);
+        scaledKick = softKnee(Math.pow(kickNorm, 0.82) * sensitivity);
+        scaledMid = softKnee(midNorm * sensitivity);
+        scaledAir = softKnee(airNorm * sensitivity);
       }
 
       if (bc.kickOnset > 0.5) {
@@ -1139,6 +1158,17 @@ export class AudioEngine {
     const base = floor * 0.55;
     return clamp((raw - base) / Math.max(0.2, peak - base), 0, 1);
   }
+}
+
+/**
+ * Smooth soft-knee saturation prevents sudden loudness spikes (+18dB bursts)
+ * from clipping harshly or causing single-frame brightness flashes.
+ */
+function softKnee(x: number): number {
+  if (!Number.isFinite(x) || x <= 0) return 0;
+  if (x <= 0.72) return x;
+  const excess = x - 0.72;
+  return clamp(0.72 + (excess / (0.28 + excess)) * 0.28, 0, 1);
 }
 
 function readBandEnergy(
