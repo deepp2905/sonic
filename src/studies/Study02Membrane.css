@@ -1,0 +1,207 @@
+/* ==========================================================================
+   Study 02 / MEMBRANE — Motion Spring Matrix & Phase-Twisted Sine Ribbon
+   Zero CSS transitions on Motion-animated layers (single motion engine).
+   ========================================================================== */
+
+.s02-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Crisp 28px × 28px architectural dot-grid backdrop */
+.s02-backdrop-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--ink) 1.15px, transparent 1.25px);
+  background-size: 28px 28px;
+  background-position: center center;
+  opacity: 0.22;
+}
+
+/* Shared centered stage frame matching Paper proportions */
+.s02-stage-wrap {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin-top: -24px;
+}
+
+.s02-stage-wrap--matrix {
+  width: min(760px, 84vw);
+}
+
+.s02-stage-wrap--ribbon {
+  width: min(920px, 88vw);
+}
+
+/* Matrix grid: 20 columns × 12 rows */
+.s02-matrix {
+  --s02-gap: clamp(3px, 0.45vw, 6px);
+  position: relative;
+  width: 100%;
+  aspect-ratio: 760 / 340;
+  display: grid;
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  gap: var(--s02-gap);
+}
+
+.s02-col {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.s02-col-cells {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: var(--s02-gap);
+}
+
+.s02-cell-slot {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Individual LED dot / bar sprite (updated directly via MotionValue events) */
+.s02-cell {
+  display: block;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  background-color: var(--ink);
+  opacity: 0.14;
+}
+
+.s02-cell--dot {
+  height: 86%;
+  aspect-ratio: 1 / 1;
+  max-width: 100%;
+  border-radius: 999px;
+}
+
+.s02-cell--bar {
+  width: 100%;
+  height: 66%;
+  border-radius: 3px;
+}
+
+.s02-cell--halftone {
+  height: 88%;
+  aspect-ratio: 1 / 1;
+  max-width: 100%;
+  border-radius: 999px;
+}
+
+/* Floating peak-hold indicator layer (compositor transform only) */
+.s02-peak-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.s02-peak-anchor {
+  position: relative;
+  width: 100%;
+  height: calc((100% - 11 * var(--s02-gap)) / 12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.s02-peak-dot-wrap {
+  position: relative;
+  height: 86%;
+  aspect-ratio: 1 / 1;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.s02-peak-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background-color: var(--accent);
+  opacity: 0.24;
+  transform: scale(1.48);
+}
+
+.s02-peak-dot {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background-color: var(--accent);
+  opacity: 1;
+}
+
+.s02-peak-bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background-color: var(--accent);
+  opacity: 1;
+}
+
+/* Sine Ribbon SVG container */
+.s02-ribbon {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 920 / 370;
+}
+
+.s02-ribbon-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Baseline hairline 14px below the stage */
+.s02-baseline {
+  width: 100%;
+  height: 1px;
+  margin-top: 14px;
+  background-color: var(--hairline);
+}
+
+/* Frequency axis labels 28px below the stage (14 + 1 + 13) */
+.s02-freq-axis {
+  width: 100%;
+  margin-top: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1, 'zero' 1;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
