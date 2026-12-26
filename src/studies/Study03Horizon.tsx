@@ -119,39 +119,43 @@ float spireAmplitude(float idx) {
   float spec = mix(specSym, specRaw, 0.20);
 
   // High-contrast dynamic response: 3x overall reactivity + 5x bass surge
-  float specLift = spec * 0.95 * u_reactivity * (0.38 + 0.62 * env);
-  float bassSurge = (centralCathedral * 1.15 + flankButtress * 0.85) * u_bass * u_bassPunch * 0.95;
-  float bassWave = 0.18 * sin(sym * 9.0 - u_time * 4.5) * u_bass * u_bassPunch * (0.45 + 0.55 * (1.0 - sym));
+  // Scaled smoothly so outer wings stay delicate and central spires crown organically
+  float specLift = spec * 0.62 * u_reactivity * (0.28 + 0.72 * env);
+  float bassSurge = (centralCathedral * 0.92 + flankButtress * 0.42) * u_bass * u_bassPunch * 0.56;
+  float bassWave = 0.11 * sin(sym * 10.5 - u_time * 4.5) * u_bass * u_bassPunch * (0.35 + 0.65 * (1.0 - sym));
 
   float bandDrive = (
-    centralCathedral * (u_kick * 0.82 + u_onset * 0.50 + u_sub * 0.32) +
-    flankButtress * 1.45 * (u_mid * 0.78 + u_energy * 0.28) +
-    outerWing * 2.45 * (u_air * 0.90 + u_mid * 0.22 + u_buildMix * 0.28 + u_tension * 0.14)
+    centralCathedral * (u_kick * 0.52 + u_onset * 0.34 + u_sub * 0.20) +
+    flankButtress * 1.10 * (u_mid * 0.55 + u_energy * 0.20) +
+    outerWing * 1.95 * (u_air * 0.68 + u_mid * 0.16 + u_buildMix * 0.22 + u_tension * 0.10)
   ) * u_reactivity;
 
-  // Continuous living wave drift so spires never feel static
-  float waveDrift = sin(u_time * 1.35 + idx * 0.48) * 0.09 * (0.55 + 0.45 * organCadence);
+  // Continuous living wave drift with strong organ-pipe differentiation
+  float waveDrift = sin(u_time * 1.45 + idx * 0.68) * 0.075 * (0.45 + 0.55 * organCadence);
   float idleBreath = 1.0 + sin(u_time * 0.6 + idx * 0.35) * (0.03 + u_calmIdle * 0.05);
-  float structScale = 1.0 - u_breakMix * 0.26 + u_buildMix * 0.10 + u_dropMix * 0.24;
-  float crownLive = centerCrown * (0.28 + u_kick * 0.42 * u_reactivity + u_bass * u_bassPunch * 0.36);
+  float structScale = 1.0 - u_breakMix * 0.26 + u_buildMix * 0.10 + u_dropMix * 0.20;
+  float crownLive = centerCrown * (0.35 + u_kick * 0.42 * u_reactivity + u_bass * u_bassPunch * 0.38);
 
-  // Quiet troughs stay low (0.08-0.16) while bass hits launch spires to 0.88-0.98
-  float baseFloor = 0.065 + 0.085 * env * organCadence;
-  float liveAmp = (
+  // Quiet troughs stay low while bass hits launch spires through a smooth soft-knee (never flat-topped)
+  float baseFloor = 0.055 + 0.075 * env * organCadence;
+  float rawLiveAmp = (
     baseFloor +
-    (specLift + bandDrive) * (0.72 + 0.28 * organCadence) +
-    bassSurge * (0.76 + 0.24 * organCadence) +
+    (specLift + bandDrive) * (0.58 + 0.42 * organCadence) +
+    bassSurge * (0.62 + 0.38 * organCadence) +
     bassWave +
     waveDrift +
     crownLive
   ) * structScale * idleBreath;
+  float liveAmp = max(0.04, rawLiveAmp) / (0.62 + max(0.0, rawLiveAmp) * 0.82);
+  // Subtle cathedral peak differentiation so neighboring spires never tie at the ceiling
+  liveAmp *= 0.84 + 0.24 * organCadence + centerCrown * 0.30;
 
   // Static architectural silhouette when reducedMotion is active
   float calmAmp = (0.06 + 0.50 * env / (0.45 + env)) * organCadence + centerCrown * 1.05;
   float rawFinalAmp = mix(calmAmp, liveAmp, u_motion);
 
   // Mic-silence resting default: all 40 bars settle evenly at uniform height 0.18
-  return clamp(mix(rawFinalAmp, 0.18, u_micSilence), 0.04, 0.98);
+  return clamp(mix(rawFinalAmp, 0.18, u_micSilence), 0.04, 1.0);
 }
 
 void main() {
@@ -186,7 +190,10 @@ void main() {
       float u = (idx + 0.5) / NUM_SPIRES;
       float cx = startX + (idx + 0.5) * stepX;
       float amp = spireAmplitude(idx);
-      float h = min(amp * MAX_UP_H * heightScale, HORIZON_Y - 0.06);
+      float rawH = amp * MAX_UP_H * heightScale;
+      float maxH = HORIZON_Y - 0.06;
+      // Smooth hyperbolic asymptote preserves sharp cathedral peaks without flat-top clipping
+      float h = maxH * (rawH / (maxH + rawH * 0.55));
 
       // Crisp anti-aliased tapered trapezoid
       float tH = clamp(dy / max(0.0005, h), 0.0, 1.0);
