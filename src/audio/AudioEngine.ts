@@ -818,27 +818,53 @@ export class AudioEngine {
       const macroArc = 0.7 + 0.3 * Math.sin(totalBeats * (Math.PI / 16) - Math.PI * 0.25);
 
       // Kick punch — rounder in house, tighter snap in techno/rave
-      const kickSharpness = this.preset === 'house' ? 6.2 : this.preset === 'techno' ? 9.0 : 7.8;
+      const kickSharpness = this.preset === 'house' ? 6.2 : this.preset === 'techno' ? 9.2 : 7.6;
       const kickEnv = Math.exp(-beatPhase * kickSharpness);
-      rawKick = clamp(kickEnv * 0.92 * macroArc, 0, 1);
+      rawKick = clamp(kickEnv * (this.preset === 'house' ? 0.88 : this.preset === 'techno' ? 1.0 : 0.96) * macroArc, 0, 1);
 
-      // Warm rolling sidechained sub
+      // Distinct bass feel: bouncy house sub vs heavy offbeat techno rumble vs snappy rave acid pulse
       const sidechain = 1 - Math.exp(-beatPhase * 3.8);
-      const subGroove = 0.52 + 0.48 * Math.sin(totalBeats * Math.PI * 2 + 0.65);
-      rawSub = clamp((0.34 * kickEnv + 0.64 * sidechain * subGroove) * macroArc, 0, 1);
+      if (this.preset === 'techno') {
+        const rumble = step16 % 4 === 2 ? Math.exp(-stepPhase * 2.2) * 0.92 : 0.25;
+        rawSub = clamp((0.36 * kickEnv + 0.72 * Math.max(rumble, sidechain * 0.45)) * macroArc, 0, 1);
+      } else if (this.preset === 'rave') {
+        const acidPulse = step16 % 2 === 0 ? Math.exp(-stepPhase * 3.1) * 0.75 : Math.exp(-stepPhase * 4.5) * 0.48;
+        rawSub = clamp((0.38 * kickEnv + 0.56 * sidechain * acidPulse) * macroArc, 0, 1);
+      } else {
+        const subGroove = 0.52 + 0.48 * Math.sin(totalBeats * Math.PI * 2 + 0.65);
+        rawSub = clamp((0.34 * kickEnv + 0.64 * sidechain * subGroove) * macroArc, 0, 1);
+      }
 
-      // Minor-9th warm dub chord stabs
-      const stabHit =
-        step16 === 6 || step16 === 14 || step16 === 10
-          ? Math.exp(-stepPhase * 3.4)
-          : 0.12;
-      const warmSwell = 0.2 + 0.3 * (0.5 + 0.5 * Math.sin(barPhase * Math.PI * 2));
-      rawMid = clamp((stabHit * 0.64 + warmSwell * 0.48) * macroArc, 0, 1);
+      // Distinct mid hits per genre
+      if (this.preset === 'techno') {
+        const clangHit = step16 === 3 || step16 === 11 || step16 === 14 ? Math.exp(-stepPhase * 5.2) : 0.08;
+        rawMid = clamp((clangHit * 0.78 + 0.16) * macroArc, 0, 1);
+      } else if (this.preset === 'rave') {
+        const raveHit =
+          step16 === 0 || step16 === 3 || step16 === 6 || step16 === 10 || step16 === 14
+            ? Math.exp(-stepPhase * 4.2)
+            : step16 === 4 || step16 === 12
+              ? Math.exp(-stepPhase * 5.0) * 0.85
+              : 0.18;
+        rawMid = clamp((raveHit * 0.88 + 0.18) * macroArc, 0, 1);
+      } else {
+        const stabHit =
+          step16 === 6 || step16 === 14 || step16 === 10
+            ? Math.exp(-stepPhase * 3.4)
+            : 0.12;
+        const warmSwell = 0.2 + 0.3 * (0.5 + 0.5 * Math.sin(barPhase * Math.PI * 2));
+        rawMid = clamp((stabHit * 0.64 + warmSwell * 0.48) * macroArc, 0, 1);
+      }
 
-      // Gently swung offbeat hi-hat air
-      const offbeatHat = step16 % 4 === 2 ? Math.exp(-stepPhase * 5.6) : 0;
-      const ghostTick = step16 % 2 === 1 ? Math.exp(-stepPhase * 9.8) * 0.26 : 0;
-      rawAir = clamp((offbeatHat * 0.72 + ghostTick + 0.05) * macroArc, 0, 1);
+      // Distinct hi-hat air density per genre
+      const offbeatHat = step16 % 4 === 2 ? Math.exp(-stepPhase * (this.preset === 'house' ? 5.6 : 4.4)) : 0;
+      const ghostTick =
+        this.preset === 'house'
+          ? step16 % 2 === 1 ? Math.exp(-stepPhase * 9.8) * 0.24 : 0
+          : this.preset === 'techno'
+            ? Math.exp(-stepPhase * 7.8) * 0.36
+            : Math.exp(-stepPhase * 6.5) * 0.46;
+      rawAir = clamp((offbeatHat * (this.preset === 'house' ? 0.68 : 0.88) + ghostTick + 0.05) * macroArc, 0, 1);
 
       scaledSub = clamp(rawSub * sensitivity, 0, 1);
       scaledKick = clamp(rawKick * sensitivity, 0, 1);
