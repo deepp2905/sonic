@@ -2,6 +2,24 @@
   "name": "sonic-lab",
   "private": true,
   "version": "0.1.0",
+  "description": "A restrained, experimental audio visualizer lab for deep minimal house, techno, and rave music using CSS, Motion, GLSL shaders, and Three.js.",
+  "license": "MIT",
+  "homepage": "https://github.com/deepp2905/sonic#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepp2905/sonic.git"
+  },
+  "keywords": [
+    "audio-visualizer",
+    "web-audio",
+    "threejs",
+    "glsl-shaders",
+    "motion",
+    "react",
+    "typescript",
+    "oklch",
+    "design-engineering"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite",
