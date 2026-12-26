@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef } from 'react';
-import type { AudioEngine } from '../audio/AudioEngine';
+import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
 import './Study01Shutter.css';
 
@@ -80,11 +80,21 @@ export function Study01Shutter({
   const orbRef = useRef<HTMLDivElement | null>(null);
   const slatRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-  // Persistent phase state across palette / mode / reducedMotion toggles
-  const phaseTimeRef = useRef(0);
+  // Persistent phase & per-slat smoothing buffers across palette / mode / reducedMotion toggles
   const orbAngleRef = useRef(0);
-  const lastTsRef = useRef<number | null>(null);
+  const prevDriftTimeRef = useRef<number | null>(null);
+  const prevDxRef = useRef<Float32Array | null>(null);
+  const prevScaleXRef = useRef<Float32Array | null>(null);
   const vpScaleRef = useRef(1);
+
+  if (prevDxRef.current === null) {
+    prevDxRef.current = new Float32Array(SHUTTER_SLATS);
+  }
+  if (prevScaleXRef.current === null) {
+    const initScale = new Float32Array(SHUTTER_SLATS);
+    initScale.fill(1);
+    prevScaleXRef.current = initScale;
+  }
 
   const isLight = mode === 'light';
   const tokens = useMemo(() => getPaletteTokens(paletteId, mode), [paletteId, mode]);
@@ -161,9 +171,13 @@ export function Study01Shutter({
 
     const haloBaseOpacity = isLight ? 0.26 : 0.40;
     const orbBaseOpacity = isLight ? 0.92 : 0.96;
+    const prevDx = prevDxRef.current!;
+    const prevScaleX = prevScaleXRef.current!;
 
-    // Reset transforms immediately when reducedMotion is active
+    // Reset transforms & buffers immediately when reducedMotion is active
     if (reducedMotion) {
+      prevDx.fill(0);
+      prevScaleX.fill(1);
       if (haloRef.current) haloRef.current.style.transform = 'none';
       if (orbRef.current) orbRef.current.style.transform = 'none';
       for (let i = 0; i < SHUTTER_SLATS; i++) {
@@ -172,54 +186,113 @@ export function Study01Shutter({
       }
     }
 
-    const unsubscribe = engine.subscribe((frame) => {
-      const nowTs = frame.timestamp;
-      if (lastTsRef.current === null) {
-        lastTsRef.current = nowTs;
-      }
-      const dt = Math.min(0.05, Math.max(0, (nowTs - lastTsRef.current) / 1000));
-      lastTsRef.current = nowTs;
+    const applyFrame = (frame: Readonly<MotionFrame>) => {
+      const {
+        dtSec,
+        driftTime,
+        idleBreath,
+        subWeight,
+        kickPulse,
+        snarePulse,
+        beatPulse,
+        energy,
+        sceneTension,
+        luminanceBoost,
+        breakdownMix,
+        buildMix,
+        dropMix,
+        calmIdle,
+        spectrum,
+        playing,
+      } = frame;
 
-      const motionFactor = frame.playing ? 1 : 0.1;
-      phaseTimeRef.current += dt * motionFactor;
-      const time = phaseTimeRef.current;
-
-      const { sub, kick, onset, energy, spectrum } = frame;
       const vpScale = vpScaleRef.current;
+      const frameScale = Math.min(1, dtSec / (1 / 60));
+      const maxDxDelta = 4.0 * frameScale;
+      const maxScaleDelta = 0.015 * frameScale;
+      const dxEase = 0.16 * frameScale;
+      const scaleEase = 0.14 * frameScale;
+
+      // Continuous drift delta (keeps slow alive rotation even in silence / calmIdle === 1)
+      let driftDelta = 0;
+      if (prevDriftTimeRef.current !== null) {
+        const rawDelta = driftTime - prevDriftTimeRef.current;
+        if (rawDelta > 0 && rawDelta < 0.2) {
+          driftDelta = rawDelta;
+        }
+      }
+      prevDriftTimeRef.current = driftTime;
+
+      const idleWeight = playing ? calmIdle : 1;
+      const activityScale = 1 - 0.65 * idleWeight;
+      const buildOsc = buildMix * sceneTension;
+      const structureSpread = clamp(
+        1 - breakdownMix * 0.52 - buildMix * 0.14 + dropMix * 0.36,
+        0.42,
+        1.38
+      );
 
       // Layer 1: Ambient Spectral Halo
       const haloEl = haloRef.current;
       if (haloEl) {
+        const haloCalm = 1 - breakdownMix * 0.28;
         const haloOpacity = clamp(
-          haloBaseOpacity + sub * 0.1 + energy * 0.08 + onset * 0.04,
-          0.14,
-          isLight ? 0.42 : 0.56
+          haloBaseOpacity +
+            (subWeight * 0.08 + energy * 0.06 + beatPulse * 0.03 + idleBreath * 0.025) * haloCalm +
+            luminanceBoost * 0.14,
+          0.12,
+          isLight ? 0.5 : 0.66
         );
         haloEl.style.opacity = haloOpacity.toFixed(3);
         if (!reducedMotion) {
-          const haloScale = 1 + sub * 0.075 + energy * 0.045;
+          const haloScale =
+            1 +
+            (0.018 * idleBreath + subWeight * 0.045 + energy * 0.032 + dropMix * 0.024) *
+              (1 - breakdownMix * 0.45);
           haloEl.style.transform = `translateZ(0) scale(${haloScale.toFixed(4)})`;
         }
       }
 
-      // Layer 2: Spectral Core Orb
+      // Layer 2: Spectral Core Orb (calm 6–8% breathing + continuous driftTime rotation)
       const orbEl = orbRef.current;
       if (orbEl) {
         const orbOpacity = clamp(
-          orbBaseOpacity - 0.06 + energy * 0.08 + kick * 0.04,
-          isLight ? 0.72 : 0.8,
+          orbBaseOpacity -
+            0.05 -
+            breakdownMix * 0.11 +
+            energy * 0.07 +
+            kickPulse * 0.03 +
+            dropMix * 0.04,
+          isLight ? 0.62 : 0.7,
           1
         );
         orbEl.style.opacity = orbOpacity.toFixed(3);
         if (!reducedMotion) {
-          orbAngleRef.current = (orbAngleRef.current + dt * (11 + energy * 16 + kick * 10) * motionFactor) % 360;
-          const orbScale = 1 + sub * 0.048 + kick * 0.036 + onset * 0.024;
+          const orbDriftRate = 11 + energy * 5 + buildOsc * 6 + dropMix * 3 - breakdownMix * 3.5;
+          orbAngleRef.current = (orbAngleRef.current + driftDelta * orbDriftRate) % 360;
+          const orbScale =
+            0.968 + 0.032 * idleBreath + 0.022 * subWeight + 0.014 * kickPulse + 0.01 * dropMix;
           orbEl.style.transform = `rotate(${orbAngleRef.current.toFixed(2)}deg) scale(${orbScale.toFixed(4)})`;
         }
       }
 
       // Layer 3: 20 Horizontal Fluted-Glass Circular-Chord Louver Slices
       const slats = slatRefs.current;
+      const baseWaveSpeed = 1.05 + buildOsc * 0.45 - breakdownMix * 0.32;
+      const cosAmp = 0.38 - breakdownMix * 0.12;
+      const rawAmpBase =
+        (26 +
+          kickPulse * 24 +
+          beatPulse * 14 +
+          energy * 14 +
+          snarePulse * 6 +
+          buildOsc * 8) *
+        activityScale *
+        structureSpread *
+        vpScale;
+      const specAmpScale = 14 * activityScale * structureSpread * vpScale;
+      const scaleSpreadFactor = activityScale * (0.55 + 0.45 * structureSpread);
+
       for (let i = 0; i < SHUTTER_SLATS; i++) {
         const slatEl = slats[i];
         if (!slatEl) continue;
@@ -229,31 +302,59 @@ export function Study01Shutter({
 
         if (reducedMotion) {
           const gentleOpacity = clamp(
-            0.78 + energy * 0.12 + kick * 0.06 + spec * 0.08,
-            0.74,
+            0.78 - breakdownMix * 0.04 + idleBreath * 0.03 + energy * 0.09 + kickPulse * 0.05 + spec * 0.06,
+            0.72,
             1
           );
           slatEl.style.opacity = gentleOpacity.toFixed(3);
         } else {
+          const dropSCurve = Math.sin((geo.t - 0.5) * Math.PI * 2.0);
           const wave =
-            Math.sin(geo.t * Math.PI * 3.0 + time * 1.15 + kick * 2.6 + onset * 0.9) * 0.65 +
-            Math.cos(geo.t * Math.PI * 5.0 - time * 0.72 - sub * 2.1) * 0.35;
+            Math.sin(
+              geo.t * Math.PI * 3.0 +
+                driftTime * baseWaveSpeed +
+                kickPulse * 1.15 +
+                snarePulse * 0.35 +
+                buildOsc * 0.65
+            ) *
+              0.62 +
+            Math.cos(geo.t * Math.PI * 5.0 - driftTime * 0.68 - subWeight * 1.15) * cosAmp +
+            dropSCurve * dropMix * 0.55;
 
+          const targetDx = wave * 0.62 * (rawAmpBase + spec * specAmpScale);
           const dx =
-            wave * 0.62 * (30 + kick * 46 + onset * 26 + energy * 16 + spec * 18) * vpScale;
-          const scaleX = 1 + 0.16 * Math.abs(wave) + kick * 0.05;
-          const opacity = clamp(0.84 + spec * 0.12 + energy * 0.06 + onset * 0.04, 0.76, 1);
+            prevDx[i] + clamp((targetDx - prevDx[i]) * dxEase, -maxDxDelta, maxDxDelta);
+          prevDx[i] = dx;
+
+          const targetScaleX = clamp(
+            1 + (0.11 * Math.abs(wave) + kickPulse * 0.03 + dropMix * 0.04) * scaleSpreadFactor,
+            1,
+            1.18
+          );
+          const scaleX =
+            prevScaleX[i] +
+            clamp((targetScaleX - prevScaleX[i]) * scaleEase, -maxScaleDelta, maxScaleDelta);
+          prevScaleX[i] = scaleX;
+
+          const opacity = clamp(
+            0.84 - breakdownMix * 0.05 + spec * 0.1 + energy * 0.05 + beatPulse * 0.03 + dropMix * 0.03,
+            0.74,
+            1
+          );
 
           slatEl.style.transform = `translate3d(${dx.toFixed(2)}px, 0, 0) scaleX(${scaleX.toFixed(4)})`;
           slatEl.style.opacity = opacity.toFixed(3);
         }
       }
-    });
+    };
+
+    // Initial paint from the authoritative MotionFrame
+    applyFrame(engine.getMotionFrame());
+    const unsubscribe = engine.subscribeMotion(applyFrame);
 
     return () => {
       unsubscribe();
       ro.disconnect();
-      lastTsRef.current = null;
     };
   }, [engine, isLight, reducedMotion]);
 

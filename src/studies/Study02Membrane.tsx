@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef } from 'react';
 import { useMotionValue, useMotionValueEvent, useSpring } from 'motion/react';
-import type { AudioEngine, AudioFrame } from '../audio/AudioEngine';
+import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
 import type { MembraneVariant } from './studies';
 import './Study02Membrane.css';
@@ -19,17 +19,17 @@ const STRANDS = 15;
 const RIBBON_W = 920;
 const RIBBON_H = 370;
 const RIBBON_MID_Y = RIBBON_H / 2; // 185
-const RIBBON_SAMPLES = 96;
+const RIBBON_SAMPLES = 72;
 const RULER_INSET_X = 18;
 const RULER_TICKS = 21;
 const CREST_NODE_COUNT = 5;
 
 const FREQ_LABELS = ['20 Hz', '120 Hz', '480 Hz', '1.8 kHz', '6.4 kHz', '18 kHz'] as const;
 
-// Tuned, restrained physical spring configs (zero cheap bounce)
-const MATRIX_SPRING = { stiffness: 300, damping: 24, mass: 0.85 } as const;
-const PEAK_SPRING = { stiffness: 130, damping: 20, mass: 1.1 } as const;
-const RIBBON_SPRING = { stiffness: 220, damping: 24, mass: 0.9 } as const;
+// Calm liquid spring configs (Study 05 architectural reference)
+const MATRIX_SPRING = { stiffness: 120, damping: 22, mass: 1.0 } as const;
+const PEAK_SPRING = { stiffness: 85, damping: 20, mass: 1.1 } as const;
+const RIBBON_SPRING = { stiffness: 110, damping: 22, mass: 1.0 } as const;
 
 const COL_INDICES = Array.from({ length: COLS }, (_, i) => i);
 const ROW_INDICES = Array.from({ length: ROWS }, (_, i) => i);
@@ -74,16 +74,41 @@ function sampleStopColor(stops: readonly [string, string, string, string], t: nu
 }
 
 /**
- * Maps 64 log-spaced spectrum bins blended with sub/kick/mid/air/onset envelopes
- * onto the 20 sculptural columns (kicks punch cols 2–6, mids drive 8–14, air shimmers 15–19).
+ * Maps 64 smoothed motion spectrum bins blended with liquid band envelopes and
+ * song-structure weights onto the 20 sculptural columns.
+ *
+ * Headroom calibration:
+ * - Normal groove: ~0.40–0.55 average (5–7 of 12 rows lit)
+ * - Breakdown: calm lower contour ~0.18–0.32
+ * - Build: upper mids/air climb smoothly to ~0.55–0.72 via sceneTension
+ * - Drop: unlocks full headroom (~0.85–0.98) into accent rows 8–11
+ * - Calm idle / silence: gentle rolling alive wave ~0.10–0.22 driven by driftTime
  */
-function mapSpectrumToColumns(frame: Readonly<AudioFrame>, out: Float32Array): void {
+function mapSpectrumToColumns(frame: Readonly<MotionFrame>, out: Float32Array): void {
   const spec = frame.spectrum;
   const specLen = spec.length;
-  const { sub, kick, mid, air, onset, energy } = frame;
+  const {
+    subWeight,
+    kickPulse,
+    midBody,
+    airShimmer,
+    beatPulse,
+    energy,
+    breakdownMix,
+    buildMix,
+    dropMix,
+    sceneTension,
+    luminanceBoost,
+    calmIdle,
+    driftTime,
+    idleBreath,
+  } = frame;
 
-  // Baseline subtle sculptural idle breathing when engine is paused/very quiet
-  const floorBase = frame.playing ? 0.04 + energy * 0.04 : 0.015;
+  const breakdownFactor = 1.0 - breakdownMix * 0.42;
+  const dropGain = 1.0 + dropMix * 0.62 + luminanceBoost * 0.14;
+  const kneeStart = 0.58 + buildMix * 0.14 + dropMix * 0.26;
+  const kneeSlope = 0.26 + dropMix * 0.24;
+  const activeFloor = 0.055 + idleBreath * 0.02 + breakdownMix * 0.04;
 
   for (let c = 0; c < COLS; c++) {
     const u = c / (COLS - 1); // 0..1 across array
@@ -109,17 +134,37 @@ function mapSpectrumToColumns(frame: Readonly<AudioFrame>, out: Float32Array): v
     const wAir = Math.exp(-Math.pow((c - 17.6) / 2.6, 2));
 
     const envVal =
-      sub * 0.62 * wSub +
-      (kick * 0.78 + onset * 0.24) * wKick +
-      mid * 0.68 * wMid +
-      air * 0.74 * wAir;
+      subWeight * 0.54 * wSub +
+      (kickPulse * 0.64 + beatPulse * 0.24) * wKick +
+      midBody * 0.60 * wMid +
+      airShimmer * 0.62 * wAir;
 
-    // Slight alternating harmonic taper for organic hardware LED contour
-    const contour = 0.92 + 0.08 * Math.sin(c * 0.95 + 0.4);
-    const boosted = (specVal * 0.62 + envVal * 0.72) * 1.28 * contour;
-    // Soft-knee ceiling keeps upper red accent zone (rows 8..11) active without hard clipping
-    const shaped = boosted > 0.78 ? 0.78 + (boosted - 0.78) * 0.52 : boosted;
-    const blended = Math.max(floorBase, shaped);
+    // Gentle living contour drift so sustained energy never looks static
+    const contour = 0.93 + 0.07 * Math.sin(c * 0.95 + 0.4 + driftTime * 0.22);
+
+    // Build lifts upper mids and air smoothly toward 0.55–0.72 via sceneTension
+    const upperFocus = clamp01((u - 0.30) / 0.70);
+    const buildLift = buildMix * sceneTension * (0.12 + 0.36 * upperFocus);
+
+    const baseRaw = (specVal * 0.48 + envVal * 0.60 + energy * 0.16) * contour;
+    const structured = (baseRaw * breakdownFactor + buildLift) * dropGain;
+
+    // Progressive soft-knee ceiling reserves top accent rows (8–11) strictly for drops
+    const shaped =
+      structured > kneeStart
+        ? kneeStart + (structured - kneeStart) * kneeSlope
+        : structured;
+
+    const activeLevel = Math.max(activeFloor, shaped);
+
+    // Gentle rolling alive wave (~0.10–0.22) during silence / calm idle
+    const idleWave =
+      0.155 +
+      0.036 * Math.sin(driftTime * 0.95 + u * 4.6) +
+      0.017 * Math.sin(driftTime * 0.52 - u * 2.2) +
+      0.014 * (idleBreath - 0.5);
+
+    const blended = activeLevel * (1 - calmIdle) + idleWave * calmIdle;
     out[c] = clamp01(blended);
   }
 }
@@ -387,20 +432,22 @@ function MatrixStage({ engine, variant, reducedMotion }: MatrixStageProps) {
     };
   }, []);
 
-  // Subscribe to AudioEngine frame stream — zero React re-renders per frame
+  // Subscribe to authoritative MotionLayer frame stream — zero React re-renders per frame
   useEffect(() => {
     const levels = new Float32Array(COLS);
     const peaks = new Float32Array(COLS);
     const holdTimers = new Float32Array(COLS);
-    let lastTs = performance.now();
 
-    const applyFrame = (frame: Readonly<AudioFrame>) => {
-      const now = frame.timestamp || performance.now();
-      const dtSec = Math.min(0.06, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
+    const applyFrame = (frame: Readonly<MotionFrame>) => {
+      const dtSec =
+        Number.isFinite(frame.dtSec) && frame.dtSec > 0
+          ? Math.min(0.05, frame.dtSec)
+          : 1 / 60;
 
       mapSpectrumToColumns(frame, levels);
       const isReduced = reducedRef.current;
+      // Liquid peak decay: 0.22 in breakdown vs 0.36 in groove
+      const peakFallRate = 0.36 - frame.breakdownMix * 0.14;
 
       for (let c = 0; c < COLS; c++) {
         const lvl = levels[c];
@@ -413,15 +460,15 @@ function MatrixStage({ engine, variant, reducedMotion }: MatrixStageProps) {
         } else if (holdTimers[c] > 0) {
           holdTimers[c] -= dtSec;
         } else {
-          peaks[c] = Math.max(lvl, peaks[c] - dtSec * 0.44);
+          peaks[c] = Math.max(lvl, peaks[c] - dtSec * peakFallRate);
         }
         columnHandlesRef.current[c]?.setTarget(lvl, peaks[c]);
       }
     };
 
     // Paint initial frame immediately
-    applyFrame(engine.getFrame());
-    return engine.subscribe(applyFrame);
+    applyFrame(engine.getMotionFrame());
+    return engine.subscribeMotion(applyFrame);
   }, [engine]);
 
   return (
@@ -469,63 +516,113 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
 
   // Harmonic MotionValues & tuned springs (zero React re-renders per frame)
   const subMV = useMotionValue(0.25);
-  const kickMV = useMotionValue(0.35);
+  const kickMV = useMotionValue(0.32);
   const midMV = useMotionValue(0.22);
   const airMV = useMotionValue(0.14);
-  const onsetMV = useMotionValue(0);
-  const energyMV = useMotionValue(0.34);
+  const beatMV = useMotionValue(0);
+  const energyMV = useMotionValue(0.32);
+  const breakMV = useMotionValue(0);
+  const buildMV = useMotionValue(0);
+  const dropMV = useMotionValue(0);
+  const tensionMV = useMotionValue(0);
+  const lumMV = useMotionValue(0);
+  const calmMV = useMotionValue(0);
 
   const subS = useSpring(subMV, RIBBON_SPRING);
   const kickS = useSpring(kickMV, RIBBON_SPRING);
   const midS = useSpring(midMV, RIBBON_SPRING);
   const airS = useSpring(airMV, RIBBON_SPRING);
-  const onsetS = useSpring(onsetMV, RIBBON_SPRING);
+  const beatS = useSpring(beatMV, RIBBON_SPRING);
   const energyS = useSpring(energyMV, RIBBON_SPRING);
+  const breakS = useSpring(breakMV, RIBBON_SPRING);
+  const buildS = useSpring(buildMV, RIBBON_SPRING);
+  const dropS = useSpring(dropMV, RIBBON_SPRING);
+  const tensionS = useSpring(tensionMV, RIBBON_SPRING);
+  const lumS = useSpring(lumMV, RIBBON_SPRING);
+  const calmS = useSpring(calmMV, RIBBON_SPRING);
 
   useEffect(() => {
     let phase = 0;
-    let lastTs = performance.now();
-    // Pre-allocated center strand sample array to locate crest nodes cleanly
+    let lastDriftTime = engine.getMotionFrame().driftTime;
+    // Pre-allocated buffers (zero per-frame JS allocations)
     const centerY = new Float32Array(RIBBON_SAMPLES);
     const sampleX = new Float32Array(RIBBON_SAMPLES);
+    const pathParts = new Array<string>(RIBBON_SAMPLES);
     for (let i = 0; i < RIBBON_SAMPLES; i++) {
       sampleX[i] = (i / (RIBBON_SAMPLES - 1)) * RIBBON_W;
     }
 
-    const renderPaths = (frame: Readonly<AudioFrame>) => {
-      const now = frame.timestamp || performance.now();
-      const dtSec = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-
+    const renderPaths = (frame: Readonly<MotionFrame>) => {
       const isReduced = reducedRef.current;
 
-      // Feed live audio envelopes into target MotionValues
-      const playingScale = frame.playing ? 1 : 0.24;
-      subMV.set(frame.sub * playingScale);
-      kickMV.set(frame.kick * playingScale);
-      midMV.set(frame.mid * playingScale);
-      airMV.set(frame.air * playingScale);
-      onsetMV.set(frame.onset * playingScale);
-      energyMV.set(Math.max(0.12, frame.energy) * playingScale);
+      // Feed authoritative MotionLayer envelopes into target MotionValues
+      subMV.set(frame.subWeight);
+      kickMV.set(frame.kickPulse);
+      midMV.set(frame.midBody);
+      airMV.set(frame.airShimmer);
+      beatMV.set(frame.beatPulse);
+      energyMV.set(frame.energy);
+      breakMV.set(frame.breakdownMix);
+      buildMV.set(frame.buildMix);
+      dropMV.set(frame.dropMix);
+      tensionMV.set(frame.sceneTension);
+      lumMV.set(frame.luminanceBoost);
+      calmMV.set(frame.calmIdle);
 
       // Read spring-damped values directly
       const sSub = subS.get();
       const sKick = kickS.get();
       const sMid = midS.get();
       const sAir = airS.get();
-      const sOnset = onsetS.get();
+      const sBeat = beatS.get();
       const sEnergy = energyS.get();
+      const sBreak = breakS.get();
+      const sBuild = buildS.get();
+      const sDrop = dropS.get();
+      const sTension = tensionS.get();
+      const sLum = lumS.get();
+      const sCalm = calmS.get();
 
-      // Advance phase slowly under normal motion; hold calm under reducedMotion
+      // Advance phase from always-moving driftTime (keeps silk gliding in silence);
+      // freeze displacement cleanly when reducedMotion is active.
+      const driftNow = Number.isFinite(frame.driftTime) ? frame.driftTime : lastDriftTime;
+      const driftDelta = Math.min(0.15, Math.max(0, driftNow - lastDriftTime));
+      lastDriftTime = driftNow;
+
       if (!isReduced) {
-        phase += dtSec * (1.25 + sEnergy * 1.45 + sOnset * 0.85);
+        phase +=
+          driftDelta *
+          (1.25 + sEnergy * 0.95 + sBuild * sTension * 0.55 + sDrop * 0.45 - sBreak * 0.25);
       }
 
-      const ampScale = isReduced ? 0.26 : 1.0;
-      const baseAmp = (38 + sSub * 30 + sKick * 38 + sOnset * 16) * ampScale;
-      const midHarmonic = (8 + sMid * 24) * ampScale;
-      const airRipple = (2 + sAir * 11) * ampScale;
-      const twistStrength = isReduced ? 0.12 : 0.24 + sMid * 0.16 + sKick * 0.10;
+      // Distinct structure choreography:
+      // - calmIdle: low-amplitude open silk breathing
+      // - breakdown: calmer open low-twist silk waves
+      // - build: tighter braiding twist driven by sceneTension
+      // - drop: full amplitude wave opening + brighter crest nodes via luminanceBoost
+      const calmFactor = 1 - sCalm * 0.50;
+      const breakFactor = 1 - sBreak * 0.30;
+      const dropOpen = 1 + sDrop * 0.42 + sLum * 0.14;
+      const structureAmp = calmFactor * breakFactor * dropOpen;
+
+      const ampScale = isReduced ? 0.24 : structureAmp;
+      const baseAmp = (28 + sSub * 20 + sKick * 24 + sBeat * 10) * ampScale;
+      const midHarmonic =
+        (5 + sMid * 16 + sBuild * sTension * 10) *
+        (isReduced ? 0.20 : structureAmp * (1 - sBreak * 0.35));
+      const airRipple =
+        (1.5 + sAir * 7.5 + sDrop * 3.0) *
+        (isReduced ? 0.18 : structureAmp * (1 - sBreak * 0.45));
+
+      const rawTwist =
+        0.20 +
+        sMid * 0.12 +
+        sKick * 0.06 -
+        sBreak * 0.14 -
+        sCalm * 0.09 +
+        sBuild * (0.14 + sTension * 0.24) +
+        sDrop * 0.10;
+      const twistStrength = isReduced ? 0.10 : Math.max(0.05, rawTwist);
 
       for (let s = 0; s < STRANDS; s++) {
         const pathEl = pathRefs.current[s];
@@ -536,11 +633,10 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
         const isCenter = s === 7;
 
         // Per-strand phase offset creates the braided 3D ribbon twist
-        const strandPhase = u * (1.18 + twistStrength * 2.1);
+        const strandPhase = u * (1.12 + twistStrength * 2.25);
         const strandGain = 1.0 - absU * 0.34;
         const strandFreq = 2.0 + u * 0.22;
 
-        let d = '';
         for (let i = 0; i < RIBBON_SAMPLES; i++) {
           const t = i / (RIBBON_SAMPLES - 1);
           const x = sampleX[i];
@@ -561,18 +657,16 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
             centerY[i] = y;
           }
 
-          d += i === 0 ? `M${x.toFixed(1)},${y.toFixed(1)}` : `L${x.toFixed(1)},${y.toFixed(1)}`;
+          pathParts[i] =
+            i === 0 ? `M${x.toFixed(1)},${y.toFixed(1)}` : `L${x.toFixed(1)},${y.toFixed(1)}`;
         }
 
-        pathEl.setAttribute('d', d);
+        pathEl.setAttribute('d', pathParts.join(''));
 
-        if (isReduced) {
-          const op = (0.28 + (1 - absU) * 0.44 + sEnergy * 0.14).toFixed(3);
-          pathEl.setAttribute('stroke-opacity', op);
-        } else {
-          const op = (0.3 + (1 - absU) * 0.66).toFixed(3);
-          pathEl.setAttribute('stroke-opacity', op);
-        }
+        const op = isReduced
+          ? clamp01(0.24 + (1 - absU) * 0.42 + sEnergy * 0.14 + sLum * 0.14)
+          : clamp01(0.28 + (1 - absU) * 0.62 - sBreak * 0.08 + sLum * 0.12);
+        pathEl.setAttribute('stroke-opacity', op.toFixed(3));
       }
 
       // Pin floating 2.8px accent crest nodes to local extrema along center strand
@@ -583,6 +677,12 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
       const winStart = Math.floor(RIBBON_SAMPLES * 0.1);
       const winEnd = Math.floor(RIBBON_SAMPLES * 0.9);
       const winSpan = (winEnd - winStart) / CREST_NODE_COUNT;
+
+      const nodeOpacity = (
+        isReduced
+          ? clamp01(0.45 + sEnergy * 0.26 + sLum * 0.24)
+          : clamp01(0.76 + sLum * 0.22 + sDrop * 0.08)
+      ).toFixed(3);
 
       for (let k = 0; k < CREST_NODE_COUNT; k++) {
         const i0 = Math.floor(winStart + k * winSpan);
@@ -604,7 +704,7 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
         if (node) {
           node.setAttribute('cx', cx.toFixed(1));
           node.setAttribute('cy', cy.toFixed(1));
-          node.setAttribute('opacity', (isReduced ? 0.55 + sEnergy * 0.35 : 0.96).toFixed(3));
+          node.setAttribute('opacity', nodeOpacity);
         }
 
         if (bestDev > maxAbsDev) {
@@ -615,15 +715,44 @@ function SineRibbonStage({ engine, paletteId, mode, reducedMotion }: SineRibbonS
       }
 
       if (primaryHaloRef.current) {
+        const haloOpacity = (
+          isReduced ? clamp01(0.14 + sLum * 0.16) : clamp01(0.16 + sLum * 0.26 + sDrop * 0.10)
+        ).toFixed(3);
         primaryHaloRef.current.setAttribute('cx', maxX.toFixed(1));
         primaryHaloRef.current.setAttribute('cy', maxY.toFixed(1));
-        primaryHaloRef.current.setAttribute('opacity', isReduced ? '0.16' : '0.24');
+        primaryHaloRef.current.setAttribute('opacity', haloOpacity);
       }
     };
 
-    renderPaths(engine.getFrame());
-    return engine.subscribe(renderPaths);
-  }, [engine, subMV, kickMV, midMV, airMV, onsetMV, energyMV, subS, kickS, midS, airS, onsetS, energyS]);
+    renderPaths(engine.getMotionFrame());
+    return engine.subscribeMotion(renderPaths);
+  }, [
+    engine,
+    subMV,
+    kickMV,
+    midMV,
+    airMV,
+    beatMV,
+    energyMV,
+    breakMV,
+    buildMV,
+    dropMV,
+    tensionMV,
+    lumMV,
+    calmMV,
+    subS,
+    kickS,
+    midS,
+    airS,
+    beatS,
+    energyS,
+    breakS,
+    buildS,
+    dropS,
+    tensionS,
+    lumS,
+    calmS,
+  ]);
 
   return (
     <div className="s02-ribbon" role="img" aria-label="Phase-twisted sine ribbon spectrum">

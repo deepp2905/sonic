@@ -134,7 +134,6 @@ export interface AudioEngineState {
   error: string | null;
 }
 
-type FrameListener = (frame: Readonly<AudioFrame>) => void;
 type MotionListener = (frame: Readonly<MotionFrame>) => void;
 type StateListener = (state: Readonly<AudioEngineState>) => void;
 
@@ -199,7 +198,6 @@ export class AudioEngine {
   private snarePulse = 0;
   private hatPulse = 0;
 
-  private readonly frameListeners = new Set<FrameListener>();
   private readonly motionListeners = new Set<MotionListener>();
   private readonly stateListeners = new Set<StateListener>();
   private readonly handleVisibilityChange = () => {
@@ -269,10 +267,6 @@ export class AudioEngine {
     this.startLoop();
   }
 
-  public getFrame(): Readonly<AudioFrame> {
-    return this.frame;
-  }
-
   public getMotionFrame(): Readonly<MotionFrame> {
     return this.motionLayer.frame;
   }
@@ -293,13 +287,6 @@ export class AudioEngine {
       musicalState: ss.state,
       structureConfidence: ss.confidence,
       error: this.error,
-    };
-  }
-
-  public subscribe(listener: FrameListener): () => void {
-    this.frameListeners.add(listener);
-    return () => {
-      this.frameListeners.delete(listener);
     };
   }
 
@@ -715,7 +702,6 @@ export class AudioEngine {
       void this.ctx.close();
       this.ctx = null;
     }
-    this.frameListeners.clear();
     this.motionListeners.clear();
     this.stateListeners.clear();
   }
@@ -726,7 +712,6 @@ export class AudioEngine {
       this.lastTickMs = now;
       this.updateFrame(now, dtMs);
       this.pushMotionFrame(now, dtMs);
-      this.frameListeners.forEach((cb) => cb(this.frame));
       this.motionListeners.forEach((cb) => cb(this.motionLayer.frame));
       this.rafId = requestAnimationFrame(tick);
     };

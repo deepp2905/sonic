@@ -1,6 +1,11 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import type { AudioEngine, AudioFrame } from '../audio/AudioEngine';
+import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
+import {
+  DampedSpring,
+  FixedTimestepStepper,
+  MomentumScalar,
+} from '../motion/SpringPrimitives';
 import {
   getPaletteTokens,
   type ColorMode,
@@ -169,6 +174,11 @@ uniform float u_kick;
 uniform float u_onset;
 uniform float u_energy;
 uniform float u_air;
+uniform float u_breakMix;
+uniform float u_buildMix;
+uniform float u_dropMix;
+uniform float u_lumBoost;
+uniform float u_tension;
 uniform float u_phase;
 uniform float u_wallSide;
 uniform float u_isLight;
@@ -180,28 +190,30 @@ ${GLSL_OKLAB}
 
 void main() {
   // Warm left wall (s0 -> s1 -> s2) vs cool right wall (s2 -> s3 -> s1) matching Paper
-  float flow = u_time * 0.12 + u_phase * 1.4 + u_mid * 0.22;
+  float flow = u_time * (0.12 + u_tension * 0.04) + u_phase * 1.4 + u_mid * 0.22;
   float diag = vUv.x * 0.62 + (1.0 - vUv.y) * 0.48;
   float wave = sin(diag * 3.4 + flow * 1.4) * 0.07;
-  float gradT = clamp(diag + wave, 0.0, 1.0);
+  float gradT = clamp(diag + wave + u_buildMix * 0.04 - u_breakMix * 0.03, 0.0, 1.0);
 
   vec3 warmCol = samplePalette(gradT * 0.56, u_s0, u_s1, u_s2, u_s3);
   vec3 coolCol = samplePalette(0.46 + gradT * 0.54, u_s0, u_s1, u_s2, u_s3);
   vec3 col = mix(warmCol, coolCol, step(0.0, u_wallSide));
 
   // Subtle internal architectural light stratification
-  float band = 0.5 + 0.5 * sin(vUv.y * 10.0 + flow * 0.9);
-  float shimmer = band * (0.025 + u_air * 0.045);
+  float band = 0.5 + 0.5 * sin(vUv.y * 10.0 + flow * (0.9 + u_tension * 0.35));
+  float shimmer = band * (0.025 + u_air * 0.045 + u_buildMix * 0.02);
 
-  // Luminous pulse on kick & onset (gentle lift in light mode to avoid clipping)
+  // Governed luminous lift (strictly calm and Paper-matched, never clipping)
+  float dropLift = u_dropMix * 0.06 + u_lumBoost * 0.08;
+  float breakCalm = 1.0 - u_breakMix * 0.08;
   float gain = mix(
-    0.88 + u_energy * 0.16 + u_kick * 0.28 + u_onset * 0.18 + shimmer,
-    0.94 + u_energy * 0.06 + u_kick * 0.10 + u_onset * 0.06 + shimmer * 0.3,
+    (0.88 + u_energy * 0.16 + u_kick * 0.26 + u_onset * 0.16 + shimmer + dropLift) * breakCalm,
+    (0.94 + u_energy * 0.05 + u_kick * 0.09 + u_onset * 0.05 + shimmer * 0.3 + dropLift * 0.38) * mix(1.0, 0.96, u_breakMix),
     u_isLight
   );
   col = col * gain;
   if (u_isLight < 0.5) {
-    col += (1.0 - col) * (u_onset * 0.09 + u_kick * 0.05);
+    col += (1.0 - col) * (u_onset * 0.08 + u_kick * 0.045 + u_lumBoost * 0.04);
   }
 
   // Crisp frameless anti-aliased light-box edges (matching Paper sharp wall slabs)
@@ -211,10 +223,14 @@ void main() {
 
   // Subtle sheen
   float core = sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159);
-  col += (u_isLight > 0.5 ? -0.015 : 0.05) * core * (0.35 + u_kick * 0.5);
+  col += (u_isLight > 0.5 ? -0.015 : 0.05) * core * (0.35 + u_kick * 0.45 + u_dropMix * 0.18);
 
   vec3 fogged = applyExp2Fog(clamp(col, 0.0, 1.0), u_fogColor, u_fogDensity, vViewZ);
-  float alpha = mask * mix(0.88 + u_kick * 0.08 + u_energy * 0.04, 0.92 + u_kick * 0.06, u_isLight);
+  float alpha = mask * mix(
+    0.88 + u_kick * 0.07 + u_energy * 0.04 + u_lumBoost * 0.03 - u_breakMix * 0.04,
+    0.92 + u_kick * 0.05 + u_lumBoost * 0.02 - u_breakMix * 0.02,
+    u_isLight
+  );
 
   gl_FragColor = vec4(fogged, clamp(alpha, 0.0, 1.0));
 }
@@ -235,6 +251,11 @@ uniform float u_mid;
 uniform float u_kick;
 uniform float u_onset;
 uniform float u_energy;
+uniform float u_breakMix;
+uniform float u_buildMix;
+uniform float u_dropMix;
+uniform float u_lumBoost;
+uniform float u_tension;
 uniform float u_phase;
 uniform float u_invertX;
 uniform float u_isLight;
@@ -253,18 +274,19 @@ void main() {
   // Soft longitudinal ends matching the adjacent wall panel
   float longFade = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
 
-  float flow = u_time * 0.14 + u_phase * 1.7 + u_mid * 0.28;
+  float flow = u_time * (0.14 + u_tension * 0.04) + u_phase * 1.7 + u_mid * 0.28;
   float t = clamp(vUv.y * 0.72 + across * 0.35 + sin(flow + vUv.y * 3.0) * 0.08, 0.0, 1.0);
   vec3 col = samplePalette(t, u_s0, u_s1, u_s2, u_s3);
 
+  float structureLift = u_dropMix * 0.05 + u_lumBoost * 0.07 + u_buildMix * 0.025 - u_breakMix * 0.04;
   float strength = mix(
-    0.26 + u_energy * 0.12 + u_kick * 0.22 + u_onset * 0.14,
-    0.22 + u_energy * 0.07 + u_kick * 0.12 + u_onset * 0.07,
+    0.26 + u_energy * 0.12 + u_kick * 0.20 + u_onset * 0.12 + structureLift,
+    0.22 + u_energy * 0.07 + u_kick * 0.11 + u_onset * 0.06 + structureLift * 0.5,
     u_isLight
   );
 
   vec3 fogged = applyExp2Fog(col, u_fogColor, u_fogDensity, vViewZ);
-  float alpha = lateralFade * longFade * strength;
+  float alpha = lateralFade * longFade * max(0.08, strength);
   gl_FragColor = vec4(fogged, clamp(alpha, 0.0, 0.65));
 }
 `;
@@ -283,6 +305,11 @@ uniform float u_kick;
 uniform float u_onset;
 uniform float u_energy;
 uniform float u_air;
+uniform float u_breakMix;
+uniform float u_buildMix;
+uniform float u_dropMix;
+uniform float u_lumBoost;
+uniform float u_tension;
 uniform float u_isLight;
 
 varying vec2 vUv;
@@ -291,8 +318,8 @@ ${GLSL_OKLAB}
 
 void main() {
   // Crisp stratified horizontal ColorPanels bands across vUv.y (gold -> amber -> coral -> crimson -> magenta -> indigo)
-  float tClock = u_time * 0.18;
-  float drift = sin(tClock * 0.9 + vUv.y * 6.0) * (0.015 + u_mid * 0.025)
+  float tClock = u_time * (0.18 + u_tension * 0.12 + u_buildMix * 0.06);
+  float drift = sin(tClock * 0.9 + vUv.y * 6.0) * (0.015 + u_mid * 0.025 + u_tension * 0.01)
               + sin(vUv.x * 4.5 - tClock * 1.1) * (0.008 + u_kick * 0.012);
 
   // Sharp layered architectural color bands (top warm gold -> bottom deep violet)
@@ -301,24 +328,26 @@ void main() {
   float quantized = floor(bandIdx) / 8.0;
   float bandEdge = smoothstep(0.0, 0.16, fract(bandIdx));
   float nextQuant = min(1.0, (floor(bandIdx) + 1.0) / 8.0);
-  float gradCoord = mix(quantized, nextQuant, bandEdge * 0.35);
+  float gradCoord = mix(quantized, nextQuant, bandEdge * mix(0.35, 0.55, u_breakMix));
 
   vec3 col = samplePalette(gradCoord, u_s0, u_s1, u_s2, u_s3);
 
-  // Subtle alternating luminous horizontal strata bars
-  float stripe = 0.5 + 0.5 * sin(vUv.y * 28.0 + tClock * 1.4);
-  col = mix(col, col * (1.12 + u_air * 0.10), stripe * 0.22);
+  // Subtle alternating luminous horizontal strata bars (faster gentle shimmer during build/tension)
+  float stripe = 0.5 + 0.5 * sin(vUv.y * 28.0 + tClock * (1.4 + u_tension * 0.95));
+  float stripeAmt = 0.22 + u_buildMix * 0.06 + u_tension * 0.05 - u_breakMix * 0.06;
+  col = mix(col, col * (1.10 + u_air * 0.09 + u_lumBoost * 0.05), stripe * stripeAmt);
 
   vec2 p = vUv - 0.5;
   float dist = length(p * vec2(1.0, 1.15));
   float heart = exp(-dist * dist * 3.8);
-  float pulse = 0.92 + u_energy * 0.14 + u_kick * 0.22 + u_onset * 0.14;
+  float lift = u_dropMix * 0.06 + u_lumBoost * 0.08 - u_breakMix * 0.04;
+  float pulse = 0.92 + u_energy * 0.14 + u_kick * 0.20 + u_onset * 0.12 + lift;
 
   if (u_isLight > 0.5) {
-    col = clamp(col * (0.95 + u_kick * 0.08 + u_energy * 0.05), 0.0, 1.0);
-    col = mix(col, col * 1.06 + vec3(0.04), heart * 0.24);
+    col = clamp(col * (0.95 + u_kick * 0.07 + u_energy * 0.04 + lift * 0.42), 0.0, 1.0);
+    col = mix(col, col * 1.05 + vec3(0.03), heart * (0.22 + u_lumBoost * 0.08));
   } else {
-    col = col * pulse + heart * (0.05 + u_kick * 0.10 + u_onset * 0.08) * mix(vec3(1.0), col, 0.55);
+    col = col * pulse + heart * (0.05 + u_kick * 0.09 + u_onset * 0.07 + u_lumBoost * 0.05 + u_dropMix * 0.04) * mix(vec3(1.0), col, 0.55);
   }
 
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -337,6 +366,11 @@ uniform float u_time;
 uniform float u_kick;
 uniform float u_onset;
 uniform float u_energy;
+uniform float u_breakMix;
+uniform float u_buildMix;
+uniform float u_dropMix;
+uniform float u_lumBoost;
+uniform float u_tension;
 uniform float u_isLight;
 
 varying vec2 vUv;
@@ -347,15 +381,17 @@ void main() {
   // Soft rectangular/elliptical glow strictly contained behind the portal (never clips through floor)
   vec2 p = (vUv - 0.5) * 2.0;
   float r = length(p * vec2(0.95, 1.18));
-  float falloff = exp(-r * r * 3.8) * smoothstep(0.96, 0.22, r);
+  float spread = 3.8 - u_dropMix * 0.28 - u_lumBoost * 0.22 + u_breakMix * 0.2;
+  float falloff = exp(-r * r * spread) * smoothstep(0.96, 0.22, r);
   float vClip = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
 
-  float t = clamp(0.15 + (1.0 - vUv.y) * 0.7 + sin(u_time * 0.08) * 0.05, 0.0, 1.0);
+  float t = clamp(0.15 + (1.0 - vUv.y) * 0.7 + sin(u_time * (0.08 + u_tension * 0.03)) * 0.05, 0.0, 1.0);
   vec3 col = samplePalette(t, u_s0, u_s1, u_s2, u_s3);
 
+  float lift = u_dropMix * 0.05 + u_lumBoost * 0.07 + u_buildMix * 0.025 - u_breakMix * 0.04;
   float alpha = falloff * vClip * mix(
-    0.26 + u_energy * 0.10 + u_kick * 0.14 + u_onset * 0.08,
-    0.10 + u_energy * 0.04 + u_kick * 0.05,
+    0.26 + u_energy * 0.10 + u_kick * 0.13 + u_onset * 0.07 + lift,
+    0.10 + u_energy * 0.04 + u_kick * 0.045 + lift * 0.35,
     u_isLight
   );
 
@@ -392,6 +428,11 @@ uniform float u_fogDensity;
 uniform float u_time;
 uniform float u_energy;
 uniform float u_kick;
+uniform float u_breakMix;
+uniform float u_buildMix;
+uniform float u_dropMix;
+uniform float u_lumBoost;
+uniform float u_tension;
 uniform float u_isLight;
 
 varying vec2 vUv;
@@ -410,12 +451,13 @@ void main() {
   float depthGrad = pow(clamp(vUv.y, 0.0, 1.0), 1.45);
   float sideGlow = pow(abs(cos(vUv.x * 6.2831853)), 1.6);
 
-  vec3 bounceCol = mix(u_s1, u_s2, clamp(0.5 + 0.5 * sin(vUv.x * 6.2831853 + u_time * 0.25), 0.0, 1.0));
+  vec3 bounceCol = mix(u_s1, u_s2, clamp(0.5 + 0.5 * sin(vUv.x * 6.2831853 + u_time * (0.25 + u_tension * 0.12)), 0.0, 1.0));
   vec3 tint = mix(u_ink * 0.45, bounceCol, 0.65 + depthGrad * 0.35);
 
+  float lift = u_dropMix * 0.025 + u_lumBoost * 0.035 + u_buildMix * 0.015 - u_breakMix * 0.015;
   float baseAlpha = mix(0.055, 0.032, u_isLight);
-  float rimAlpha = fresnel * mix(0.11, 0.065, u_isLight);
-  float bounceAlpha = (depthGrad * 0.14 + sideGlow * 0.045) * (0.65 + u_energy * 0.35 + u_kick * 0.25);
+  float rimAlpha = fresnel * mix(0.11 + u_tension * 0.02, 0.065 + u_tension * 0.01, u_isLight);
+  float bounceAlpha = (depthGrad * 0.14 + sideGlow * 0.045) * (0.65 + u_energy * 0.35 + u_kick * 0.22 + lift * 2.0);
   float alpha = (baseAlpha + rimAlpha + bounceAlpha * mix(1.0, 0.52, u_isLight)) * smoothstep(0.0, 0.08, vUv.y);
 
   vec3 fogged = applyExp2Fog(tint, u_fogColor, u_fogDensity * 0.72, vViewZ);
@@ -443,6 +485,14 @@ interface SlabSpec {
   spillWidth?: number;
 }
 
+interface DashedRailEntry {
+  line: THREE.Line;
+  geo: THREE.BufferGeometry;
+  posAttr: THREE.BufferAttribute;
+  distAttr: THREE.BufferAttribute;
+  idx: number;
+}
+
 interface CorridorRig {
   shape: CorridorShape;
   group: THREE.Group;
@@ -457,7 +507,7 @@ interface CorridorRig {
   haloMesh: THREE.Mesh;
   baysGeo: THREE.BufferGeometry;
   solidRailsGeo: THREE.BufferGeometry;
-  dashedRails: { line: THREE.Line; geo: THREE.BufferGeometry; idx: number }[];
+  dashedRails: DashedRailEntry[];
   slabs: SlabSpec[];
   barrelGeo?: THREE.BufferGeometry;
   updateGeometry: (scrollOffset: number, sway: number) => void;
@@ -478,6 +528,11 @@ function createColorUniforms(tokens: PaletteModeTokens) {
     u_onset: { value: 0 },
     u_energy: { value: 0.3 },
     u_air: { value: 0.1 },
+    u_breakMix: { value: 0 },
+    u_buildMix: { value: 0 },
+    u_dropMix: { value: 0 },
+    u_lumBoost: { value: 0 },
+    u_tension: { value: 0 },
     u_isLight: { value: 0 },
   };
 }
@@ -662,7 +717,7 @@ function createCorridorRig(
   );
 
   const slabs: SlabSpec[] = [];
-  const dashedRails: { line: THREE.Line; geo: THREE.BufferGeometry; idx: number }[] = [];
+  const dashedRails: DashedRailEntry[] = [];
 
   if (shape === 'cube') {
     /* ------------------------------------------------------------------------
@@ -693,14 +748,14 @@ function createCorridorRig(
     // 4 dimmer dashed mid-axis rails (Top, Bottom, Left, Right midpoints)
     for (let i = 0; i < 4; i++) {
       const geo = trackGeo(new THREE.BufferGeometry());
-      geo.setAttribute(
-        'position',
-        new THREE.BufferAttribute(new Float32Array((RAIL_SEGMENTS + 1) * 3), 3)
-      );
+      const posAttr = new THREE.BufferAttribute(new Float32Array((RAIL_SEGMENTS + 1) * 3), 3);
+      const distAttr = new THREE.BufferAttribute(new Float32Array(RAIL_SEGMENTS + 1), 1);
+      geo.setAttribute('position', posAttr);
+      geo.setAttribute('lineDistance', distAttr);
       const line = new THREE.Line(geo, dashedLineMat);
       line.frustumCulled = false;
       line.renderOrder = 5;
-      dashedRails.push({ line, geo, idx: i });
+      dashedRails.push({ line, geo, posAttr, distAttr, idx: i });
       group.add(line);
     }
 
@@ -833,22 +888,38 @@ function createCorridorRig(
       }
       solidAttr.needsUpdate = true;
 
-      // Dashed mid-axis rails
+      // Dashed mid-axis rails (inline cumulative Euclidean lineDistance — zero allocs)
       for (let i = 0; i < dashedRails.length; i++) {
         const dr = dashedRails[i];
         const ox = midAxes[dr.idx][0];
         const oy = midAxes[dr.idx][1];
-        const attr = dr.geo.getAttribute('position') as THREE.BufferAttribute;
-        const p = attr.array as Float32Array;
+        const p = dr.posAttr.array as Float32Array;
+        const dist = dr.distAttr.array as Float32Array;
         let dp = 0;
+        let cumDist = 0;
+        let prevX = 0;
+        let prevY = 0;
+        let prevZ = 0;
         for (let s = 0; s <= RAIL_SEGMENTS; s++) {
           const z = -(s / RAIL_SEGMENTS) * TUNNEL_DEPTH;
-          p[dp++] = curveX(z, sway) + ox;
-          p[dp++] = oy;
+          const x = curveX(z, sway) + ox;
+          const y = oy;
+          p[dp++] = x;
+          p[dp++] = y;
           p[dp++] = z;
+          if (s > 0) {
+            const dx = x - prevX;
+            const dy = y - prevY;
+            const dz = z - prevZ;
+            cumDist += Math.sqrt(dx * dx + dy * dy + dz * dz);
+          }
+          dist[s] = cumDist;
+          prevX = x;
+          prevY = y;
+          prevZ = z;
         }
-        attr.needsUpdate = true;
-        dr.line.computeLineDistances();
+        dr.posAttr.needsUpdate = true;
+        dr.distAttr.needsUpdate = true;
       }
 
       // Wall slabs & floor light-spill quads
@@ -941,14 +1012,14 @@ function createCorridorRig(
   // 8 secondary dashed longitudinal curved generator rails
   for (let i = 0; i < 8; i++) {
     const geo = trackGeo(new THREE.BufferGeometry());
-    geo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(new Float32Array((RAIL_SEGMENTS + 1) * 3), 3)
-    );
+    const posAttr = new THREE.BufferAttribute(new Float32Array((RAIL_SEGMENTS + 1) * 3), 3);
+    const distAttr = new THREE.BufferAttribute(new Float32Array(RAIL_SEGMENTS + 1), 1);
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('lineDistance', distAttr);
     const line = new THREE.Line(geo, dashedLineMat);
     line.frustumCulled = false;
     line.renderOrder = 5;
-    dashedRails.push({ line, geo, idx: i * 2 + 1 });
+    dashedRails.push({ line, geo, posAttr, distAttr, idx: i * 2 + 1 });
     group.add(line);
   }
 
@@ -956,6 +1027,23 @@ function createCorridorRig(
   const BARREL_RAD_SEGS = 48;
   const BARREL_Z_SEGS = 28;
   const barrelGeo = trackGeo(buildIndexedGrid(BARREL_RAD_SEGS, BARREL_Z_SEGS));
+  // Pre-allocate and populate analytical inward elliptical unit normals ONCE (zero per-frame cost)
+  const barrelNormals = new Float32Array((BARREL_RAD_SEGS + 1) * (BARREL_Z_SEGS + 1) * 3);
+  let nPtr = 0;
+  for (let ir = 0; ir <= BARREL_RAD_SEGS; ir++) {
+    const angle = (ir / BARREL_RAD_SEGS) * Math.PI * 2;
+    const rnx = -Math.cos(angle) / CYL_RX;
+    const rny = Math.sin(angle) / CYL_RY;
+    const invLen = 1 / Math.sqrt(rnx * rnx + rny * rny);
+    const nx = rnx * invLen;
+    const ny = rny * invLen;
+    for (let iz = 0; iz <= BARREL_Z_SEGS; iz++) {
+      barrelNormals[nPtr++] = nx;
+      barrelNormals[nPtr++] = ny;
+      barrelNormals[nPtr++] = 0;
+    }
+  }
+  barrelGeo.setAttribute('normal', new THREE.BufferAttribute(barrelNormals, 3));
   const barrelUniforms = createColorUniforms(tokens);
   barrelUniforms.u_isLight.value = isLight ? 1 : 0;
   const barrelMat = trackShader(
@@ -1089,26 +1177,42 @@ function createCorridorRig(
     }
     solidAttr.needsUpdate = true;
 
-    // 8 secondary dashed generator rails (odd indices)
+    // 8 secondary dashed generator rails (inline cumulative Euclidean lineDistance — zero allocs)
     for (let i = 0; i < dashedRails.length; i++) {
       const dr = dashedRails[i];
       const angle = (dr.idx / CYL_GEN_COUNT) * Math.PI * 2;
       const ox = Math.cos(angle) * CYL_RX;
       const oy = -Math.sin(angle) * CYL_RY;
-      const attr = dr.geo.getAttribute('position') as THREE.BufferAttribute;
-      const p = attr.array as Float32Array;
+      const p = dr.posAttr.array as Float32Array;
+      const dist = dr.distAttr.array as Float32Array;
       let dp = 0;
+      let cumDist = 0;
+      let prevX = 0;
+      let prevY = 0;
+      let prevZ = 0;
       for (let s = 0; s <= RAIL_SEGMENTS; s++) {
         const z = -(s / RAIL_SEGMENTS) * TUNNEL_DEPTH;
-        p[dp++] = curveX(z, sway) + ox;
-        p[dp++] = oy;
+        const x = curveX(z, sway) + ox;
+        const y = oy;
+        p[dp++] = x;
+        p[dp++] = y;
         p[dp++] = z;
+        if (s > 0) {
+          const dx = x - prevX;
+          const dy = y - prevY;
+          const dz = z - prevZ;
+          cumDist += Math.sqrt(dx * dx + dy * dy + dz * dz);
+        }
+        dist[s] = cumDist;
+        prevX = x;
+        prevY = y;
+        prevZ = z;
       }
-      attr.needsUpdate = true;
-      dr.line.computeLineDistances();
+      dr.posAttr.needsUpdate = true;
+      dr.distAttr.needsUpdate = true;
     }
 
-    // Translucent curved interior barrel mesh
+    // Translucent curved interior barrel mesh (analytical normals pre-populated once)
     const barrelAttr = barrelGeo.getAttribute('position') as THREE.BufferAttribute;
     const brp = barrelAttr.array as Float32Array;
     let bPtr = 0;
@@ -1124,7 +1228,6 @@ function createCorridorRig(
       }
     }
     barrelAttr.needsUpdate = true;
-    barrelGeo.computeVertexNormals();
 
     // Curved arc wall panels & floor bounce ribbons
     for (let i = 0; i < slabs.length; i++) {
@@ -1301,50 +1404,127 @@ export function Study05Corridor({
     });
     ro.observe(container);
 
-    // Zero-GC animation state
-    let scrollZ = BAY_SPACING * 0.5;
+    // Fixed-timestep (1/60s, maxSubSteps 4) interpolated springs & momentum (zero per-frame allocs)
+    const stepper = new FixedTimestepStepper(1 / 60, 4);
+    const scrollMomentum = new MomentumScalar(BAY_SPACING * 0.5, 2.0, 12.0);
+    const swaySpring = new DampedSpring(0, 7.5, 5.4, -1.6, 1.6);
+    const camZSpring = new DampedSpring(CAMERA_Z, 10, 6.8, -0.35, 1.1);
+    const reticleSpring = new DampedSpring(22, 22, 9.0, 18, 42);
+
     let shaderTime = 0;
-    let sway = 0;
     let prevTs = 0;
+    let prevDriftTime = -1;
+    let activeFrame: Readonly<MotionFrame> | null = null;
+    let activeRm = false;
     const portalCenter = new THREE.Vector3();
 
-    const renderFrame = (frame: Readonly<AudioFrame>) => {
+    const stepSimulation = (dtSec: number) => {
+      const frame = activeFrame;
+      if (!frame) return;
+
+      scrollMomentum.snapshotPrev();
+      swaySpring.snapshotPrev();
+      camZSpring.snapshotPrev();
+      reticleSpring.snapshotPrev();
+
+      if (activeRm) {
+        // Honor reducedMotion strictly: freeze scroll/sway/camZ/reticle displacement
+        scrollMomentum.velocity = 0;
+        swaySpring.step(0, dtSec);
+        camZSpring.step(CAMERA_Z, dtSec);
+        reticleSpring.step(22, dtSec);
+        return;
+      }
+
+      // Forward corridor glide: keep >= 1.15 units/s even in silence or when paused
+      const idleFactor = frame.playing ? frame.calmIdle : 1.0;
+      const grooveSpeed =
+        (frame.bpm / 125) * 3.8 * (0.78 + frame.energy * 0.42 + frame.kickPulse * 0.22);
+      let targetSpeed = 1.25 * idleFactor + grooveSpeed * (1 - idleFactor);
+      // Breakdown coasts smoothly down to meditative glide (~1.25 units/s)
+      targetSpeed = targetSpeed * (1 - frame.breakdownMix) + 1.25 * frame.breakdownMix;
+      // Build applies steady gentle acceleration; Drop adds smooth momentum surge
+      targetSpeed += frame.buildMix * (0.9 + frame.sceneTension * 0.85);
+      targetSpeed += frame.dropMix * 2.2;
+      if (targetSpeed < 1.15) targetSpeed = 1.15;
+      scrollMomentum.step(targetSpeed, dtSec, 2.6);
+
+      // Sway: calm curved drift + wider meditative sway in breakdown
+      const baseSway =
+        Math.sin(frame.driftTime * 0.42) * (0.28 + frame.subWeight * 0.46 + frame.energy * 0.2) +
+        frame.cameraSway * 0.22;
+      const targetSway = baseSway * (1 + frame.breakdownMix * 0.45);
+      swaySpring.step(targetSway, dtSec);
+
+      // Camera depth: pulled back in breakdown, subtle pull in build, slight push on drop
+      const targetCamZ =
+        CAMERA_Z +
+        frame.breakdownMix * 0.35 -
+        frame.buildMix * 0.18 -
+        frame.dropMix * 0.32 -
+        frame.cameraZoom * 0.06;
+      camZSpring.step(targetCamZ, dtSec);
+
+      // Reticle radius: calm liquid breath, smooth expansion on drop
+      const targetReticle =
+        22 +
+        frame.kickPulse * 8.5 +
+        frame.beatPulse * 2.5 +
+        frame.dropMix * 6.5 +
+        frame.buildMix * 2.0 -
+        frame.breakdownMix * 1.5;
+      reticleSpring.step(targetReticle, dtSec);
+    };
+
+    const renderFrame = (frame: Readonly<MotionFrame>) => {
       const rig = rigRef.current;
       if (!rig) return;
 
-      const dt =
-        prevTs > 0 ? Math.min(0.05, Math.max(0.001, (frame.timestamp - prevTs) / 1000)) : 1 / 60;
+      const rawDt =
+        prevTs > 0 && frame.timestamp > prevTs
+          ? Math.min(0.05, (frame.timestamp - prevTs) / 1000)
+          : 0;
       prevTs = frame.timestamp;
 
       const rm = reducedMotionRef.current;
+      activeFrame = frame;
+      activeRm = rm;
 
-      if (rm) {
-        // Gentle luminance/opacity reactivity only; freeze orbit/scroll/sway
-        sway += (0 - sway) * Math.min(1, dt * 6);
-      } else {
-        if (frame.playing) {
-          const speed = (frame.bpm / 125) * 4.4 * (0.85 + frame.energy * 0.45 + frame.kick * 0.25);
-          scrollZ += speed * dt;
-          shaderTime += dt * (0.9 + frame.energy * 0.65);
-        }
-        const targetSway =
-          Math.sin(shaderTime * 0.42) * (0.28 + frame.sub * 0.52 + frame.energy * 0.24);
-        sway += (targetSway - sway) * Math.min(1, dt * 3.5);
+      // Advance shader glow clock smoothly from MotionFrame.driftTime (stays alive in silence)
+      const driftDt =
+        prevDriftTime >= 0 ? Math.max(0, Math.min(0.05, frame.driftTime - prevDriftTime)) : 0;
+      prevDriftTime = frame.driftTime;
+      if (!rm) {
+        shaderTime +=
+          driftDt * (1.0 + frame.buildMix * 0.45 + frame.sceneTension * 0.35 + frame.dropMix * 0.3);
       }
+
+      const alpha = stepper.advance(rawDt, stepSimulation);
+      const scrollZ = scrollMomentum.interpolated(alpha);
+      const sway = rm ? 0 : swaySpring.interpolated(alpha);
+      const camZ = rm ? CAMERA_Z : camZSpring.interpolated(alpha);
+
+      camera.position.z = camZ;
 
       const scrollOffset = ((scrollZ % BAY_SPACING) + BAY_SPACING) % BAY_SPACING;
       rig.updateGeometry(scrollOffset, sway);
 
-      // Push audio uniforms directly to GPU shaders
+      // Push MotionFrame uniforms directly to GPU shaders (calm luminance stays active in rm)
       const sm = rig.shaderMaterials;
+      const softOnset = rm ? frame.beatPulse * 0.2 : frame.beatPulse * 0.55;
       for (let i = 0; i < sm.length; i++) {
         const u = sm[i].uniforms;
         if (u.u_time) u.u_time.value = shaderTime;
-        if (u.u_mid) u.u_mid.value = frame.mid;
-        if (u.u_kick) u.u_kick.value = frame.kick;
-        if (u.u_onset) u.u_onset.value = rm ? frame.onset * 0.25 : frame.onset;
+        if (u.u_mid) u.u_mid.value = frame.midBody;
+        if (u.u_kick) u.u_kick.value = frame.kickPulse;
+        if (u.u_onset) u.u_onset.value = softOnset;
         if (u.u_energy) u.u_energy.value = frame.energy;
-        if (u.u_air) u.u_air.value = frame.air;
+        if (u.u_air) u.u_air.value = frame.airShimmer;
+        if (u.u_breakMix) u.u_breakMix.value = frame.breakdownMix;
+        if (u.u_buildMix) u.u_buildMix.value = frame.buildMix;
+        if (u.u_dropMix) u.u_dropMix.value = frame.dropMix;
+        if (u.u_lumBoost) u.u_lumBoost.value = frame.luminanceBoost;
+        if (u.u_tension) u.u_tension.value = frame.sceneTension;
       }
 
       renderer.render(scene, camera);
@@ -1360,7 +1540,7 @@ export function Study05Corridor({
         rGroup.setAttribute('transform', `translate(${sx.toFixed(2)}, ${sy.toFixed(2)})`);
       }
 
-      const radius = rm ? 22 : 22 + frame.kick * 10 + frame.onset * 4;
+      const radius = rm ? 22 : reticleSpring.interpolated(alpha);
       const armOuter = radius + 10;
       const gap = 8;
 
@@ -1368,7 +1548,10 @@ export function Study05Corridor({
       if (rCircle) {
         rCircle.setAttribute('r', radius.toFixed(2));
         if (rm) {
-          rCircle.setAttribute('opacity', (0.52 + frame.energy * 0.2 + frame.kick * 0.1).toFixed(3));
+          rCircle.setAttribute(
+            'opacity',
+            (0.52 + frame.energy * 0.16 + frame.luminanceBoost * 0.12 + frame.kickPulse * 0.08).toFixed(3)
+          );
         } else {
           rCircle.setAttribute('opacity', '0.64');
         }
@@ -1392,8 +1575,8 @@ export function Study05Corridor({
     };
 
     // Draw initial frame synchronously so the reticle starts locked to the portal center
-    renderFrame(engine.getFrame());
-    const unsubscribe = engine.subscribe(renderFrame);
+    renderFrame(engine.getMotionFrame());
+    const unsubscribe = engine.subscribeMotion(renderFrame);
 
     return () => {
       unsubscribe();

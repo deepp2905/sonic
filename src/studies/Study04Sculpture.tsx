@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import type { AudioEngine } from '../audio/AudioEngine';
+import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
+import {
+  DampedSpring,
+  FixedTimestepStepper,
+  MomentumScalar,
+} from '../motion/SpringPrimitives';
 import {
   getPaletteTokens,
   type ColorMode,
@@ -68,12 +73,13 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
     float uOnset,
     float uEnergy,
     float uMotion,
+    float uSwell,
+    float uCurlGain,
     out float foldOut
   ) {
     float kickDrive = uKick * uMotion;
     float midDrive = uMid * uMotion;
     float subDrive = uSub * uMotion;
-    float airDrive = uAir * uMotion;
 
     vec3 flowP = baseDir * (1.15 + midDrive * 0.14) + vec3(uTime * 0.12, -uTime * 0.09, uTime * 0.07);
     vec3 curl = sampleCurlField3D(flowP, uTime + kickDrive * 0.65);
@@ -87,10 +93,12 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
 
     float breathe = 1.0 + uMotion * (uSub * 0.04 + uOnset * 0.026 + uEnergy * 0.018);
     float amp = 0.02 + uMotion * (uKick * 0.018 + uMid * 0.014 + uSub * 0.012 + uAir * 0.008);
-    float radius = baseR * breathe + (foldA + foldB) * amp;
+    float swellFactor = mix(1.0, uSwell, uMotion);
+    float radius = (baseR * breathe + (foldA + foldB) * amp) * swellFactor;
 
     // Gentle tangential curl swirl keeps the iconic crisp spherical silhouette
-    float swirlAmp = 0.018 + uMotion * (uMid * 0.016 + uAir * 0.012 + kickDrive * 0.012);
+    float curlGain = mix(1.0, uCurlGain, uMotion);
+    float swirlAmp = (0.018 + uMotion * (uMid * 0.016 + uAir * 0.012 + kickDrive * 0.012)) * curlGain;
     return baseDir * radius + tangCurl * swirlAmp;
   }
 
@@ -105,7 +113,9 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
     float uAir,
     float uOnset,
     float uEnergy,
-    float uMotion
+    float uMotion,
+    float uSwell,
+    float uCurlGain
   ) {
     vec3 upRef = abs(baseDir.y) > 0.96 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
     vec3 t1 = normalize(cross(upRef, baseDir));
@@ -115,11 +125,11 @@ const CURL_DISPLACEMENT_GLSL = /* glsl */ `
     float dummy2 = 0.0;
     vec3 p1 = computeSculpturePos(
       normalize(baseDir + t1 * eps),
-      baseR, uTime, uSub, uKick, uMid, uAir, uOnset, uEnergy, uMotion, dummy1
+      baseR, uTime, uSub, uKick, uMid, uAir, uOnset, uEnergy, uMotion, uSwell, uCurlGain, dummy1
     );
     vec3 p2 = computeSculpturePos(
       normalize(baseDir + t2 * eps),
-      baseR, uTime, uSub, uKick, uMid, uAir, uOnset, uEnergy, uMotion, dummy2
+      baseR, uTime, uSub, uKick, uMid, uAir, uOnset, uEnergy, uMotion, uSwell, uCurlGain, dummy2
     );
     vec3 n = cross(p1 - centerPos, p2 - centerPos);
     float nLen = length(n);
@@ -139,6 +149,8 @@ const CORE_VERTEX_SHADER = /* glsl */ `
   uniform float u_onset;
   uniform float u_energy;
   uniform float u_motion;
+  uniform float u_swell;
+  uniform float u_curlGain;
   uniform vec3 u_keyLight;
   uniform vec3 u_fillLight;
 
@@ -155,10 +167,10 @@ const CORE_VERTEX_SHADER = /* glsl */ `
     float baseR = length(position);
     float foldVal = 0.0;
     vec3 displaced = computeSculpturePos(
-      baseDir, baseR, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion, foldVal
+      baseDir, baseR, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion, u_swell, u_curlGain, foldVal
     );
     vec3 nObj = computeSculptureNormal(
-      baseDir, baseR, displaced, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion
+      baseDir, baseR, displaced, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion, u_swell, u_curlGain
     );
 
     vec4 worldPos = modelMatrix * vec4(displaced, 1.0);
@@ -187,6 +199,10 @@ const CORE_FRAGMENT_SHADER = /* glsl */ `
   uniform float u_isLight;
   uniform float u_energy;
   uniform float u_kick;
+  uniform float u_lumBoost;
+  uniform float u_breakMix;
+  uniform float u_buildMix;
+  uniform float u_dropMix;
 
   varying float vDiff;
   varying float vFill;
@@ -201,14 +217,15 @@ const CORE_FRAGMENT_SHADER = /* glsl */ `
     // Smooth non-muddy shading anchored between u_bg (shadow side) and u_ink / u_stop0 (lit side)
     vec3 litTone = mix(u_stop0, u_ink, 0.72);
     vec3 color = mix(u_bg, litTone, pow(shade, 0.85));
-    color = mix(color, u_accent, vFres * 0.10 * (1.0 - u_isLight * 0.4));
+    color = mix(color, u_accent, vFres * (0.10 + u_dropMix * 0.04) * (1.0 - u_isLight * 0.4));
 
     float edgeSoft = smoothstep(0.0, 0.24, vFacing);
-    float darkAlpha = (0.04 + shade * 0.14 + vFres * 0.04) * (0.90 + u_energy * 0.08 + u_kick * 0.04);
-    float lightAlpha = (0.03 + shade * 0.13 + vFres * 0.04) * (0.90 + u_energy * 0.08 + u_kick * 0.04);
+    float structureGain = 0.90 + u_energy * 0.08 + u_kick * 0.04 + u_lumBoost * 0.12 + u_buildMix * 0.03 - u_breakMix * 0.04;
+    float darkAlpha = (0.04 + shade * 0.14 + vFres * 0.04) * structureGain;
+    float lightAlpha = (0.03 + shade * 0.13 + vFres * 0.04) * structureGain;
     float alpha = mix(darkAlpha, lightAlpha, u_isLight) * edgeSoft;
 
-    gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.20));
+    gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.22));
   }
 `;
 
@@ -224,6 +241,8 @@ const STIPPLE_VERTEX_SHADER = /* glsl */ `
   uniform float u_onset;
   uniform float u_energy;
   uniform float u_motion;
+  uniform float u_swell;
+  uniform float u_curlGain;
   uniform float u_dpr;
   uniform float u_isLight;
   uniform vec3 u_keyLight;
@@ -245,10 +264,10 @@ const STIPPLE_VERTEX_SHADER = /* glsl */ `
     float baseR = length(position);
     float foldVal = 0.0;
     vec3 displaced = computeSculpturePos(
-      baseDir, baseR, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion, foldVal
+      baseDir, baseR, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion, u_swell, u_curlGain, foldVal
     );
     vec3 nObj = computeSculptureNormal(
-      baseDir, baseR, displaced, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion
+      baseDir, baseR, displaced, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion, u_swell, u_curlGain
     );
 
     // Subtle air-band micro-lift along surface normal
@@ -299,6 +318,10 @@ const STIPPLE_FRAGMENT_SHADER = /* glsl */ `
   uniform float u_kick;
   uniform float u_air;
   uniform float u_onset;
+  uniform float u_lumBoost;
+  uniform float u_breakMix;
+  uniform float u_buildMix;
+  uniform float u_dropMix;
 
   varying float vSeed;
   varying float vRing;
@@ -340,7 +363,7 @@ const STIPPLE_FRAGMENT_SHADER = /* glsl */ `
     vec3 color = mix(darkColor, lightColor, u_isLight);
 
     // Subtle crisp luminance pulse (preserved gently under reducedMotion)
-    float luminanceBoost = 0.86 + u_energy * 0.12 + u_kick * 0.08 + u_onset * 0.05;
+    float luminanceBoost = 0.86 + u_energy * 0.12 + u_kick * 0.08 + u_onset * 0.05 + u_lumBoost * 0.12 + u_buildMix * 0.04 + u_dropMix * 0.04 - u_breakMix * 0.04;
     float airShimmer = 1.0 + vSpark * u_air * 0.14;
 
     float baseAlpha = mix(0.38, 0.98, clamp(lit * 0.92, 0.0, 1.0));
@@ -360,6 +383,8 @@ const RIDGE_VERTEX_SHADER = /* glsl */ `
   uniform float u_onset;
   uniform float u_energy;
   uniform float u_motion;
+  uniform float u_swell;
+  uniform float u_curlGain;
 
   varying float vFront;
   varying float vFold;
@@ -372,10 +397,10 @@ const RIDGE_VERTEX_SHADER = /* glsl */ `
     float baseR = length(position);
     float foldVal = 0.0;
     vec3 displaced = computeSculpturePos(
-      baseDir, baseR, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion, foldVal
+      baseDir, baseR, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion, u_swell, u_curlGain, foldVal
     );
     vec3 nObj = computeSculptureNormal(
-      baseDir, baseR, displaced, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion
+      baseDir, baseR, displaced, u_time, u_sub, u_kick, u_mid, u_air, u_onset, u_energy, u_motion, u_swell, u_curlGain
     );
 
     vec4 worldPos = modelMatrix * vec4(displaced, 1.0);
@@ -394,6 +419,10 @@ const RIDGE_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 u_ink;
   uniform float u_energy;
   uniform float u_kick;
+  uniform float u_lumBoost;
+  uniform float u_breakMix;
+  uniform float u_buildMix;
+  uniform float u_dropMix;
 
   varying float vFront;
   varying float vFold;
@@ -402,8 +431,9 @@ const RIDGE_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     float crownBias = smoothstep(0.12, 0.92, vHeight);
     float ridge = smoothstep(-0.3, 1.0, vFold);
-    float alpha = 0.16 * crownBias * mix(0.28, 1.0, vFront) * (0.72 + ridge * 0.42) * (0.85 + u_energy * 0.16 + u_kick * 0.10);
-    gl_FragColor = vec4(u_ink, clamp(alpha, 0.0, 0.16));
+    float boost = 0.85 + u_energy * 0.16 + u_kick * 0.10 + u_lumBoost * 0.12 + u_buildMix * 0.05 + u_dropMix * 0.05 - u_breakMix * 0.05;
+    float alpha = 0.16 * crownBias * mix(0.28, 1.0, vFront) * (0.72 + ridge * 0.42) * boost;
+    gl_FragColor = vec4(u_ink, clamp(alpha, 0.0, 0.18));
   }
 `;
 
@@ -415,6 +445,7 @@ const HALO_VERTEX_SHADER = /* glsl */ `
   uniform float u_onset;
   uniform float u_energy;
   uniform float u_motion;
+  uniform float u_swell;
   uniform float u_dpr;
 
   varying float vSeed;
@@ -423,7 +454,7 @@ const HALO_VERTEX_SHADER = /* glsl */ `
   void main() {
     vSeed = aSeed;
 
-    float expand = 1.0 + u_motion * (u_air * 0.095 + u_onset * 0.052 + u_energy * 0.028);
+    float expand = 1.0 + u_motion * (u_air * 0.095 + u_onset * 0.052 + u_energy * 0.028 + (u_swell - 1.0) * 0.45);
     float angle = u_time * (0.045 + (aSeed - 0.5) * 0.05) * u_motion;
     float s = sin(angle);
     float c = cos(angle);
@@ -445,6 +476,9 @@ const HALO_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 u_ink;
   uniform float u_air;
   uniform float u_energy;
+  uniform float u_lumBoost;
+  uniform float u_breakMix;
+  uniform float u_dropMix;
 
   varying float vSeed;
   varying float vDepth;
@@ -454,8 +488,9 @@ const HALO_FRAGMENT_SHADER = /* glsl */ `
     if (dist > 0.5) discard;
     float circle = smoothstep(0.5, 0.18, dist);
     float twinkle = 0.65 + 0.35 * vSeed;
-    float alpha = circle * 0.38 * twinkle * mix(0.45, 1.0, vDepth) * (0.78 + u_energy * 0.22 + u_air * 0.22);
-    gl_FragColor = vec4(u_ink, clamp(alpha, 0.0, 0.48));
+    float boost = 0.78 + u_energy * 0.22 + u_air * 0.22 + u_lumBoost * 0.12 + u_dropMix * 0.06 - u_breakMix * 0.06;
+    float alpha = circle * 0.38 * twinkle * mix(0.45, 1.0, vDepth) * boost;
+    gl_FragColor = vec4(u_ink, clamp(alpha, 0.0, 0.52));
   }
 `;
 
@@ -674,16 +709,7 @@ export function Study04Sculpture({
     orbitGroup.rotation.set(0.14, 0.42, 0);
     tiltGroup.add(orbitGroup);
 
-    // Shared reactive scalar state (smoothed directly in rAF — zero React re-renders)
-    const smooth = {
-      sub: 0,
-      kick: 0,
-      mid: 0,
-      air: 0,
-      onset: 0,
-      energy: 0.32,
-    };
-
+    // Shared authoritative motion uniforms (driven directly by MotionFrame + fixed-step springs)
     const createSharedUniforms = () => ({
       u_time: { value: 1.2 },
       u_sub: { value: 0 },
@@ -693,6 +719,12 @@ export function Study04Sculpture({
       u_onset: { value: 0 },
       u_energy: { value: 0.32 },
       u_motion: { value: reducedMotionRef.current ? 0.0 : 1.0 },
+      u_swell: { value: 1.0 },
+      u_curlGain: { value: 1.0 },
+      u_lumBoost: { value: 0.0 },
+      u_breakMix: { value: 0.0 },
+      u_buildMix: { value: 0.0 },
+      u_dropMix: { value: 0.0 },
       u_dpr: { value: initialDpr },
       u_isLight: { value: modeRef.current === 'light' ? 1.0 : 0.0 },
       u_hasPolar: { value: tokensRef.current.polarStop ? 1.0 : 0.0 },
@@ -849,51 +881,126 @@ export function Study04Sculpture({
     };
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost, false);
 
-    let lastTimestamp = performance.now();
+    // Fixed-timestep (1/60s, maxSubSteps 4) springs & momentum (allocated once per mount)
+    const stepper = new FixedTimestepStepper(1 / 60, 4);
+    const swellSpring = new DampedSpring(1.0, 24, 8.6, 0.88, 1.25);
+    const curlSpring = new DampedSpring(1.0, 14, 7.2, 0.5, 2.0);
+    const tiltXSpring = new DampedSpring(0.14, 10, 6.4, -0.45, 0.65);
+    const camZSpring = new DampedSpring(CAMERA_Z, 11, 6.8, 5.2, 7.2);
+    const orbitSpin = new MomentumScalar(0.42, 2.2, 1.5);
+
+    let stepFrame: Readonly<MotionFrame> = engine.getMotionFrame();
+    let stepReduced = reducedMotionRef.current;
+    let lastDriftTime = stepFrame.driftTime;
     let animTime = 1.2;
-    let orbitY = 0.42;
 
-    const unsubscribe = engine.subscribe((frame) => {
-      const now = frame.timestamp || performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTimestamp) / 1000));
-      lastTimestamp = now;
+    const stepSimulation = (dt: number) => {
+      swellSpring.snapshotPrev();
+      curlSpring.snapshotPrev();
+      tiltXSpring.snapshotPrev();
+      camZSpring.snapshotPrev();
+      orbitSpin.snapshotPrev();
 
+      // Gentle swell on kicks (~5–7%) & larger swell on drops (~13–15%)
+      const swellTarget = stepReduced
+        ? 1.0
+        : 1.0 +
+          stepFrame.kickPulse * 0.058 +
+          stepFrame.beatPulse * 0.022 +
+          stepFrame.dropMix * 0.132 -
+          stepFrame.breakdownMix * 0.036 +
+          (stepFrame.idleBreath - 0.5) * 0.022;
+
+      const curlTarget = stepReduced
+        ? 1.0
+        : 0.85 +
+          stepFrame.energy * 0.35 +
+          stepFrame.buildMix * 0.38 +
+          stepFrame.dropMix * 0.55 -
+          stepFrame.breakdownMix * 0.25;
+
+      const tiltTarget = stepReduced
+        ? 0.14
+        : 0.14 +
+          Math.sin(stepFrame.driftTime * 0.36) * (0.10 + stepFrame.energy * 0.05) +
+          stepFrame.cameraSway * 0.05;
+
+      const camZTarget = stepReduced
+        ? CAMERA_Z
+        : CAMERA_Z +
+          stepFrame.breakdownMix * 0.42 -
+          stepFrame.dropMix * 0.38 -
+          stepFrame.buildMix * 0.14;
+
+      const targetSpinSpeed = stepReduced
+        ? 0
+        : 0.075 +
+          stepFrame.energy * 0.085 +
+          stepFrame.midBody * 0.045 +
+          stepFrame.buildMix * 0.07 +
+          stepFrame.dropMix * 0.08 -
+          stepFrame.breakdownMix * 0.035;
+
+      swellSpring.step(swellTarget, dt);
+      curlSpring.step(curlTarget, dt);
+      tiltXSpring.step(tiltTarget, dt);
+      camZSpring.step(camZTarget, dt);
+      orbitSpin.step(targetSpinSpeed, dt);
+    };
+
+    const renderFrame = (frame: Readonly<MotionFrame>) => {
       const isReduced = reducedMotionRef.current;
-      const targetMotion = isReduced ? 0.0 : 1.0;
+      stepFrame = frame;
+      stepReduced = isReduced;
 
-      // Asymmetric smoothing: snappy attack for kick/onset, liquid decay
-      const attack = 1 - Math.exp(-dt * 24);
-      const decay = 1 - Math.exp(-dt * 8.5);
-      const slow = 1 - Math.exp(-dt * 5.0);
-
-      smooth.sub += (frame.sub - smooth.sub) * slow;
-      smooth.kick += (frame.kick - smooth.kick) * (frame.kick > smooth.kick ? attack : decay);
-      smooth.mid += (frame.mid - smooth.mid) * (frame.mid > smooth.mid ? attack * 0.75 : decay);
-      smooth.air += (frame.air - smooth.air) * (frame.air > smooth.air ? attack * 0.85 : decay);
-      smooth.onset += (frame.onset - smooth.onset) * (frame.onset > smooth.onset ? 1 - Math.exp(-dt * 36) : decay);
-      smooth.energy += (frame.energy - smooth.energy) * (1 - Math.exp(-dt * 4.5));
-
+      const deltaDrift = Math.max(0, Math.min(0.1, frame.driftTime - lastDriftTime));
+      lastDriftTime = frame.driftTime;
       if (!isReduced) {
-        animTime += dt * (0.9 + smooth.energy * 0.25);
-        orbitY += dt * (0.14 + smooth.mid * 0.05 + smooth.sub * 0.04);
-        orbitGroup.rotation.y = orbitY;
-        orbitGroup.rotation.x = 0.14 + Math.sin(animTime * 0.31) * 0.12;
+        animTime += deltaDrift;
       }
 
-      for (const mat of allMaterials) {
-        const u = mat.uniforms;
+      const alpha = stepper.advance(frame.dtSec, stepSimulation);
+      const swellVal = isReduced ? 1.0 : swellSpring.interpolated(alpha);
+      const curlVal = isReduced ? 1.0 : curlSpring.interpolated(alpha);
+      const tiltXVal = tiltXSpring.interpolated(alpha);
+      const camZVal = camZSpring.interpolated(alpha);
+      const orbitYVal = orbitSpin.interpolated(alpha);
+
+      if (!isReduced) {
+        orbitGroup.rotation.y = orbitYVal;
+        orbitGroup.rotation.x = tiltXVal;
+        camera.position.z = camZVal;
+      } else {
+        camera.position.z = CAMERA_Z;
+      }
+
+      const motionBlend = 1 - Math.exp(-frame.dtSec * 12);
+
+      for (let i = 0; i < allMaterials.length; i++) {
+        const u = allMaterials[i].uniforms;
         u.u_time.value = animTime;
-        u.u_sub.value = smooth.sub;
-        u.u_kick.value = smooth.kick;
-        u.u_mid.value = smooth.mid;
-        u.u_air.value = smooth.air;
-        u.u_onset.value = smooth.onset;
-        u.u_energy.value = smooth.energy;
-        u.u_motion.value = isReduced ? 0.0 : u.u_motion.value + (targetMotion - u.u_motion.value) * (1 - Math.exp(-dt * 12));
+        u.u_sub.value = frame.subWeight;
+        u.u_kick.value = frame.kickPulse;
+        u.u_mid.value = frame.midBody;
+        u.u_air.value = frame.airShimmer;
+        u.u_onset.value = frame.beatPulse;
+        u.u_energy.value = frame.energy;
+        u.u_motion.value = isReduced
+          ? 0.0
+          : u.u_motion.value + (1.0 - u.u_motion.value) * motionBlend;
+        u.u_swell.value = swellVal;
+        u.u_curlGain.value = curlVal;
+        u.u_lumBoost.value = frame.luminanceBoost;
+        u.u_breakMix.value = frame.breakdownMix;
+        u.u_buildMix.value = frame.buildMix;
+        u.u_dropMix.value = frame.dropMix;
       }
 
       renderer.render(scene, camera);
-    });
+    };
+
+    renderFrame(stepFrame);
+    const unsubscribe = engine.subscribeMotion(renderFrame);
 
     return () => {
       unsubscribe();

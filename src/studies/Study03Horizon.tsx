@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { AudioEngine, AudioFrame } from '../audio/AudioEngine';
+import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
 
 export interface Study03HorizonProps {
@@ -37,6 +37,13 @@ uniform float u_air;
 uniform float u_onset;
 uniform float u_energy;
 
+uniform float u_breakMix;
+uniform float u_buildMix;
+uniform float u_dropMix;
+uniform float u_tension;
+uniform float u_lumBoost;
+uniform float u_calmIdle;
+
 uniform vec3 u_bg;
 uniform vec3 u_ink;
 uniform vec3 u_stops[5];
@@ -61,31 +68,39 @@ float spireAmplitude(float idx) {
   float sym = abs(u - 0.5) * 2.0;
 
   float centralCathedral = exp(-pow(max(0.0001, sym / 0.34), 1.8));
-  float flankButtress = exp(-pow(max(0.0001, (sym - 0.44) / 0.16), 2.0)) * 0.54;
-  float outerWing = exp(-pow(max(0.0001, (sym - 0.76) / 0.14), 2.0)) * 0.24;
+  float flankButtress = exp(-pow(max(0.0001, (sym - 0.44) / 0.16), 2.0)) * 0.52;
+  // Build lifts outer air wings gracefully as tension rises
+  float outerWing = exp(-pow(max(0.0001, (sym - 0.76) / 0.14), 2.0)) * (0.24 + u_buildMix * 0.14 + u_tension * 0.06);
   float env = centralCathedral + flankButtress + outerWing;
 
-  // Deterministic architectural organ-pipe variation so adjacent spires breathe cleanly
-  float organCadence = 0.58 + 0.42 * (0.5 + 0.5 * sin(idx * 2.39 + 0.45) * cos(idx * 1.13));
-  float centerCrown = exp(-pow(max(0.0001, sym / 0.055), 2.0)) * 0.28;
+  // Deterministic architectural organ-pipe variation so adjacent spires step cleanly to the crown
+  float organCadence = 0.50 + 0.50 * (0.5 + 0.5 * sin(idx * 2.39 + 0.45) * cos(idx * 1.13));
+  float centerCrown = exp(-pow(max(0.0001, sym / 0.065), 2.0)) * (0.20 + 0.14 * organCadence);
 
   // Mirror-balanced spectrum sample with subtle left/right musical asymmetry
   float specSym = texture2D(u_spectrum, vec2(clamp(sym * 0.88 + 0.04, 0.02, 0.98), 0.5)).r;
   float specRaw = texture2D(u_spectrum, vec2(clamp(u * 0.92 + 0.04, 0.02, 0.98), 0.5)).r;
   float spec = mix(specSym, specRaw, 0.20);
 
-  // Band coupling: kick/onset drive center cathedral, mid drives flanks, air drives outer wings
+  // Band coupling: kick/onset drive center cathedral, mid drives flanks, air/build drive outer wings
   float bandDrive =
-    centralCathedral * (u_kick * 0.54 + u_onset * 0.26 + u_sub * 0.16) +
-    flankButtress * 1.65 * (u_mid * 0.64 + u_energy * 0.18) +
-    outerWing * 3.10 * (u_air * 0.76 + u_mid * 0.16);
+    centralCathedral * (u_kick * 0.46 + u_onset * 0.22 + u_sub * 0.16) +
+    flankButtress * 1.45 * (u_mid * 0.56 + u_energy * 0.18) +
+    outerWing * 2.65 * (u_air * 0.68 + u_mid * 0.14 + u_buildMix * 0.26 + u_tension * 0.12);
+
+  // Softly compress base body (0.06..0.60) and preserve stepped organ-pipe crown with zero plateau
+  float rawBody = env * (0.30 + spec * 0.40 + bandDrive * 0.46);
+  float body = 0.06 + 0.54 * (rawBody / (0.50 + rawBody));
+
+  // Gentle alive silhouette breathing in silence driven by u_calmIdle and continuous u_time
+  float idleBreath = 1.0 + sin(u_time * 0.6 + idx * 0.35) * (0.032 + u_calmIdle * 0.055);
+  float structScale = 1.0 - u_breakMix * 0.34 + u_buildMix * 0.08 + u_dropMix * 0.22;
+  float crownLive = centerCrown * (0.80 + u_kick * 0.22);
 
   // Static architectural silhouette when reducedMotion is active
-  float calmAmp = env * organCadence * 0.74 + centerCrown * 0.72;
-  float liveRaw = env * 0.82 * organCadence * (0.36 + spec * 0.52 + bandDrive * 0.48) + centerCrown * (0.55 + u_kick * 0.45);
-  // Smooth asymptotic soft-knee prevents flat-top cathedral plateau even on loud kicks
-  float liveAmp = 0.94 * liveRaw / (0.68 + liveRaw);
-  return clamp(mix(calmAmp, liveAmp, u_motion), 0.05, 0.96);
+  float calmAmp = (0.06 + 0.50 * env / (0.45 + env)) * organCadence + centerCrown * 1.05;
+  float liveAmp = (body * organCadence + crownLive) * structScale * idleBreath;
+  return clamp(mix(calmAmp, liveAmp, u_motion), 0.04, 0.96);
 }
 
 void main() {
@@ -102,30 +117,34 @@ void main() {
   if (uv.y < HORIZON_Y) {
     float aboveFrac = uv.y / HORIZON_Y; // 0 top, 1 horizon
     float skyFade = smoothstep(0.0, 0.52, aboveFrac);
-    float sideFade = exp(-pow(max(0.0001, abs(uv.x - 0.5) / 0.56), 1.55));
+    // Breakdown widens soft rays; build narrows & converges shafts toward center
+    float sideSpread = 0.56 + u_breakMix * 0.20 - u_buildMix * 0.10 - u_tension * 0.04;
+    float sideFade = exp(-pow(max(0.0001, abs(uv.x - 0.5) / max(0.28, sideSpread)), 1.55));
 
-    vec2 rayVec = vec2((uv.x - 0.5) * aspect * 0.56, max(0.0001, HORIZON_Y - uv.y));
+    float convergeX = 0.56 - u_buildMix * 0.12 - u_tension * 0.06 + u_breakMix * 0.10;
+    vec2 rayVec = vec2((uv.x - 0.5) * aspect * max(0.28, convergeX), max(0.0001, HORIZON_Y - uv.y));
     float rayDist = length(rayVec);
     float ang = atan(rayVec.x, rayVec.y);
 
+    float raySharp = max(0.45, 1.0 - u_breakMix * 0.36 + u_buildMix * 0.42 + u_tension * 0.22);
     float t = u_time;
-    float r1 = pow(max(0.0001, 0.5 + 0.5 * cos(ang * 9.0 + sin(t * 0.14) * 0.42)), 2.2);
-    float r2 = pow(max(0.0001, 0.5 + 0.5 * cos(ang * 17.0 - t * 0.09 + 1.15)), 2.8);
-    float r3 = pow(max(0.0001, 0.5 + 0.5 * cos(ang * 29.0 + t * 0.12 + 2.65)), 3.4);
-    float r4 = pow(max(0.0001, 0.5 + 0.5 * cos(ang * 5.0 - t * 0.05)), 1.6);
+    float r1 = pow(max(0.0001, 0.5 + 0.5 * cos(ang * 9.0 + sin(t * 0.14) * 0.42)), 2.2 * raySharp);
+    float r2 = pow(max(0.0001, 0.5 + 0.5 * cos(ang * 17.0 - t * 0.09 + 1.15)), 2.8 * raySharp);
+    float r3 = pow(max(0.0001, 0.5 + 0.5 * cos(ang * 29.0 + t * 0.12 + 2.65)), 3.4 * raySharp);
+    float r4 = pow(max(0.0001, 0.5 + 0.5 * cos(ang * 5.0 - t * 0.05)), 1.6 * raySharp);
     float rayShafts = r1 * 0.40 + r2 * 0.28 + r3 * 0.16 + r4 * 0.36;
 
-    float fanCore = exp(-rayDist * 2.15);
+    float fanCore = exp(-rayDist * (2.15 - u_breakMix * 0.45 + u_buildMix * 0.35));
     float distFade = smoothstep(0.96, 0.04, rayDist);
-    float rayAudio = 0.72 + u_energy * 0.34 + u_kick * 0.30 + u_onset * 0.16;
+    float rayAudio = 0.72 + u_energy * 0.26 + u_kick * 0.18 + u_onset * 0.10 + u_lumBoost * 0.36;
     float rayMask = clamp((rayShafts * 0.76 + fanCore * 0.52) * skyFade * sideFade * distFade * rayAudio, 0.0, 1.0);
 
     // Warm cathedral center bloom blending into outer spectral rays
     float centerWarm = exp(-pow(max(0.0001, abs(uv.x - 0.5) / 0.22), 2.0)) * 0.52;
     vec3 rayCol = mix(samplePalette5(clamp(uv.x, 0.0, 1.0)), u_stops[2], centerWarm);
 
-    vec3 darkRays = col + rayCol * rayMask * 0.38;
-    vec3 lightRays = mix(col, rayCol, rayMask * 0.21);
+    vec3 darkRays = col + rayCol * rayMask * (0.38 + u_lumBoost * 0.08);
+    vec3 lightRays = mix(col, rayCol, rayMask * (0.21 + u_lumBoost * 0.05));
     col = mix(darkRays, lightRays, u_isLight);
   }
 
@@ -136,7 +155,7 @@ void main() {
     float haze = exp(-dot(hD, hD) * 1.48);
     // Keep slightly stronger atmospheric weight above the horizon line
     float hazeBias = uv.y < HORIZON_Y ? 1.0 : 0.52;
-    float hazePulse = 0.76 + u_sub * 0.30 + u_energy * 0.26 + u_kick * 0.16;
+    float hazePulse = 0.76 + u_sub * 0.24 + u_energy * 0.20 + u_lumBoost * 0.30;
     vec3 hazeCol = mix(samplePalette5(clamp(uv.x, 0.0, 1.0)), u_stops[2], 0.38);
     vec3 darkHaze = col + hazeCol * haze * hazeBias * 0.25 * hazePulse;
     vec3 lightHaze = mix(col, hazeCol, haze * hazeBias * 0.14 * hazePulse);
@@ -176,7 +195,7 @@ void main() {
 
       if (sMask > 0.001) {
         // Subtle base-to-tip tonal depth
-        float baseGlow = (1.0 - tH) * (0.16 + u_kick * 0.10 + u_onset * 0.08);
+        float baseGlow = (1.0 - tH) * (0.14 + u_kick * 0.06 + u_onset * 0.05 + u_lumBoost * 0.14);
         vec3 fillCol = mix(sCol, mix(coreTint, sCol, 0.45), baseGlow * (1.0 - u_isLight * 0.55));
 
         // Luminous thin axial core needle along center of tall spires
@@ -186,8 +205,8 @@ void main() {
         float coreAlpha = coreX * tallWeight * (0.36 + 0.42 * (1.0 - tH * 0.52)) * mix(0.95, 0.48, u_isLight);
         fillCol = mix(fillCol, coreTint, coreAlpha);
 
-        // Soft internal luminance lift on beat without harsh strobing
-        float lumLift = 0.90 + u_energy * 0.14 + u_kick * 0.10;
+        // Governed internal luminance lift via u_lumBoost without harsh strobing
+        float lumLift = 0.90 + u_energy * 0.10 + u_lumBoost * 0.24;
         fillCol = clamp(mix(fillCol * lumLift, fillCol, u_isLight * 0.75), 0.0, 1.0);
 
         spireAccum = mix(spireAccum, fillCol, sMask);
@@ -209,7 +228,7 @@ void main() {
 
         // Delicate micro-halo around crest dots in dark mode
         if (u_isLight < 0.99) {
-          float dotHalo = exp(-dotDist / (dotR * 2.5)) * 0.28 * dotShow * (1.0 - u_isLight);
+          float dotHalo = exp(-dotDist / (dotR * 2.5)) * (0.28 + u_lumBoost * 0.18) * dotShow * (1.0 - u_isLight);
           spireAccum += sCol * dotHalo;
         }
       }
@@ -224,11 +243,13 @@ void main() {
     float depthNorm = clamp(ry / MAX_DOWN_H, 0.0, 1.0);
 
     // Tapered horizontal water-ripple cut troughs filled with u_bg (widening with depth)
+    // Glassier calmer water ripples during breakdown
+    float rippleCalm = 1.0 - u_breakMix * 0.62;
     float logDepth = pow(max(0.0001, depthNorm), 0.72);
     float ripplePhase = logDepth * 15.5 + u_time * (0.45 + u_air * 0.18 * u_motion);
     float bandFrac = fract(ripplePhase);
-    float troughWidth = mix(0.08, 0.58, smoothstep(0.06, 0.96, depthNorm));
-    float shimmer = 0.012 * sin(uv.x * 38.0 + u_time * 1.15 + logDepth * 10.0) * u_motion;
+    float troughWidth = mix(0.08, 0.58, smoothstep(0.06, 0.96, depthNorm)) * mix(0.55, 1.0, rippleCalm);
+    float shimmer = 0.012 * sin(uv.x * 38.0 + u_time * 1.15 + logDepth * 10.0) * u_motion * rippleCalm;
     float troughDist = abs(bandFrac - 0.5) - shimmer;
     float waterSlice = smoothstep(troughWidth * 0.5 - 0.035, troughWidth * 0.5 + 0.035, troughDist);
 
@@ -241,8 +262,8 @@ void main() {
       if (idx < 0.0 || idx >= NUM_SPIRES) continue;
 
       float u = (idx + 0.5) / NUM_SPIRES;
-      float shear = sin(idx * 0.9 + u_time * 1.9 + u_sub * 4.0 * u_motion) * 0.0045 * (1.0 + u_air * u_motion);
-      float liquidWave = sin(ry * 58.0 + idx * 0.65 - u_time * 2.1) * 0.0018 * depthNorm * u_motion;
+      float shear = sin(idx * 0.9 + u_time * 1.9 + u_sub * 4.0 * u_motion) * 0.0045 * (1.0 + u_air * u_motion) * rippleCalm;
+      float liquidWave = sin(ry * 58.0 + idx * 0.65 - u_time * 2.1) * 0.0018 * depthNorm * u_motion * rippleCalm;
       float cx = startX + (idx + 0.5) * stepX + shear * (0.35 + 0.75 * depthNorm) + liquidWave;
 
       float amp = spireAmplitude(idx);
@@ -268,8 +289,8 @@ void main() {
       }
     }
 
-    // Carve smooth horizontal water-ripple cut troughs cleanly back to u_bg
-    float troughStrength = smoothstep(py * 1.2, py * 6.5, ry);
+    // Carve smooth horizontal water-ripple cut troughs cleanly back to u_bg (softer in breakdown)
+    float troughStrength = smoothstep(py * 1.2, py * 6.5, ry) * (1.0 - u_breakMix * 0.58);
     col = mix(reflCol, u_bg, (1.0 - waterSlice) * troughStrength);
   }
 
@@ -288,12 +309,12 @@ void main() {
       : mix(u_stops[3], u_stops[4], smoothstep(0.58, 0.94, uv.x));
     vec3 datumCol = mix(edgeStop, datumCenter, centerBoost);
 
-    float bright = 0.84 + u_kick * 0.30 + u_onset * 0.24 + u_energy * 0.14;
+    float bright = 0.84 + u_kick * 0.22 + u_onset * 0.16 + u_energy * 0.12 + u_buildMix * 0.32 + u_tension * 0.24 + u_lumBoost * 0.28;
     vec3 darkDatum = col + datumCol * (coreLine * 0.95 + glowLine * 0.42) * edgeFade * bright;
     vec3 lightDatum = mix(
       col,
       datumCol,
-      clamp((coreLine * 0.78 + glowLine * 0.16) * edgeFade * (0.68 + u_kick * 0.16), 0.0, 1.0)
+      clamp((coreLine * 0.78 + glowLine * 0.16) * edgeFade * (0.68 + u_kick * 0.12 + u_buildMix * 0.18 + u_tension * 0.12 + u_lumBoost * 0.14), 0.0, 1.0)
     );
     col = mix(darkDatum, lightDatum, u_isLight);
   }
@@ -452,6 +473,12 @@ export function Study03Horizon({
     const uAir = gl.getUniformLocation(program, 'u_air');
     const uOnset = gl.getUniformLocation(program, 'u_onset');
     const uEnergy = gl.getUniformLocation(program, 'u_energy');
+    const uBreakMix = gl.getUniformLocation(program, 'u_breakMix');
+    const uBuildMix = gl.getUniformLocation(program, 'u_buildMix');
+    const uDropMix = gl.getUniformLocation(program, 'u_dropMix');
+    const uTension = gl.getUniformLocation(program, 'u_tension');
+    const uLumBoost = gl.getUniformLocation(program, 'u_lumBoost');
+    const uCalmIdle = gl.getUniformLocation(program, 'u_calmIdle');
     const uBg = gl.getUniformLocation(program, 'u_bg');
     const uInk = gl.getUniformLocation(program, 'u_ink');
     const uStops =
@@ -468,7 +495,7 @@ export function Study03Horizon({
     let contextLost = false;
     let width = 1;
     let height = 1;
-    let lastTimestamp = 0;
+    let lastDriftTime = -1;
     let shaderTime = 0;
 
     const resize = () => {
@@ -529,18 +556,22 @@ export function Study03Horizon({
       if (uIsLight) gl.uniform1f(uIsLight, m === 'light' ? 1.0 : 0.0);
     };
 
-    const renderFrame = (frame: Readonly<AudioFrame>) => {
+    const renderFrame = (frame: Readonly<MotionFrame>) => {
       if (contextLost) return;
 
-      const dtSec =
-        lastTimestamp > 0
-          ? Math.min(0.05, Math.max(0, (frame.timestamp - lastTimestamp) / 1000))
-          : 0.016;
-      lastTimestamp = frame.timestamp;
-
       const isReduced = reducedMotionRef.current;
-      if (!isReduced && frame.playing) {
-        shaderTime += dtSec;
+      // Continuously drive u_time from MotionFrame.driftTime (even during silence); freeze under reducedMotion
+      if (lastDriftTime < 0) {
+        lastDriftTime = frame.driftTime;
+        if (!isReduced) {
+          shaderTime = frame.driftTime;
+        }
+      } else {
+        const driftDt = Math.max(0, Math.min(0.05, frame.driftTime - lastDriftTime));
+        lastDriftTime = frame.driftTime;
+        if (!isReduced) {
+          shaderTime += driftDt;
+        }
       }
 
       // Upload 64-bin spectrum texture
@@ -574,12 +605,18 @@ export function Study03Horizon({
       if (uRes) gl.uniform2f(uRes, width, height);
       if (uTime) gl.uniform1f(uTime, shaderTime);
       if (uMotion) gl.uniform1f(uMotion, isReduced ? 0.0 : 1.0);
-      if (uSub) gl.uniform1f(uSub, frame.sub);
-      if (uKick) gl.uniform1f(uKick, frame.kick);
-      if (uMid) gl.uniform1f(uMid, frame.mid);
-      if (uAir) gl.uniform1f(uAir, frame.air);
-      if (uOnset) gl.uniform1f(uOnset, frame.onset);
+      if (uSub) gl.uniform1f(uSub, frame.subWeight);
+      if (uKick) gl.uniform1f(uKick, frame.kickPulse);
+      if (uMid) gl.uniform1f(uMid, frame.midBody);
+      if (uAir) gl.uniform1f(uAir, frame.airShimmer);
+      if (uOnset) gl.uniform1f(uOnset, frame.beatPulse * 0.65);
       if (uEnergy) gl.uniform1f(uEnergy, frame.energy);
+      if (uBreakMix) gl.uniform1f(uBreakMix, frame.breakdownMix);
+      if (uBuildMix) gl.uniform1f(uBuildMix, frame.buildMix);
+      if (uDropMix) gl.uniform1f(uDropMix, frame.dropMix);
+      if (uTension) gl.uniform1f(uTension, frame.sceneTension);
+      if (uLumBoost) gl.uniform1f(uLumBoost, frame.luminanceBoost);
+      if (uCalmIdle) gl.uniform1f(uCalmIdle, frame.calmIdle);
 
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
@@ -598,11 +635,11 @@ export function Study03Horizon({
     canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
 
     resize();
-    renderFrame(engine.getFrame());
+    renderFrame(engine.getMotionFrame());
 
     const observer = new ResizeObserver(() => {
       resize();
-      renderFrame(engine.getFrame());
+      renderFrame(engine.getMotionFrame());
     });
     if (canvas.parentElement) {
       observer.observe(canvas.parentElement);
@@ -610,7 +647,7 @@ export function Study03Horizon({
       observer.observe(canvas);
     }
 
-    const unsubscribe = engine.subscribe(renderFrame);
+    const unsubscribe = engine.subscribeMotion(renderFrame);
 
     return () => {
       unsubscribe();
