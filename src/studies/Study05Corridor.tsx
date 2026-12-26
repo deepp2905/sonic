@@ -20,6 +20,7 @@ import {
   type CorridorSample,
 } from './corridorPath';
 import type { CorridorShape } from './studies';
+import { DEFAULT_STUDY_TWEAKS, type CorridorTweaks } from './studyTweaks';
 
 export interface Study05CorridorProps {
   engine: AudioEngine;
@@ -27,6 +28,7 @@ export interface Study05CorridorProps {
   mode: ColorMode;
   reducedMotion: boolean;
   corridorShape: CorridorShape;
+  tweaks?: CorridorTweaks;
 }
 
 /* ==========================================================================
@@ -64,9 +66,9 @@ const CELL_CYL_V_SEGS = 8;
 const CELL_INSET = 1.0;
 
 // World-anchored cell field pool sizes
-const MAX_CELL_ENTRIES = 64;
-const MAX_CELL_RUNNERS = 6;
-const MAX_ALPHA_STEP_DELTA = 0.09;
+const MAX_CELL_ENTRIES = 96;
+const MAX_CELL_RUNNERS = 10;
+const MAX_ALPHA_STEP_DELTA = 0.16;
 
 interface Study05Telemetry {
   shape: CorridorShape;
@@ -217,6 +219,8 @@ uniform vec3 u_s3;
 uniform vec3 u_fogColor;
 uniform float u_fogDensity;
 uniform float u_isLight;
+uniform float u_tileOpacity;
+uniform float u_bass;
 
 varying vec2 vUv;
 varying float vAlpha;
@@ -228,13 +232,15 @@ ${GLSL_OKLAB}
 void main() {
   if (vAlpha < 0.002) discard;
   float edge = smoothstep(0.0, 0.008, vUv.x) * smoothstep(1.0, 0.992, vUv.x) * smoothstep(0.0, 0.008, vUv.y) * smoothstep(1.0, 0.992, vUv.y);
-  float shade = 0.88 + 0.12 * sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159);
-  vec3 col = samplePalette(vColorT, u_s0, u_s1, u_s2, u_s3) * shade;
+  float gradT = fract(vColorT + vUv.x * 0.36 + vUv.y * 0.24);
+  vec3 col = samplePalette(gradT, u_s0, u_s1, u_s2, u_s3);
+  float sheen = 0.94 + 0.10 * sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159) + u_bass * 0.08;
+  col = clamp(col * sheen, 0.0, 1.0);
   float nearFade = smoothstep(0.3, 2.6, vViewZ);
   float f = u_fogDensity * vViewZ;
   float fogFade = clamp(exp(-(f * f)), 0.0, 1.0);
-  vec3 fogged = applyExp2Fog(clamp(col, 0.0, 1.0), u_fogColor, u_fogDensity, vViewZ);
-  float alpha = clamp(vAlpha * edge * nearFade * fogFade * mix(0.76, 0.64, u_isLight), 0.0, 0.80);
+  vec3 fogged = applyExp2Fog(col, u_fogColor, u_fogDensity, vViewZ);
+  float alpha = clamp(vAlpha * u_tileOpacity * edge * nearFade * fogFade, 0.0, 1.0);
   gl_FragColor = vec4(fogged, alpha);
 }
 `;
@@ -272,10 +278,12 @@ class CorridorCellField {
   private rngState = 0x9e3779b9;
   private prevBeatPhase = -1;
   private prevKickPulse = 0;
+  private prevBassPunch = 0;
   private timeSinceTrigger = 0.5;
   private silenceTimer = 0;
   private beatCounter = 0;
   private baseColorT = 0.18;
+  private maxLitLimit = 12;
 
   public sectors: number;
   public gridAlpha: Float32Array;
@@ -346,10 +354,12 @@ class CorridorCellField {
     this.rngState = 0x9e3779b9;
     this.prevBeatPhase = -1;
     this.prevKickPulse = 0;
+    this.prevBassPunch = 0;
     this.timeSinceTrigger = 0.5;
     this.silenceTimer = 0;
     this.beatCounter = 0;
     this.baseColorT = 0.18;
+    this.maxLitLimit = sectors === CUBE_SECTORS ? 12 : 20;
     this.activeCellCount = 0;
     this.cellLitEvents = 0;
     this.cellRecycleCount = 0;
@@ -358,10 +368,11 @@ class CorridorCellField {
   }
 
   public seedInitial(baseBay: number, sectors: number): void {
+    this.maxLitLimit = sectors === CUBE_SECTORS ? 12 : 20;
     const sA = sectors > 4 ? 2 : 1;
     const sB = sectors > 4 ? 6 : 3;
-    this.spawnCell(baseBay + 3, sA, 0.34, 0.22, 1.8, 0.40, 1.45, sectors, 0.24);
-    this.spawnCell(baseBay + 6, sB, 0.28, 0.64, 2.0, 0.40, 1.45, sectors, 0.18);
+    this.spawnCell(baseBay + 3, sA, 1.0, 0.22, 1.8, 0.08, 0.62, sectors, 0.9);
+    this.spawnCell(baseBay + 6, sB, 0.92, 0.64, 2.0, 0.08, 0.62, sectors, 0.78);
     this.scatter(baseBay, sectors);
   }
 
@@ -410,7 +421,7 @@ class CorridorCellField {
       return true;
     }
 
-    const maxLit = sectors === CUBE_SECTORS ? 10 : 18;
+    const maxLit = this.maxLitLimit;
     if (this.countActiveLit() >= maxLit) return false;
 
     for (let i = 0; i < MAX_CELL_ENTRIES; i++) {
@@ -462,13 +473,21 @@ class CorridorCellField {
     frame: Readonly<MotionFrame>,
     sNow: number,
     shape: CorridorShape,
-    rm: boolean
+    rm: boolean,
+    densityMul = 1.0,
+    bassMul = 1.0
   ): void {
     if (dtSec <= 0) return;
 
     const sectors = shape === 'cube' ? CUBE_SECTORS : CYL_SECTORS;
     const baseBay = Math.floor(sNow / BAY_SPACING);
+    const micSilent = frame.micSilenceMix > 0.35;
     const isQuiet = !frame.playing || frame.calmIdle >= 0.65 || rm;
+
+    this.maxLitLimit =
+      shape === 'cube'
+        ? finiteClamp(Math.round(12 * densityMul), 2, 22, 12)
+        : finiteClamp(Math.round(20 * densityMul), 3, 36, 20);
 
     // 1. Smooth exponential ease on every active entry with clamped delta
     for (let i = 0; i < MAX_CELL_ENTRIES; i++) {
@@ -476,8 +495,9 @@ class CorridorCellField {
       if (!e.active) continue;
 
       e.ageSec += dtSec;
-      const goal = e.ageSec < e.holdSec ? e.targetAlpha : 0;
-      const tau = e.ageSec < e.holdSec ? e.fadeInTau : e.fadeOutTau;
+      const fadingOut = micSilent || e.ageSec >= e.holdSec;
+      const goal = fadingOut ? 0 : e.targetAlpha;
+      const tau = micSilent ? 0.45 : fadingOut ? e.fadeOutTau : e.fadeInTau;
       const k = 1 - Math.exp(-dtSec / Math.max(0.01, tau));
       const rawNext = e.alpha + (goal - e.alpha) * k;
       let delta = rawNext - e.alpha;
@@ -490,7 +510,7 @@ class CorridorCellField {
         this.maxCellAlphaDelta = absDelta;
       }
 
-      if (e.worldBay < baseBay - 1 || (e.ageSec >= e.holdSec && e.alpha < 0.004)) {
+      if (e.worldBay < baseBay - 1 || (fadingOut && e.alpha < 0.004)) {
         e.active = false;
         e.alpha = 0;
         e.targetAlpha = 0;
@@ -498,8 +518,19 @@ class CorridorCellField {
       }
     }
 
+    // Mic-silence resting state: suppress ALL new spawns & runners and clear active tunnel
+    if (micSilent) {
+      for (let i = 0; i < MAX_CELL_RUNNERS; i++) {
+        this.runners[i].active = false;
+      }
+      this.prevBeatPhase = frame.beatPhase;
+      this.prevKickPulse = frame.kickPulse;
+      this.prevBassPunch = frame.bassPunch;
+      return;
+    }
+
     // 2. Step active wave runners into the distance
-    const maxRunnerBay = baseBay + 14;
+    const maxRunnerBay = baseBay + 15;
     for (let i = 0; i < MAX_CELL_RUNNERS; i++) {
       const r = this.runners[i];
       if (!r.active) continue;
@@ -512,19 +543,19 @@ class CorridorCellField {
           continue;
         }
         r.colorT = (r.colorT + 0.085) % 1;
-        r.energy *= 0.84;
+        r.energy *= 0.90;
         this.spawnCell(
           r.worldBay,
           r.sector,
-          r.energy,
+          Math.min(1.0, r.energy),
           r.colorT,
-          isQuiet ? 1.55 : 0.85,
-          isQuiet ? 0.42 : 0.14,
-          isQuiet ? 1.5 : 0.85,
+          isQuiet ? 1.55 : 0.90,
+          isQuiet ? 0.24 : 0.08,
+          isQuiet ? 0.85 : 0.62,
           sectors
         );
         r.stepsLeft--;
-        if (r.stepsLeft <= 0 || r.energy < 0.05) {
+        if (r.stepsLeft <= 0 || r.energy < 0.08) {
           r.active = false;
         } else {
           r.stepTimer = r.stepInterval;
@@ -532,109 +563,111 @@ class CorridorCellField {
       }
     }
 
-    // 3. Beat detection or calm silence/reduced-motion cadence
+    // 3. Beat / bass rising-edge detection or calm non-mic silence/reduced-motion cadence
     this.timeSinceTrigger += dtSec;
     this.silenceTimer += dtSec;
 
     const beatWrap = this.prevBeatPhase > 0.72 && frame.beatPhase < 0.28;
     const kickEdge =
       frame.kickPulse > 0.42 && this.prevKickPulse <= 0.42 && frame.beatConfidence < 0.45;
-    const beatTriggered = (beatWrap || kickEdge) && this.timeSinceTrigger >= 0.34;
+    const bassEdge = frame.bassPunch > 0.45 && this.prevBassPunch <= 0.45;
+    const beatTriggered = (beatWrap || kickEdge) && this.timeSinceTrigger >= 0.30;
+    const bassBurstTriggered = bassEdge && bassMul > 0.05 && this.timeSinceTrigger >= 0.14;
 
     this.prevBeatPhase = frame.beatPhase;
     this.prevKickPulse = frame.kickPulse;
+    this.prevBassPunch = frame.bassPunch;
 
     if (!isQuiet) {
-      if (beatTriggered) {
+      if (beatTriggered || bassBurstTriggered) {
         this.timeSinceTrigger = 0;
         this.silenceTimer = 0;
-        this.beatCounter++;
+        if (beatTriggered) this.beatCounter++;
 
         let count = 0;
-        let alphaBase = 0.56;
-        let alphaSpan = 0.10;
+        let alphaBase = 1.0;
         let holdSec = 0.95;
 
-        if (frame.breakdownMix > 0.5) {
+        if (bassBurstTriggered && !beatTriggered) {
+          const rawBassCount =
+            (shape === 'cube' ? 1 : 2) + (frame.bassPunch * bassMul > 0.75 ? 1 : 0);
+          count = Math.max(1, Math.round(rawBassCount * densityMul));
+          alphaBase = 1.0;
+          holdSec = 0.85;
+        } else if (frame.breakdownMix > 0.5) {
           if (this.beatCounter % 2 === 0) {
-            count = 1;
-            alphaBase = 0.36;
-            alphaSpan = 0;
-            holdSec = 1.35;
+            count = Math.max(1, Math.round(1 * densityMul));
+            alphaBase = 0.72;
+            holdSec = 1.25;
           }
         } else if (frame.dropMix > 0.5) {
-          count =
+          const base =
             shape === 'cube'
-              ? 2 + (this.rand() < 0.5 ? 0 : 1)
-              : 3 + (this.rand() < 0.5 ? 0 : 1);
-          alphaBase = 0.76;
-          alphaSpan = 0.08;
+              ? 3 + (this.rand() < 0.5 ? 0 : 1)
+              : 4 + (this.rand() < 0.5 ? 0 : 2);
+          count = Math.max(1, Math.round(base * densityMul));
+          alphaBase = 1.0;
           holdSec = 0.90;
         } else if (frame.buildMix > 0.5) {
-          count = shape === 'cube' ? 2 : 3;
-          alphaBase = 0.66;
-          alphaSpan = 0.10;
+          const base = shape === 'cube' ? 2 : 3;
+          count = Math.max(1, Math.round(base * densityMul));
+          alphaBase = 1.0;
           holdSec = 0.85;
         } else {
-          count =
+          const base =
             shape === 'cube'
               ? 1 + (this.rand() < 0.5 ? 0 : 1)
-              : 2;
-          alphaBase = 0.56;
-          alphaSpan = 0.10;
+              : 2 + (this.rand() < 0.45 ? 1 : 0);
+          count = Math.max(1, Math.round(base * densityMul));
+          alphaBase = 1.0;
           holdSec = 0.95;
         }
 
-        let firstBay = -1;
-        let firstSector = -1;
-        let firstColorT = this.baseColorT;
-        let firstAlpha = alphaBase;
+        const runnerCap = bassBurstTriggered ? 2 : 1;
+        let launched = 0;
 
         for (let c = 0; c < count; c++) {
           const bayOffset = 2 + Math.floor(this.rand() * 4); // baseBay + 2 .. baseBay + 5
           const bay = baseBay + bayOffset;
           const sector = Math.floor(this.rand() * sectors);
-          const alphaTarget = alphaBase + (alphaSpan > 0 ? this.rand() * alphaSpan : 0);
-          const colorT = (this.baseColorT + c * 0.09) % 1;
+          const colorT = (this.baseColorT + c * 0.11) % 1;
 
           const spawned = this.spawnCell(
             bay,
             sector,
-            alphaTarget,
+            alphaBase,
             colorT,
             holdSec,
-            0.14,
-            0.85,
+            0.08,
+            0.62,
             sectors
           );
-          if (spawned && firstBay < 0) {
-            firstBay = bay;
-            firstSector = sector;
-            firstColorT = colorT;
-            firstAlpha = alphaTarget;
+          if (spawned && launched < runnerCap) {
+            const stepInterval = finiteClamp(
+              (60 / Math.max(60, frame.bpm)) * (bassBurstTriggered ? 0.38 : 0.48),
+              0.16,
+              0.36,
+              0.24
+            );
+            const stepsLeft = bassBurstTriggered
+              ? Math.min(8, Math.round((5 + frame.bassPunch * 2) * (0.7 + bassMul * 0.3)))
+              : this.rand() < 0.5
+                ? 5
+                : 6;
+            this.launchRunner(bay, sector, colorT, alphaBase, stepsLeft, stepInterval);
+            launched++;
           }
-        }
-
-        if (firstBay >= 0) {
-          const stepInterval = finiteClamp(
-            (60 / Math.max(60, frame.bpm)) * 0.5,
-            0.22,
-            0.38,
-            0.25
-          );
-          const stepsLeft = this.rand() < 0.5 ? 5 : 6;
-          this.launchRunner(firstBay, firstSector, firstColorT, firstAlpha, stepsLeft, stepInterval);
         }
 
         this.baseColorT = (this.baseColorT + 0.06 + this.rand() * 0.05) % 1;
       }
-    } else if (this.silenceTimer >= 2.4) {
+    } else if (this.silenceTimer >= 2.2) {
       this.silenceTimer = 0;
       const bay = baseBay + 3 + Math.floor(this.rand() * 4); // baseBay + 3 .. baseBay + 6
       const sector = Math.floor(this.rand() * sectors);
       const colorT = this.baseColorT;
-      if (this.spawnCell(bay, sector, 0.30, colorT, 1.6, 0.40, 1.45, sectors)) {
-        this.launchRunner(bay, sector, colorT, 0.30, 3, 0.55);
+      if (this.spawnCell(bay, sector, 0.62, colorT, 1.5, 0.18, 0.62, sectors)) {
+        this.launchRunner(bay, sector, colorT, 0.62, 3, 0.50);
       }
       this.baseColorT = (this.baseColorT + 0.07) % 1;
     }
@@ -700,6 +733,8 @@ function createCellUniforms(tokens: PaletteModeTokens, isLight: boolean) {
     u_fogColor: { value: hexToSrgbVec3(tokens.bg, new THREE.Vector3()) },
     u_fogDensity: { value: FOG_DENSITY },
     u_isLight: { value: isLight ? 1 : 0 },
+    u_tileOpacity: { value: 1.0 },
+    u_bass: { value: 0.0 },
   };
 }
 
@@ -759,7 +794,8 @@ function buildBatchedCellsGeometry(
 function createCorridorRig(
   shape: CorridorShape,
   tokens: PaletteModeTokens,
-  isLight: boolean
+  isLight: boolean,
+  wireOpacity: number
 ): CorridorRig {
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
@@ -778,7 +814,7 @@ function createCorridorRig(
     new THREE.LineBasicMaterial({
       color: new THREE.Color(tokens.ink),
       transparent: true,
-      opacity: isLight ? 0.24 : 0.26,
+      opacity: wireOpacity,
       depthWrite: false,
     })
   );
@@ -1217,10 +1253,11 @@ function disposeRig(rig: CorridorRig, scene: THREE.Scene): void {
 function applyPaletteToRig(
   rig: CorridorRig,
   tokens: PaletteModeTokens,
-  isLight: boolean
+  isLight: boolean,
+  wireOpacity: number
 ): void {
   rig.primaryLineMat.color.set(tokens.ink);
-  rig.primaryLineMat.opacity = isLight ? 0.24 : 0.26;
+  rig.primaryLineMat.opacity = wireOpacity;
 
   const u = rig.cellMat.uniforms;
   hexToSrgbVec3(tokens.stops[0], u.u_s0.value as THREE.Vector3);
@@ -1240,18 +1277,27 @@ export function Study05Corridor({
   mode,
   reducedMotion,
   corridorShape,
+  tweaks,
 }: Study05CorridorProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const rigRef = useRef<CorridorRig | null>(null);
 
+  const resolvedTweaks =
+    tweaks ??
+    (corridorShape === 'cylinder'
+      ? DEFAULT_STUDY_TWEAKS.cylinder
+      : DEFAULT_STUDY_TWEAKS.corridor);
+
   const paletteRef = useRef<PaletteId>(paletteId);
   const modeRef = useRef<ColorMode>(mode);
   const reducedMotionRef = useRef<boolean>(reducedMotion);
+  const tweaksRef = useRef<CorridorTweaks>(resolvedTweaks);
 
   paletteRef.current = paletteId;
   modeRef.current = mode;
   reducedMotionRef.current = reducedMotion;
+  tweaksRef.current = resolvedTweaks;
 
   const initialTokens = getPaletteTokens(paletteId, mode);
 
@@ -1293,7 +1339,8 @@ export function Study05Corridor({
     camera.updateProjectionMatrix();
 
     // Build initial rig (synced cleanly by shape effect as well)
-    const initialRig = createCorridorRig(corridorShape, tokens, isLight);
+    const initialWireOpacity = finiteClamp(tweaksRef.current.wireOpacity, 0.05, 0.9, 0.28);
+    const initialRig = createCorridorRig(corridorShape, tokens, isLight, initialWireOpacity);
     scene.add(initialRig.group);
     rigRef.current = initialRig;
 
@@ -1317,10 +1364,10 @@ export function Study05Corridor({
     cellField.seedInitial(0, initialRig.sectors);
 
     const stepper = new FixedTimestepStepper(1 / 60, 4);
-    const scrollMomentum = new MomentumScalar(0, 1.8, 12.0);
-    const curvScaleSpring = new DampedSpring(1.0, 4.8, 4.5, 0.08, 1.8);
-    const bankSpring = new DampedSpring(0, 6.0, 5.2, -0.14, 0.14);
-    const camZSpring = new DampedSpring(CAMERA_Z, 10, 6.8, -0.35, 1.1);
+    const scrollMomentum = new MomentumScalar(0, 2.2, 28.0);
+    const curvScaleSpring = new DampedSpring(1.0, 5.2, 4.6, 0.0, 3.0);
+    const bankSpring = new DampedSpring(0, 6.0, 5.2, -0.22, 0.22);
+    const camZSpring = new DampedSpring(CAMERA_Z, 10, 6.8, -0.6, 1.4);
 
     let prevTs = 0;
     let activeFrame: Readonly<MotionFrame> | null = null;
@@ -1363,6 +1410,14 @@ export function Study05Corridor({
       const rig = rigRef.current;
       if (!frame || !rig) return;
 
+      const t = tweaksRef.current;
+      const speedMul = finiteClamp(t.speed, 0.25, 2.5, 1.0);
+      const bassMul = finiteClamp(t.bassPunch, 0, 2.5, 1.0);
+      const curveMul = finiteClamp(t.curveIntensity, 0, 2.0, 1.0);
+      const bankMul = finiteClamp(t.bankAmount, 0, 2.0, 1.0);
+      const densityMul = finiteClamp(t.tileDensity, 0.2, 2.0, 1.0);
+      const micActive = finiteClamp(1 - frame.micSilenceMix, 0, 1, 1);
+
       scrollMomentum.snapshotPrev();
       curvScaleSpring.snapshotPrev();
       bankSpring.snapshotPrev();
@@ -1370,69 +1425,84 @@ export function Study05Corridor({
 
       if (activeRm) {
         // Reduced motion: slow calm endless drift, nearly straight path, zero banking
-        scrollMomentum.step(1.05, dtSec, 2.2);
-        curvScaleSpring.step(0.12, dtSec);
+        scrollMomentum.step(1.05 * speedMul * micActive, dtSec, 2.2);
+        curvScaleSpring.step(0.12 * curveMul * micActive, dtSec);
         bankSpring.step(0, dtSec);
         camZSpring.step(CAMERA_Z, dtSec);
         path.pruneExpired(scrollMomentum.value);
       } else {
-        // 1. Forward speed
+        // 1. Forward speed (faster cube/cylinder + 5x bass thrust, glides to 0 in mic silence)
         const isSilent = !frame.playing || frame.calmIdle > 0.5;
         let targetSpeed: number;
         if (isSilent) {
-          targetSpeed = 1.55;
+          targetSpeed = 2.35;
         } else {
           const grooveSpeed =
-            (frame.bpm / 125) * 4.4 * (0.82 + frame.energy * 0.28) + 0.45 * frame.kickPulse;
-          targetSpeed = 1.55 * frame.calmIdle + grooveSpeed * (1 - frame.calmIdle);
-          targetSpeed = targetSpeed * (1 - frame.breakdownMix) + 1.75 * frame.breakdownMix;
-          targetSpeed += frame.buildMix * (0.9 + frame.sceneTension * 1.1);
-          targetSpeed += frame.dropMix * 1.9;
+            (frame.bpm / 125) * 6.8 * (0.85 + frame.energy * 0.42) +
+            (frame.bassPunch * 2.8 + frame.kickPulse * 1.4) * bassMul;
+          targetSpeed = 2.35 * frame.calmIdle + grooveSpeed * (1 - frame.calmIdle);
+          targetSpeed = targetSpeed * (1 - frame.breakdownMix) + 3.0 * frame.breakdownMix;
+          targetSpeed += frame.buildMix * (1.4 + frame.sceneTension * 1.6);
+          targetSpeed += frame.dropMix * 3.2;
         }
-        if (targetSpeed < 1.35) targetSpeed = 1.35;
+        targetSpeed *= speedMul;
+        if (targetSpeed < 1.5 * speedMul) targetSpeed = 1.5 * speedMul;
+        targetSpeed *= micActive;
         scrollMomentum.step(targetSpeed, dtSec, 2.2);
 
-        // 2. Curvature scale
+        // 2. Curvature scale (straightens completely to 0 in mic silence)
         let targetCurv = isSilent
           ? 0.78
-          : (1.0 + frame.energy * 0.14) * (1 - frame.calmIdle) + 0.78 * frame.calmIdle;
+          : (1.0 + frame.energy * 0.18 + frame.bassPunch * 0.16 * bassMul) *
+              (1 - frame.calmIdle) +
+            0.78 * frame.calmIdle;
         targetCurv = targetCurv * (1 - frame.breakdownMix) + 0.68 * frame.breakdownMix;
         targetCurv += frame.buildMix * (0.24 + frame.sceneTension * 0.18);
         targetCurv += frame.dropMix * 0.28;
+        targetCurv *= curveMul * micActive;
         curvScaleSpring.step(targetCurv, dtSec);
 
         // 3. Phrase & drop bends attached to distance travelled
-        phraseScheduler.update(dtSec, frame, scrollMomentum.value, path);
+        if (micActive > 0.05) {
+          phraseScheduler.update(dtSec, frame, scrollMomentum.value, path);
+        }
         path.pruneExpired(scrollMomentum.value);
 
-        // 4. Gentle camera banking tied to curvature at camera position
+        // 4. Camera banking tied to curvature at camera position
         const targetBank = finiteClamp(
-          -path.cameraCurvatureX * scrollMomentum.velocity * 2.1,
-          -0.13,
-          0.13,
+          -path.cameraCurvatureX * scrollMomentum.velocity * 2.1 * bankMul * micActive,
+          -0.22,
+          0.22,
           0
         );
         bankSpring.step(targetBank, dtSec);
 
-        // 5. Subtle camera depth breathing
+        // 5. Camera depth bass punch
         const targetCamZ =
           CAMERA_Z +
-          frame.breakdownMix * 0.35 -
-          frame.buildMix * 0.18 -
-          frame.dropMix * 0.3 -
-          frame.cameraZoom * 0.05;
+          (frame.breakdownMix * 0.38 -
+            frame.buildMix * 0.22 -
+            frame.dropMix * 0.38 -
+            frame.bassPunch * 0.45 * bassMul -
+            frame.cameraZoom * 0.08) *
+            micActive;
         camZSpring.step(targetCamZ, dtSec);
       }
 
       if (cellField.sectors !== rig.sectors) {
         cellField.reset(rig.sectors, Math.floor(scrollMomentum.value / BAY_SPACING));
       }
-      cellField.update(dtSec, frame, scrollMomentum.value, rig.shape, activeRm);
+      cellField.update(dtSec, frame, scrollMomentum.value, rig.shape, activeRm, densityMul, bassMul);
     };
 
     const renderFrame = (frame: Readonly<MotionFrame>) => {
       const rig = rigRef.current;
       if (!rig) return;
+
+      const t = tweaksRef.current;
+      const bassMul = finiteClamp(t.bassPunch, 0, 2.5, 1.0);
+      const tileOpacity = finiteClamp(t.tileOpacity, 0.1, 1.0, 1.0);
+      const wireOpacity = finiteClamp(t.wireOpacity, 0.05, 0.9, 0.28);
 
       const rawDt =
         prevTs > 0 && frame.timestamp > prevTs
@@ -1449,6 +1519,10 @@ export function Study05Corridor({
       const curvScale = curvScaleSpring.interpolated(alpha);
       const bankRad = rm ? 0 : bankSpring.interpolated(alpha);
       const camZ = rm ? CAMERA_Z : camZSpring.interpolated(alpha);
+
+      rig.primaryLineMat.opacity = wireOpacity;
+      rig.cellMat.uniforms.u_tileOpacity.value = tileOpacity;
+      rig.cellMat.uniforms.u_bass.value = finiteClamp(frame.bassPunch * bassMul, 0, 2.5, 0);
 
       if (cellField.sectors !== rig.sectors) {
         cellField.reset(rig.sectors, Math.floor(scrollZ / BAY_SPACING));
@@ -1534,7 +1608,8 @@ export function Study05Corridor({
       disposeRig(current, scene);
     }
     const tokens = getPaletteTokens(paletteRef.current, modeRef.current);
-    const nextRig = createCorridorRig(corridorShape, tokens, modeRef.current === 'light');
+    const wireOpacity = finiteClamp(tweaksRef.current.wireOpacity, 0.05, 0.9, 0.28);
+    const nextRig = createCorridorRig(corridorShape, tokens, modeRef.current === 'light', wireOpacity);
     scene.add(nextRig.group);
     rigRef.current = nextRig;
   }, [corridorShape]);
@@ -1545,13 +1620,14 @@ export function Study05Corridor({
     const rig = rigRef.current;
     const tokens = getPaletteTokens(paletteId, mode);
     const isLight = mode === 'light';
+    const wireOpacity = finiteClamp(tweaksRef.current.wireOpacity, 0.05, 0.9, 0.28);
 
     if (scene) {
       scene.background = new THREE.Color(tokens.bg);
       scene.fog = new THREE.FogExp2(tokens.bg, FOG_DENSITY);
     }
     if (rig) {
-      applyPaletteToRig(rig, tokens, isLight);
+      applyPaletteToRig(rig, tokens, isLight, wireOpacity);
     }
   }, [paletteId, mode, corridorShape]);
 
