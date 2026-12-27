@@ -14,6 +14,7 @@ import {
   type PaletteId,
   type PaletteModeTokens,
 } from '../theme/palettes';
+import { fitVerticalFov, observeStageSize } from './stageSize';
 import { DEFAULT_STUDY_TWEAKS, type SculptureTweaks } from './studyTweaks';
 
 export interface Study04SculptureProps {
@@ -605,16 +606,18 @@ export function Study04Sculpture({
       renderer.setPixelRatio(dpr);
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
+      camera.fov = fitVerticalFov(CAMERA_FOV_DEG, camera.aspect, 0.8);
       camera.updateProjectionMatrix();
 
       for (const mat of allMaterials) {
         mat.uniforms.u_dpr.value = dpr;
       }
+      // Resizing clears the canvas; redraw now so it never flashes blank
+      renderer.render(scene, camera);
     };
 
     resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(container);
+    const unobserveSize = observeStageSize(container, resize);
 
     const handleContextLost = (event: Event) => {
       event.preventDefault();
@@ -795,7 +798,7 @@ export function Study04Sculpture({
 
     return () => {
       unsubscribe();
-      ro.disconnect();
+      unobserveSize();
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost, false);
 
       materialsRef.current = [];

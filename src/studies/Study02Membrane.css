@@ -22,7 +22,8 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  width: min(760px, 84vw);
+  /* 136cqh keeps the 760:340 grid within about 60% of a short stage */
+  width: min(760px, 84cqw, 136cqh);
 }
 
 /* Matrix grid: 20 columns × 12 rows */
