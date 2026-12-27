@@ -374,253 +374,261 @@ export function TuningPopover({
   };
 
   return (
-    <aside
-      ref={panelRef}
-      id="sonic-tuning-popover"
-      role="dialog"
-      aria-label="Study tuning and audio controls"
-      aria-hidden={!open}
-      className={`tuning-popover${open ? ' is-open' : ''}`}
-    >
-      <div className="popover-header">
-        <span className="popover-title tabular">{activeStudy.title}</span>
-        <button
-          type="button"
-          className="icon-btn pressable"
-          onClick={onClose}
-          aria-label="Close panel"
-          title="Close"
-          tabIndex={tabIndex}
-        >
-          <X size={14} strokeWidth={1.5} />
-        </button>
-      </div>
+    <>
+      {/* Phones: catches taps beside the panel. Safari needs a real clickable element for this. */}
+      <div
+        className={`panel-backdrop${open ? ' is-open' : ''}`}
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside
+        ref={panelRef}
+        id="sonic-tuning-popover"
+        role="dialog"
+        aria-label="Study tuning and audio controls"
+        aria-hidden={!open}
+        className={`tuning-popover${open ? ' is-open' : ''}`}
+      >
+        <div className="popover-header">
+          <span className="popover-title tabular">{activeStudy.title}</span>
+          <button
+            type="button"
+            className="icon-btn pressable"
+            onClick={onClose}
+            aria-label="Close panel"
+            title="Close"
+            tabIndex={tabIndex}
+          >
+            <X size={14} strokeWidth={1.5} />
+          </button>
+        </div>
 
-      <div className="popover-body">
-        {TWEAK_GROUPS.map((group) => {
-          const specs = activeSchema.filter(
-            (spec) =>
-              getTweakGroup(spec.key) === group.id &&
-              (!spec.showWhen || spec.showWhen.is.includes(activeValues[spec.showWhen.key]))
-          );
-          const showVariant = group.id === 'look' && activeStudy.id === 'membrane';
-          if (specs.length === 0 && !showVariant) return null;
-          return (
-            <PanelSection key={group.id} label={group.label} {...sectionProps(group.id)}>
-              {showVariant && (
-                <div className="tweak-field">
-                  <span className="tweak-label">Variant</span>
-                  <div className="tweak-bool is-three" role="group" aria-label="Variant">
-                    {MEMBRANE_VARIANTS.map((v) => {
-                      const active = membraneVariant === v;
-                      return (
-                        <button
-                          key={v}
-                          type="button"
-                          className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
-                          aria-pressed={active}
-                          onClick={() => onMembraneVariantChange(v)}
-                          tabIndex={tabIndex}
-                        >
-                          {MEMBRANE_VARIANT_LABELS[v].shortLabel}
-                        </button>
-                      );
-                    })}
+        <div className="popover-body">
+          {TWEAK_GROUPS.map((group) => {
+            const specs = activeSchema.filter(
+              (spec) =>
+                getTweakGroup(spec.key) === group.id &&
+                (!spec.showWhen || spec.showWhen.is.includes(activeValues[spec.showWhen.key]))
+            );
+            const showVariant = group.id === 'look' && activeStudy.id === 'membrane';
+            if (specs.length === 0 && !showVariant) return null;
+            return (
+              <PanelSection key={group.id} label={group.label} {...sectionProps(group.id)}>
+                {showVariant && (
+                  <div className="tweak-field">
+                    <span className="tweak-label">Variant</span>
+                    <div className="tweak-bool is-three" role="group" aria-label="Variant">
+                      {MEMBRANE_VARIANTS.map((v) => {
+                        const active = membraneVariant === v;
+                        return (
+                          <button
+                            key={v}
+                            type="button"
+                            className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
+                            aria-pressed={active}
+                            onClick={() => onMembraneVariantChange(v)}
+                            tabIndex={tabIndex}
+                          >
+                            {MEMBRANE_VARIANT_LABELS[v].shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {specs.map((spec) => {
-                const rawVal = activeValues[spec.key];
-                if (spec.kind === 'toggle') {
+                {specs.map((spec) => {
+                  const rawVal = activeValues[spec.key];
+                  if (spec.kind === 'toggle') {
+                    return (
+                      <BoolToggle
+                        key={spec.key}
+                        label={spec.label}
+                        value={Boolean(rawVal)}
+                        onChange={(next) => onUpdateStudyTweak(activeStudy.id, spec.key, next)}
+                        tabIndex={tabIndex}
+                      />
+                    );
+                  }
+                  if (spec.kind === 'choice') {
+                    return (
+                      <div key={spec.key} className="tweak-field">
+                        <span className="tweak-label">{spec.label}</span>
+                        <div className="tweak-bool is-three" role="group" aria-label={spec.label}>
+                          {spec.options.map((option) => {
+                            const active = rawVal === option.value;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
+                                aria-pressed={active}
+                                onClick={() => onUpdateStudyTweak(activeStudy.id, spec.key, option.value)}
+                                tabIndex={tabIndex}
+                              >
+                                {option.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  }
+                  const numVal = typeof rawVal === 'number' ? rawVal : spec.min;
                   return (
-                    <BoolToggle
+                    <PillSlider
                       key={spec.key}
                       label={spec.label}
-                      value={Boolean(rawVal)}
+                      value={numVal}
+                      displayValue={formatNumber(numVal, spec.decimals ?? 2)}
+                      min={spec.min}
+                      max={spec.max}
+                      step={spec.step}
                       onChange={(next) => onUpdateStudyTweak(activeStudy.id, spec.key, next)}
                       tabIndex={tabIndex}
                     />
                   );
-                }
-                if (spec.kind === 'choice') {
-                  return (
-                    <div key={spec.key} className="tweak-field">
-                      <span className="tweak-label">{spec.label}</span>
-                      <div className="tweak-bool is-three" role="group" aria-label={spec.label}>
-                        {spec.options.map((option) => {
-                          const active = rawVal === option.value;
-                          return (
-                            <button
-                              key={option.value}
-                              type="button"
-                              className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
-                              aria-pressed={active}
-                              onClick={() => onUpdateStudyTweak(activeStudy.id, spec.key, option.value)}
-                              tabIndex={tabIndex}
-                            >
-                              {option.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                }
-                const numVal = typeof rawVal === 'number' ? rawVal : spec.min;
+                })}
+              </PanelSection>
+            );
+          })}
+
+          <PanelSection label="Audio Response" {...sectionProps('response')}>
+            <div className="tweak-bool is-genre" role="group" aria-label="Genre feel">
+              <button
+                type="button"
+                className={`tweak-bool-btn pressable${autoGenre ? ' is-active' : ''}`}
+                aria-pressed={autoGenre}
+                onClick={() => onGenrePresetChange('auto')}
+                title="Pick the feel from the music on Device or Mic"
+                tabIndex={tabIndex}
+              >
+                AUTO
+              </button>
+              {PRESET_LIST.map((id) => {
+                const cfg = GENRE_PRESETS[id];
+                const active = !autoGenre && preset === id;
+                const heard = autoGenre && preset === id;
                 return (
-                  <PillSlider
-                    key={spec.key}
-                    label={spec.label}
-                    value={numVal}
-                    displayValue={formatNumber(numVal, spec.decimals ?? 2)}
-                    min={spec.min}
-                    max={spec.max}
-                    step={spec.step}
-                    onChange={(next) => onUpdateStudyTweak(activeStudy.id, spec.key, next)}
+                  <button
+                    key={id}
+                    type="button"
+                    className={`tweak-bool-btn pressable${active ? ' is-active' : ''}${heard ? ' is-heard' : ''}`}
+                    aria-pressed={active}
+                    aria-label={heard ? `${cfg.label}, chosen by Auto` : undefined}
+                    onClick={() => onGenrePresetChange(id)}
                     tabIndex={tabIndex}
-                  />
+                  >
+                    {cfg.label}
+                  </button>
                 );
               })}
-            </PanelSection>
-          );
-        })}
+            </div>
 
-        <PanelSection label="Audio Response" {...sectionProps('response')}>
-          <div className="tweak-bool is-genre" role="group" aria-label="Genre feel">
-            <button
-              type="button"
-              className={`tweak-bool-btn pressable${autoGenre ? ' is-active' : ''}`}
-              aria-pressed={autoGenre}
-              onClick={() => onGenrePresetChange('auto')}
-              title="Pick the feel from the music on Device or Mic"
+            <PillSlider
+              label="Gain"
+              value={tuning.sensitivity}
+              displayValue={formatNumber(tuning.sensitivity, 2)}
+              min={0.4}
+              max={2.5}
+              step={0.05}
+              onChange={(v) => onTuningChange({ sensitivity: v })}
               tabIndex={tabIndex}
-            >
-              AUTO
-            </button>
-            {PRESET_LIST.map((id) => {
-              const cfg = GENRE_PRESETS[id];
-              const active = !autoGenre && preset === id;
-              const heard = autoGenre && preset === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className={`tweak-bool-btn pressable${active ? ' is-active' : ''}${heard ? ' is-heard' : ''}`}
-                  aria-pressed={active}
-                  aria-label={heard ? `${cfg.label}, chosen by Auto` : undefined}
-                  onClick={() => onGenrePresetChange(id)}
-                  tabIndex={tabIndex}
-                >
-                  {cfg.label}
-                </button>
-              );
-            })}
-          </div>
+            />
 
-          <PillSlider
-            label="Gain"
-            value={tuning.sensitivity}
-            displayValue={formatNumber(tuning.sensitivity, 2)}
-            min={0.4}
-            max={2.5}
-            step={0.05}
-            onChange={(v) => onTuningChange({ sensitivity: v })}
-            tabIndex={tabIndex}
-          />
-
-          <PillSlider
-            label="Attack"
-            value={tuning.attackMs}
-            displayValue={`${Math.round(tuning.attackMs)}`}
-            min={4}
-            max={60}
-            step={1}
-            onChange={(v) => onTuningChange({ attackMs: v })}
-            tabIndex={tabIndex}
-          />
-
-          <PillSlider
-            label="Release"
-            value={tuning.releaseMs}
-            displayValue={`${Math.round(tuning.releaseMs)}`}
-            min={60}
-            max={600}
-            step={10}
-            onChange={(v) => onTuningChange({ releaseMs: v })}
-            tabIndex={tabIndex}
-          />
-
-          <TelemetryMeters engine={engine} />
-        </PanelSection>
-
-        <PanelSection label="Beat Sync" {...sectionProps('sync')}>
-          <PillSlider
-            label="Tempo"
-            value={tempo}
-            displayValue={`${tempo}`}
-            min={isDemo ? 110 : RHYTHM_MIN_BPM}
-            max={isDemo ? 145 : RHYTHM_MAX_BPM}
-            step={1}
-            onChange={(v) => onTuningChange({ bpm: v })}
-            tabIndex={tabIndex}
-          />
-
-          <PillSlider
-            label="Latency"
-            value={tuning.latencyOffsetMs}
-            displayValue={`${latencySign}${Math.round(tuning.latencyOffsetMs)}`}
-            min={-120}
-            max={120}
-            step={5}
-            onChange={(v) => onTuningChange({ latencyOffsetMs: v })}
-            tabIndex={tabIndex}
-          />
-
-          <div className="action-pair">
-            <button
-              type="button"
-              className="action-pill pressable"
-              onClick={() => engine.tapTempo()}
+            <PillSlider
+              label="Attack"
+              value={tuning.attackMs}
+              displayValue={`${Math.round(tuning.attackMs)}`}
+              min={4}
+              max={60}
+              step={1}
+              onChange={(v) => onTuningChange({ attackMs: v })}
               tabIndex={tabIndex}
-            >
-              Tap
-            </button>
-            <button
-              type="button"
-              className="action-pill pressable"
-              onClick={() => engine.resyncBeat()}
-              tabIndex={tabIndex}
-            >
-              Resync
-            </button>
-          </div>
-        </PanelSection>
-      </div>
+            />
 
-      <div className="popover-footer">
-        <button
-          type="button"
-          className="action-pill pressable"
-          onClick={() => void handleCopyValues()}
-          tabIndex={tabIndex}
-        >
-          {copied ? <Check size={12} strokeWidth={1.75} /> : <Copy size={12} strokeWidth={1.5} />}
-          <span>{copied ? 'Copied' : 'Copy Values'}</span>
-        </button>
-        <button
-          type="button"
-          className="action-pill pressable"
-          onClick={() => {
-            onResetStudyTweaks(activeStudy.id);
-            engine.resetTuning();
-          }}
-          tabIndex={tabIndex}
-        >
-          <RotateCcw size={12} strokeWidth={1.5} />
-          <span>Reset</span>
-        </button>
-      </div>
-    </aside>
+            <PillSlider
+              label="Release"
+              value={tuning.releaseMs}
+              displayValue={`${Math.round(tuning.releaseMs)}`}
+              min={60}
+              max={600}
+              step={10}
+              onChange={(v) => onTuningChange({ releaseMs: v })}
+              tabIndex={tabIndex}
+            />
+
+            <TelemetryMeters engine={engine} />
+          </PanelSection>
+
+          <PanelSection label="Beat Sync" {...sectionProps('sync')}>
+            <PillSlider
+              label="Tempo"
+              value={tempo}
+              displayValue={`${tempo}`}
+              min={isDemo ? 110 : RHYTHM_MIN_BPM}
+              max={isDemo ? 145 : RHYTHM_MAX_BPM}
+              step={1}
+              onChange={(v) => onTuningChange({ bpm: v })}
+              tabIndex={tabIndex}
+            />
+
+            <PillSlider
+              label="Latency"
+              value={tuning.latencyOffsetMs}
+              displayValue={`${latencySign}${Math.round(tuning.latencyOffsetMs)}`}
+              min={-120}
+              max={120}
+              step={5}
+              onChange={(v) => onTuningChange({ latencyOffsetMs: v })}
+              tabIndex={tabIndex}
+            />
+
+            <div className="action-pair">
+              <button
+                type="button"
+                className="action-pill pressable"
+                onClick={() => engine.tapTempo()}
+                tabIndex={tabIndex}
+              >
+                Tap
+              </button>
+              <button
+                type="button"
+                className="action-pill pressable"
+                onClick={() => engine.resyncBeat()}
+                tabIndex={tabIndex}
+              >
+                Resync
+              </button>
+            </div>
+          </PanelSection>
+        </div>
+
+        <div className="popover-footer">
+          <button
+            type="button"
+            className="action-pill pressable"
+            onClick={() => void handleCopyValues()}
+            tabIndex={tabIndex}
+          >
+            {copied ? <Check size={12} strokeWidth={1.75} /> : <Copy size={12} strokeWidth={1.5} />}
+            <span>{copied ? 'Copied' : 'Copy Values'}</span>
+          </button>
+          <button
+            type="button"
+            className="action-pill pressable"
+            onClick={() => {
+              onResetStudyTweaks(activeStudy.id);
+              engine.resetTuning();
+            }}
+            tabIndex={tabIndex}
+          >
+            <RotateCcw size={12} strokeWidth={1.5} />
+            <span>Reset</span>
+          </button>
+        </div>
+      </aside>
+    </>
   );
 }

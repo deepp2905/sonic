@@ -1026,8 +1026,31 @@
   }
 }
 
+/* Only where the open panel hides the dock; elsewhere the dock must stay clickable */
+.panel-backdrop {
+  display: none;
+}
+
 /* No room for both: the open panel replaces the dock */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) {
+  .panel-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 29;
+    cursor: pointer;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+    visibility: hidden;
+    /* Lingers after closing so the same tap cannot press the dock as it returns */
+    transition: visibility 0ms linear 350ms;
+  }
+
+  .panel-backdrop.is-open {
+    visibility: visible;
+    transition-delay: 0ms;
+  }
+
   .tuning-popover.is-open ~ .dock-anchor {
     opacity: 0;
     pointer-events: none;
