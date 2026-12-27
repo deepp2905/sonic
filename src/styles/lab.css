@@ -139,7 +139,7 @@
     transform 280ms var(--ease-out);
 }
 
-.hud-study-title {
+.hud-text {
   font-family: var(--font-sans);
   font-size: 14px;
   font-weight: 500;
@@ -149,14 +149,28 @@
   white-space: nowrap;
 }
 
-.hud-bpm {
-  font-size: 11px;
-  line-height: 14px;
-  letter-spacing: 0.1em;
-  font-weight: 500;
-  color: var(--ink);
-  white-space: nowrap;
-  flex-shrink: 0;
+.hud-credit-link {
+  position: relative;
+  color: var(--accent);
+  text-decoration: none;
+  border-radius: 3px;
+  pointer-events: auto;
+}
+
+/* Comfortable to tap without changing the layout */
+.hud-credit-link::after {
+  content: '';
+  position: absolute;
+  inset: -12px -8px;
+}
+
+.hud-credit-link:focus-visible {
+  outline: 1.5px solid currentColor;
+  outline-offset: 3px;
+}
+
+.hud-top-bar.is-hidden .hud-credit-link {
+  pointer-events: none;
 }
 
 /* ==========================================================================
@@ -804,6 +818,12 @@
    HOVER INTERACTIONS — Strictly gated for fine pointer devices
    ========================================================================== */
 @media (hover: hover) and (pointer: fine) {
+  .hud-credit-link:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
   .dock-study-btn:not(.is-active):hover,
   .dock-source-btn:not(.is-active):hover,
   .dock-icon-btn:hover,

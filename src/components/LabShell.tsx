@@ -120,11 +120,6 @@ export function LabShell({
   const activeStudy = getStudyByIndex(studyIndex);
   const activePalette = getPalette(paletteId);
   const dockPalettes = getPalettesByFamily('all');
-  const liveBpm =
-    audioState.source === 'demo' && !audioState.demoAudible
-      ? audioState.tuning.bpm
-      : audioState.detectedBpm;
-  const formattedBpm = `${String(Math.round(liveBpm)).padStart(3, '0')} BPM`;
 
   // Track Fullscreen API state changes
   useEffect(() => {
@@ -310,14 +305,34 @@ export function LabShell({
 
   return (
     <>
-      {/* Swiss Top Telemetry Bar (fades completely on idle for pure projection) */}
+      <h1 className="sr-only">SONIC, an audio visualizer for house, techno and rave</h1>
+
+      {/* Top bar: study title and credit (fades completely on idle for pure projection) */}
       <header
         className={`hud-top-bar${isDockHidden ? ' is-hidden' : ''}`}
         data-instant={instantSwitch ? 'true' : undefined}
-        aria-hidden="true"
+        onFocus={(e) => setDockFocused(e.target.matches(':focus-visible'))}
+        onBlur={() => setDockFocused(false)}
       >
-        <span className="hud-study-title">{activeStudy.title}</span>
-        <span className="hud-bpm tabular">{formattedBpm}</span>
+        <span className="hud-text" aria-hidden="true">
+          {activeStudy.title}
+        </span>
+        <span className="hud-text">
+          Created by{' '}
+          <a
+            className="hud-credit-link"
+            href="https://deeepatel.com"
+            target="_blank"
+            rel="noopener"
+            tabIndex={isDockHidden ? -1 : 0}
+            onClick={(e) => {
+              // The tap that wakes a hidden bar should not also open the link
+              if (wakeTapRef.current && e.detail > 0) e.preventDefault();
+            }}
+          >
+            Deep Patel
+          </a>
+        </span>
       </header>
 
       {/* Crisp 1-line Inline Status / Error Toast */}
