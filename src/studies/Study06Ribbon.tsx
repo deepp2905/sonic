@@ -24,6 +24,28 @@ const RIBBON_SPRING = { stiffness: 320, damping: 32, mass: 0.9 } as const;
 
 const STRAND_INDICES = Array.from({ length: STRANDS }, (_, i) => i);
 
+/**
+ * Dynamic blur works like pulling focus between two sets of strands. The mids (voices, synths,
+ * snares) decide which set is soft: bass already drives the height and highs drive the ripple.
+ * The other strands always stay sharp, so the ribbon keeps its shape.
+ */
+const SOFT_ON_MIDS: ReadonlySet<number> = new Set([1, 4, 10, 13]);
+const SOFT_ON_QUIET: ReadonlySet<number> = new Set([2, 5, 9, 12]);
+const STRAND_LAYERS = [
+  STRAND_INDICES.filter((s) => SOFT_ON_MIDS.has(s)),
+  STRAND_INDICES.filter((s) => SOFT_ON_QUIET.has(s)),
+  STRAND_INDICES.filter((s) => !SOFT_ON_MIDS.has(s) && !SOFT_ON_QUIET.has(s)),
+] as const;
+const MAX_BLUR = 7;
+const FOCUS_RISE_MS = 70;
+const FOCUS_FALL_MS = 240;
+const USUAL_MIDS_MS = 2500;
+
+function baseStrokeWidth(strand: number): number {
+  const d = Math.abs(strand - 7);
+  return d === 0 ? 2.6 : d === 1 ? 2.1 : d <= 3 ? 1.7 : 1.35;
+}
+
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
@@ -72,6 +94,7 @@ export function Study06Ribbon({
   );
 
   const pathRefs = useRef<(SVGPathElement | null)[]>([]);
+  const layerRefs = useRef<(SVGGElement | null)[]>([]);
   const reducedRef = useRef<boolean>(reducedMotion);
   reducedRef.current = reducedMotion;
 
@@ -105,6 +128,9 @@ export function Study06Ribbon({
 
   useEffect(() => {
     let phase = 0;
+    let focus = 0.5;
+    let usualMids = engine.getMotionFrame().midBody;
+    const layerBlur = new Float32Array(STRAND_LAYERS.length);
     const bassHit = new EasedHit();
     const kickHit = new EasedHit();
     const snareHit = new EasedHit();
@@ -209,6 +235,23 @@ export function Study06Ribbon({
             twistMul
         ) * silenceActive;
 
+      // Mids pull the focus across: quick to follow, slower to let go, so it never flickers.
+      // Measured against the song's own usual level, so busy music doesn't pin it to one side.
+      const mids = Math.max(frame.midBody, frame.snarePulse * 0.8);
+      usualMids += (mids - usualMids) * (1 - Math.exp(-Math.max(0, frame.dtMs) / USUAL_MIDS_MS));
+      const focusGoal = clamp01(0.5 + (mids - usualMids) * 2.4);
+      const focusMs = focusGoal > focus ? FOCUS_RISE_MS : FOCUS_FALL_MS;
+      focus += (focusGoal - focus) * (1 - Math.exp(-Math.max(0, frame.dtMs) / focusMs));
+      const blurMix = t.dynamicBlur && !isReduced ? MAX_BLUR * silenceActive : 0;
+      layerBlur[0] = blurMix * focus;
+      layerBlur[1] = blurMix * (1 - focus) * 0.7;
+      for (let l = 0; l < 2; l++) {
+        const layerEl = layerRefs.current[l];
+        if (!layerEl) continue;
+        const next = layerBlur[l] < 0.15 ? 'none' : `blur(${layerBlur[l].toFixed(1)}px)`;
+        if (layerEl.style.filter !== next) layerEl.style.filter = next;
+      }
+
       for (let s = 0; s < STRANDS; s++) {
         const pathEl = pathRefs.current[s];
         if (!pathEl) continue;
@@ -259,6 +302,10 @@ export function Study06Ribbon({
         const silenceOp = s === 7 ? 0.68 : 0.08 * (1 - absU);
         const op = activeOp * silenceActive + silenceOp * sMicSilence;
         pathEl.setAttribute('stroke-opacity', op.toFixed(3));
+
+        // A blurred hairline would fade away, so soft strands widen to keep their brightness
+        const blur = SOFT_ON_MIDS.has(s) ? layerBlur[0] : SOFT_ON_QUIET.has(s) ? layerBlur[1] : 0;
+        pathEl.setAttribute('stroke-width', (baseStrokeWidth(s) + blur * 0.9).toFixed(2));
       }
     };
 
@@ -312,24 +359,26 @@ export function Study06Ribbon({
 
             {/* 15 phase-twisted multi-strand sine curves */}
             <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-              {STRAND_INDICES.map((s) => {
-                const distFromCenter = Math.abs(s - 7);
-                const isCenterGradient = distFromCenter <= 1;
-                const strokeWidth =
-                  s === 7 ? 2.6 : distFromCenter === 1 ? 2.1 : distFromCenter <= 3 ? 1.7 : 1.35;
-
-                return (
-                  <path
-                    key={s}
-                    ref={(node) => {
-                      pathRefs.current[s] = node;
-                    }}
-                    stroke={isCenterGradient ? `url(#${gradId})` : strandColors[s]}
-                    strokeWidth={strokeWidth}
-                    strokeOpacity={0.3 + (1 - distFromCenter / 7) * 0.66}
-                  />
-                );
-              })}
+              {STRAND_LAYERS.map((strands, l) => (
+                <g
+                  key={l}
+                  ref={(node) => {
+                    layerRefs.current[l] = node;
+                  }}
+                >
+                  {strands.map((s) => (
+                    <path
+                      key={s}
+                      ref={(node) => {
+                        pathRefs.current[s] = node;
+                      }}
+                      stroke={Math.abs(s - 7) <= 1 ? `url(#${gradId})` : strandColors[s]}
+                      strokeWidth={baseStrokeWidth(s)}
+                      strokeOpacity={0.3 + (1 - Math.abs(s - 7) / 7) * 0.66}
+                    />
+                  ))}
+                </g>
+              ))}
             </g>
           </svg>
         </div>

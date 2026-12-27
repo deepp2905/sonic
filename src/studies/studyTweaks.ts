@@ -59,6 +59,7 @@ export interface RibbonTweaks {
   amplitude: number;
   twist: number;
   flowSpeed: number;
+  dynamicBlur: boolean;
 }
 
 export interface AllStudyTweaks {
@@ -139,6 +140,7 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
     amplitude: 1.0,
     twist: 1.0,
     flowSpeed: 1.0,
+    dynamicBlur: true,
   },
   cylinder: {
     speed: 1.0,
@@ -177,7 +179,7 @@ const SHAPE_KEYS: ReadonlySet<string> = new Set([
   'curveIntensity', 'width', 'height', 'length', 'radius', 'cellGap', 'spireHeight', 'amplitude', 'twist',
 ]);
 const LOOK_KEYS: ReadonlySet<string> = new Set([
-  'glow', 'unlitOpacity', 'colorFlow', 'particleCount', 'particleSize',
+  'glow', 'unlitOpacity', 'colorFlow', 'dynamicBlur', 'particleCount', 'particleSize',
   'tileDensity', 'tileOpacity', 'wireOpacity',
 ]);
 
@@ -249,6 +251,7 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
     { kind: 'slider', key: 'amplitude', label: 'Amplitude', min: 0.3, max: 1.8, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'twist', label: 'Twist', min: 0.2, max: 2.2, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'flowSpeed', label: 'Flow Speed', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },
+    { kind: 'toggle', key: 'dynamicBlur', label: 'Dynamic Blur' },
   ],
   cylinder: CYLINDER_TWEAK_SCHEMA,
 };
