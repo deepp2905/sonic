@@ -69,6 +69,16 @@ const SOURCE_OPTIONS: readonly { id: AudioSourceType; label: string; hint: strin
   { id: 'mic', label: 'MIC', hint: 'Raw microphone input (no browser DSP)' },
 ];
 
+// Phones and tablets cannot share the sound they are playing, so only DEMO and MIC make sense there
+const CAN_SHARE_DEVICE_AUDIO =
+  typeof window === 'undefined' ||
+  (!window.matchMedia('(hover: none) and (pointer: coarse)').matches &&
+    (!navigator.mediaDevices || 'getDisplayMedia' in navigator.mediaDevices));
+
+const AVAILABLE_SOURCES = SOURCE_OPTIONS.filter(
+  (opt) => opt.id !== 'device' || CAN_SHARE_DEVICE_AUDIO
+);
+
 const IDLE_HIDE_MS = 2500;
 
 // iPhone Safari cannot make a page fullscreen
@@ -404,9 +414,9 @@ export function LabShell({
 
           <span className="dock-divider" aria-hidden="true" />
 
-          {/* Audio Sources: DEMO | DEVICE | MIC */}
+          {/* Audio Sources: DEMO | DEVICE | MIC (no DEVICE on phones and tablets) */}
           <div className="dock-group dock-sources" role="group" aria-label="Audio source">
-            {SOURCE_OPTIONS.map((opt) => {
+            {AVAILABLE_SOURCES.map((opt) => {
               const active = audioState.source === opt.id;
               return (
                 <button
