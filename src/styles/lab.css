@@ -1114,3 +1114,14 @@
     height: 40px;
   }
 }
+
+/* Smallest phones: nine circles need tighter spacing to stay inside the dock */
+@media (max-width: 389px) {
+  .dock-palette-group {
+    gap: 6px;
+  }
+
+  .dock-color-circle::after {
+    inset: -10px -3px;
+  }
+}
