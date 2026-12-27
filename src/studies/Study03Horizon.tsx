@@ -44,7 +44,10 @@ uniform float u_micSilence;
 
 uniform float u_reactivity;
 uniform float u_bassPunch;
-uniform float u_spireHeight;
+uniform float u_barWidth;      // share of its slot each bar fills at the base
+uniform float u_maxHeight;     // share of the screen a full-level bar reaches
+uniform float u_reflectWidth;  // relative to the bar above
+uniform float u_reflectHeight; // share of the screen, 0 turns the reflection off
 uniform float u_colorFlow;
 
 uniform float u_breakMix;
@@ -64,10 +67,6 @@ uniform sampler2D u_spectrum;
 const float HORIZON_Y = 0.72;
 const float NUM_SPIRES = 40.0;
 const float SPAN_W = 1040.0 / 1440.0;
-const float MAX_UP_H = 0.56;
-// Reflection: squashed copy below the horizon, gone after this share of the screen height
-const float REFLECT_SQUASH = 0.42;
-const float REFLECT_H = 0.15;
 const float REFLECT_ALPHA = 0.26;
 
 float pingPong01(float x) {
@@ -164,20 +163,21 @@ void main() {
   // Geometry constants for 40 Cathedral Spires
   float startX = 0.5 - SPAN_W * 0.5;
   float stepX = SPAN_W / NUM_SPIRES;
-  float baseHalfW = stepX * 0.42;
-  float tipHalfW = stepX * 0.055;
+  float baseHalfW = stepX * 0.5 * u_barWidth;
+  float tipHalfW = min(stepX * 0.055, baseHalfW * 0.5);
   float fIdx = (uv.x - startX) / stepX - 0.5;
   float nearestIdx = floor(fIdx + 0.5);
 
   // 40 Cathedral Waveform Spires
-  if (uv.y <= HORIZON_Y + REFLECT_H && uv.y >= 0.04) {
-    float depth = clamp((uv.y - HORIZON_Y) / REFLECT_H, 0.0, 1.0); // 0 at the horizon and above it
+  if (uv.y <= HORIZON_Y + u_reflectHeight && uv.y >= 0.04) {
+    float depth = clamp((uv.y - HORIZON_Y) / max(0.001, u_reflectHeight), 0.0, 1.0); // 0 at the horizon and above it
     float below = step(HORIZON_Y, uv.y);
-    float dy = mix(HORIZON_Y - uv.y, (uv.y - HORIZON_Y) / REFLECT_SQUASH, below);
+    float squash = max(0.001, u_reflectHeight) / u_maxHeight; // the reflection peaks at its own height
+    baseHalfW *= mix(1.0, u_reflectWidth, below);
+    float dy = mix(HORIZON_Y - uv.y, (uv.y - HORIZON_Y) / squash, below);
     float softX = px * (0.85 + depth * 5.0); // the reflection blurs as it sinks
-    float softY = py * mix(0.85, 0.85 / REFLECT_SQUASH, below);
+    float softY = py * mix(0.85, 0.85 / squash, below);
     float capR = max(1.0, tipHalfW * u_res.x * 0.55);
-    float heightScale = clamp(u_spireHeight, 0.4, 1.5);
     float flowPhase = u_time * u_colorFlow * 0.22 + u_bass * 0.25;
     vec3 spireAccum = col;
 
@@ -188,10 +188,8 @@ void main() {
       float u = (idx + 0.5) / NUM_SPIRES;
       float cx = startX + (idx + 0.5) * stepX;
       float amp = spireAmplitude(idx);
-      float rawH = amp * MAX_UP_H * heightScale;
-      float maxH = HORIZON_Y - 0.06;
-      // Smooth hyperbolic asymptote preserves sharp cathedral peaks without flat-top clipping
-      float h = maxH * (rawH / (maxH + rawH * 0.55));
+      // Soft knee: reaches the chosen height at full level without flattening the peaks before it
+      float h = u_maxHeight * amp * 1.467 / (1.0 + amp * 0.467);
 
       // Straight taper that ends in a fine round cap, measured in pixels so the cap stays circular
       float tH = clamp(dy / max(0.0005, h), 0.0, 1.0);
@@ -400,7 +398,10 @@ export function Study03Horizon({
     const uMicSilence = gl.getUniformLocation(program, 'u_micSilence');
     const uReactivity = gl.getUniformLocation(program, 'u_reactivity');
     const uBassPunch = gl.getUniformLocation(program, 'u_bassPunch');
-    const uSpireHeight = gl.getUniformLocation(program, 'u_spireHeight');
+    const uBarWidth = gl.getUniformLocation(program, 'u_barWidth');
+    const uMaxHeight = gl.getUniformLocation(program, 'u_maxHeight');
+    const uReflectWidth = gl.getUniformLocation(program, 'u_reflectWidth');
+    const uReflectHeight = gl.getUniformLocation(program, 'u_reflectHeight');
     const uColorFlow = gl.getUniformLocation(program, 'u_colorFlow');
     const uBreakMix = gl.getUniformLocation(program, 'u_breakMix');
     const uBuildMix = gl.getUniformLocation(program, 'u_buildMix');
@@ -532,7 +533,10 @@ export function Study03Horizon({
       if (uMicSilence) gl.uniform1f(uMicSilence, frame.micSilenceMix);
       if (uReactivity) gl.uniform1f(uReactivity, t.reactivity);
       if (uBassPunch) gl.uniform1f(uBassPunch, t.bassPunch);
-      if (uSpireHeight) gl.uniform1f(uSpireHeight, t.spireHeight);
+      if (uBarWidth) gl.uniform1f(uBarWidth, t.barWidth / 100);
+      if (uMaxHeight) gl.uniform1f(uMaxHeight, t.maxHeight / 100);
+      if (uReflectWidth) gl.uniform1f(uReflectWidth, t.reflectionWidth / 100);
+      if (uReflectHeight) gl.uniform1f(uReflectHeight, t.reflectionHeight / 100);
       if (uColorFlow) gl.uniform1f(uColorFlow, t.colorFlow);
       if (uBreakMix) gl.uniform1f(uBreakMix, frame.breakdownMix);
       if (uBuildMix) gl.uniform1f(uBuildMix, frame.buildMix);

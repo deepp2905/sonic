@@ -32,7 +32,7 @@ import {
   type MembraneVariant,
   type StudyId,
 } from '../studies/studies';
-import type { AllStudyTweaks } from '../studies/studyTweaks';
+import type { AllStudyTweaks, TweakValue } from '../studies/studyTweaks';
 import { TuningPopover } from './TuningPopover';
 
 interface LabShellProps {
@@ -46,7 +46,7 @@ interface LabShellProps {
   onUpdateStudyTweak: <K extends StudyId>(
     studyId: K,
     key: string,
-    value: number | boolean
+    value: TweakValue
   ) => void;
   onResetStudyTweaks: (studyId: StudyId) => void;
   mode: ColorMode;

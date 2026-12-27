@@ -30,7 +30,7 @@ import {
   TWEAK_GROUPS,
   getTweakGroup,
   type TweakGroup,
-  type AllStudyTweaks,
+  type AllStudyTweaks, type TweakValue,
 } from '../studies/studyTweaks';
 import { RHYTHM_MAX_BPM, RHYTHM_MIN_BPM } from '../audio/RhythmTracker';
 import { TelemetryMeters } from './TelemetryMeters';
@@ -48,7 +48,7 @@ interface TuningPopoverProps {
   onUpdateStudyTweak: <K extends StudyId>(
     studyId: K,
     key: string,
-    value: number | boolean
+    value: TweakValue
   ) => void;
   onResetStudyTweaks: (studyId: StudyId) => void;
   mode: ColorMode;
@@ -330,7 +330,7 @@ export function TuningPopover({
   const activeSchema = STUDY_TWEAK_SCHEMAS[activeStudy.id];
   const activeValues = studyTweaks[activeStudy.id] as unknown as Record<
     string,
-    number | boolean
+    TweakValue
   >;
   const { tuning, preset, autoGenre } = audioState;
   // The demo has a set tempo; live input shows the tempo being heard
@@ -398,7 +398,11 @@ export function TuningPopover({
 
       <div className="popover-body">
         {TWEAK_GROUPS.map((group) => {
-          const specs = activeSchema.filter((spec) => getTweakGroup(spec.key) === group.id);
+          const specs = activeSchema.filter(
+            (spec) =>
+              getTweakGroup(spec.key) === group.id &&
+              (!spec.showWhen || spec.showWhen.is.includes(activeValues[spec.showWhen.key]))
+          );
           const showVariant = group.id === 'look' && activeStudy.id === 'membrane';
           if (specs.length === 0 && !showVariant) return null;
           return (
@@ -437,6 +441,30 @@ export function TuningPopover({
                       onChange={(next) => onUpdateStudyTweak(activeStudy.id, spec.key, next)}
                       tabIndex={tabIndex}
                     />
+                  );
+                }
+                if (spec.kind === 'choice') {
+                  return (
+                    <div key={spec.key} className="tweak-field">
+                      <span className="tweak-label">{spec.label}</span>
+                      <div className="tweak-bool is-three" role="group" aria-label={spec.label}>
+                        {spec.options.map((option) => {
+                          const active = rawVal === option.value;
+                          return (
+                            <button
+                              key={option.value}
+                              type="button"
+                              className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
+                              aria-pressed={active}
+                              onClick={() => onUpdateStudyTweak(activeStudy.id, spec.key, option.value)}
+                              tabIndex={tabIndex}
+                            >
+                              {option.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   );
                 }
                 const numVal = typeof rawVal === 'number' ? rawVal : spec.min;

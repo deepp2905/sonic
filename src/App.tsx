@@ -8,6 +8,7 @@ import {
   DEFAULT_STUDY_TWEAKS,
   createDefaultStudyTweaks,
   type AllStudyTweaks,
+  type TweakValue,
 } from './studies/studyTweaks';
 import {
   applyThemeToDocument,
@@ -115,7 +116,7 @@ export function App() {
   }, []);
 
   const handleUpdateStudyTweak = useCallback(
-    <K extends StudyId>(studyId: K, key: string, value: number | boolean) => {
+    <K extends StudyId>(studyId: K, key: string, value: TweakValue) => {
       setStudyTweaks((prev) => ({
         ...prev,
         [studyId]: {

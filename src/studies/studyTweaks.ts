@@ -20,7 +20,14 @@ export interface MembraneTweaks {
 export interface HorizonTweaks {
   reactivity: number;
   bassPunch: number;
-  spireHeight: number;
+  /** % of its slot each bar fills */
+  barWidth: number;
+  /** % of the screen a full-level bar reaches */
+  maxHeight: number;
+  /** % of the bar's own width */
+  reflectionWidth: number;
+  /** % of the screen, 0 hides it */
+  reflectionHeight: number;
   colorFlow: number;
 }
 
@@ -53,13 +60,19 @@ export interface CylinderTweaks extends CorridorTweaks {
   radius: number;
 }
 
+/** none: sharp strings. dynamic: soft copies glow under some sharp strings. all: every string is soft. */
+export type RibbonBlurMode = 'none' | 'dynamic' | 'all';
+
 export interface RibbonTweaks {
   reactivity: number;
   bassPunch: number;
   amplitude: number;
   twist: number;
   flowSpeed: number;
-  dynamicBlur: boolean;
+  blurMode: RibbonBlurMode;
+  blurAmount: number;
+  /** Dynamic only: show the soft copy below its string and hide it above */
+  blurBelowOnly: boolean;
 }
 
 export interface AllStudyTweaks {
@@ -72,6 +85,14 @@ export interface AllStudyTweaks {
   cylinder: CylinderTweaks;
 }
 
+export type TweakValue = number | boolean | string;
+
+/** Shows a control only while another one holds one of these values */
+export interface TweakCondition {
+  key: string;
+  is: readonly TweakValue[];
+}
+
 export interface SliderTweakSpec<K extends string = string> {
   kind: 'slider';
   key: K;
@@ -80,17 +101,29 @@ export interface SliderTweakSpec<K extends string = string> {
   max: number;
   step: number;
   decimals?: number;
+  showWhen?: TweakCondition;
 }
 
 export interface ToggleTweakSpec<K extends string = string> {
   kind: 'toggle';
   key: K;
   label: string;
+  showWhen?: TweakCondition;
+}
+
+/** Pick one of a few, drawn as tabs */
+export interface ChoiceTweakSpec<K extends string = string> {
+  kind: 'choice';
+  key: K;
+  label: string;
+  options: readonly { value: string; label: string }[];
+  showWhen?: TweakCondition;
 }
 
 export type TweakControlSpec<K extends string = string> =
   | SliderTweakSpec<K>
-  | ToggleTweakSpec<K>;
+  | ToggleTweakSpec<K>
+  | ChoiceTweakSpec<K>;
 
 export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
   shutter: {
@@ -111,7 +144,10 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
   horizon: {
     reactivity: 1.0,
     bassPunch: 1.0,
-    spireHeight: 1.0,
+    barWidth: 24,
+    maxHeight: 48,
+    reflectionWidth: 100,
+    reflectionHeight: 24,
     colorFlow: 1.0,
   },
   sculpture: {
@@ -140,7 +176,9 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
     amplitude: 1.0,
     twist: 1.0,
     flowSpeed: 1.0,
-    dynamicBlur: true,
+    blurMode: 'dynamic',
+    blurAmount: 4,
+    blurBelowOnly: true,
   },
   cylinder: {
     speed: 1.0,
@@ -176,10 +214,11 @@ export const TWEAK_GROUPS: readonly { id: TweakGroup; label: string }[] = [
 ];
 
 const SHAPE_KEYS: ReadonlySet<string> = new Set([
-  'curveIntensity', 'width', 'height', 'length', 'radius', 'cellGap', 'spireHeight', 'amplitude', 'twist',
+  'curveIntensity', 'width', 'height', 'length', 'radius', 'cellGap',
+  'barWidth', 'maxHeight', 'reflectionWidth', 'reflectionHeight', 'amplitude', 'twist',
 ]);
 const LOOK_KEYS: ReadonlySet<string> = new Set([
-  'glow', 'unlitOpacity', 'colorFlow', 'dynamicBlur', 'particleCount', 'particleSize',
+  'glow', 'unlitOpacity', 'colorFlow', 'blurMode', 'blurAmount', 'blurBelowOnly', 'particleCount', 'particleSize',
   'tileDensity', 'tileOpacity', 'wireOpacity',
 ]);
 
@@ -233,7 +272,10 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
   horizon: [
     { kind: 'slider', key: 'reactivity', label: 'Reactivity', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'bassPunch', label: 'Bass Punch', min: 0, max: 2.5, step: 0.05, decimals: 2 },
-    { kind: 'slider', key: 'spireHeight', label: 'Spire Height', min: 0.4, max: 1.5, step: 0.05, decimals: 2 },
+    { kind: 'slider', key: 'barWidth', label: 'Bar Width %', min: 10, max: 100, step: 1, decimals: 0 },
+    { kind: 'slider', key: 'maxHeight', label: 'Bar Max Height %', min: 10, max: 66, step: 1, decimals: 0 },
+    { kind: 'slider', key: 'reflectionWidth', label: 'Reflection Width %', min: 20, max: 118, step: 1, decimals: 0 },
+    { kind: 'slider', key: 'reflectionHeight', label: 'Reflection Max Height %', min: 0, max: 28, step: 1, decimals: 0 },
     { kind: 'slider', key: 'colorFlow', label: 'Color Flow', min: 0, max: 2.5, step: 0.05, decimals: 2 },
   ],
   sculpture: [
@@ -251,7 +293,24 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
     { kind: 'slider', key: 'amplitude', label: 'Amplitude', min: 0.3, max: 1.8, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'twist', label: 'Twist', min: 0.2, max: 2.2, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'flowSpeed', label: 'Flow Speed', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },
-    { kind: 'toggle', key: 'dynamicBlur', label: 'Dynamic Blur' },
+    {
+      kind: 'choice',
+      key: 'blurMode',
+      label: 'Blur',
+      options: [
+        { value: 'none', label: 'None' },
+        { value: 'dynamic', label: 'Dynamic' },
+        { value: 'all', label: 'All' },
+      ],
+    },
+    {
+      kind: 'slider', key: 'blurAmount', label: 'Blur Amount', min: 1, max: 24, step: 0.5, decimals: 1,
+      showWhen: { key: 'blurMode', is: ['dynamic', 'all'] },
+    },
+    {
+      kind: 'toggle', key: 'blurBelowOnly', label: 'Blur Below Only',
+      showWhen: { key: 'blurMode', is: ['dynamic'] },
+    },
   ],
   cylinder: CYLINDER_TWEAK_SCHEMA,
 };

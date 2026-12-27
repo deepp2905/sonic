@@ -25,21 +25,25 @@ const RIBBON_SPRING = { stiffness: 320, damping: 32, mass: 0.9 } as const;
 const STRAND_INDICES = Array.from({ length: STRANDS }, (_, i) => i);
 
 /**
- * Dynamic blur works like pulling focus between two sets of strands. The mids (voices, synths,
- * snares) decide which set is soft: bass already drives the height and highs drive the ripple.
- * The other strands always stay sharp, so the ribbon keeps its shape.
+ * Dynamic blur works like pulling focus between two sets of strings. The mids (voices, synths,
+ * snares) decide which set glows: bass already drives the height and highs drive the ripple.
+ * Each glow is a soft copy under its own sharp string, sharing that string's exact path.
  */
-const SOFT_ON_MIDS: ReadonlySet<number> = new Set([1, 4, 10, 13]);
-const SOFT_ON_QUIET: ReadonlySet<number> = new Set([2, 5, 9, 12]);
-const STRAND_LAYERS = [
-  STRAND_INDICES.filter((s) => SOFT_ON_MIDS.has(s)),
-  STRAND_INDICES.filter((s) => SOFT_ON_QUIET.has(s)),
-  STRAND_INDICES.filter((s) => !SOFT_ON_MIDS.has(s) && !SOFT_ON_QUIET.has(s)),
-] as const;
-const MAX_BLUR = 7;
+const GLOW_ON_MIDS: ReadonlySet<number> = new Set([1, 4, 10, 13]);
+const GLOW_STRANDS = [1, 2, 4, 5, 9, 10, 12, 13] as const;
+/** Room around the drawing so a clipped glow is cut only along its string, never at the edges */
+const CLIP_PAD = 120;
 const FOCUS_RISE_MS = 70;
 const FOCUS_FALL_MS = 240;
 const USUAL_MIDS_MS = 2500;
+
+const MIN_BLUR = 0.15;
+
+function setBlur(el: SVGElement | null, blur: number): void {
+  if (!el) return;
+  const next = blur < MIN_BLUR ? 'none' : `blur(${blur.toFixed(1)}px)`;
+  if (el.style.filter !== next) el.style.filter = next;
+}
 
 function baseStrokeWidth(strand: number): number {
   const d = Math.abs(strand - 7);
@@ -94,7 +98,9 @@ export function Study06Ribbon({
   );
 
   const pathRefs = useRef<(SVGPathElement | null)[]>([]);
-  const layerRefs = useRef<(SVGGElement | null)[]>([]);
+  const sharpLayerRef = useRef<SVGGElement | null>(null);
+  const glowRefs = useRef<(SVGPathElement | null)[]>([]);
+  const clipRefs = useRef<(SVGPathElement | null)[]>([]);
   const reducedRef = useRef<boolean>(reducedMotion);
   reducedRef.current = reducedMotion;
 
@@ -130,7 +136,6 @@ export function Study06Ribbon({
     let phase = 0;
     let focus = 0.5;
     let usualMids = engine.getMotionFrame().midBody;
-    const layerBlur = new Float32Array(STRAND_LAYERS.length);
     const bassHit = new EasedHit();
     const kickHit = new EasedHit();
     const snareHit = new EasedHit();
@@ -242,15 +247,13 @@ export function Study06Ribbon({
       const focusGoal = clamp01(0.5 + (mids - usualMids) * 2.4);
       const focusMs = focusGoal > focus ? FOCUS_RISE_MS : FOCUS_FALL_MS;
       focus += (focusGoal - focus) * (1 - Math.exp(-Math.max(0, frame.dtMs) / focusMs));
-      const blurMix = t.dynamicBlur && !isReduced ? MAX_BLUR * silenceActive : 0;
-      layerBlur[0] = blurMix * focus;
-      layerBlur[1] = blurMix * (1 - focus) * 0.7;
-      for (let l = 0; l < 2; l++) {
-        const layerEl = layerRefs.current[l];
-        if (!layerEl) continue;
-        const next = layerBlur[l] < 0.15 ? 'none' : `blur(${layerBlur[l].toFixed(1)}px)`;
-        if (layerEl.style.filter !== next) layerEl.style.filter = next;
-      }
+      // Reduced motion keeps the chosen look but holds the blur still
+      const pull = isReduced ? 0.5 : focus;
+      const blurAmount = clamp(t.blurAmount, 0, 24) * silenceActive;
+      const softMids = blurAmount * pull;
+      const softQuiet = blurAmount * (1 - pull) * 0.7;
+      const softAll = t.blurMode === 'all' ? blurAmount * (0.55 + pull * 0.45) : 0;
+      setBlur(sharpLayerRef.current, softAll);
 
       for (let s = 0; s < STRANDS; s++) {
         const pathEl = pathRefs.current[s];
@@ -294,7 +297,8 @@ export function Study06Ribbon({
             i === 0 ? `M${x.toFixed(1)},${y.toFixed(1)}` : `L${x.toFixed(1)},${y.toFixed(1)}`;
         }
 
-        pathEl.setAttribute('d', pathParts.join(''));
+        const d = pathParts.join('');
+        pathEl.setAttribute('d', d);
 
         const activeOp = isReduced
           ? clamp01(0.24 + (1 - absU) * 0.42 + sEnergy * 0.14 + sLum * 0.14)
@@ -303,9 +307,22 @@ export function Study06Ribbon({
         const op = activeOp * silenceActive + silenceOp * sMicSilence;
         pathEl.setAttribute('stroke-opacity', op.toFixed(3));
 
-        // A blurred hairline would fade away, so soft strands widen to keep their brightness
-        const blur = SOFT_ON_MIDS.has(s) ? layerBlur[0] : SOFT_ON_QUIET.has(s) ? layerBlur[1] : 0;
-        pathEl.setAttribute('stroke-width', (baseStrokeWidth(s) + blur * 0.9).toFixed(2));
+        // A blurred hairline would fade away, so soft strings widen to keep their brightness
+        pathEl.setAttribute('stroke-width', (baseStrokeWidth(s) + softAll * 0.9).toFixed(2));
+
+        const glowEl = glowRefs.current[s];
+        if (!glowEl) continue;
+        const blur = GLOW_ON_MIDS.has(s) ? softMids : softQuiet;
+        glowEl.setAttribute('d', d);
+        glowEl.setAttribute('stroke-width', (baseStrokeWidth(s) + blur * 0.9).toFixed(2));
+        glowEl.setAttribute('stroke-opacity', (blur < MIN_BLUR ? 0 : op).toFixed(3));
+        setBlur(glowEl, blur);
+
+        // Everything under the string's own curve, angled away at both ends so the glow tapers off
+        clipRefs.current[s]?.setAttribute(
+          'd',
+          `${d}L${RIBBON_W + CLIP_PAD},${RIBBON_MID_Y + CLIP_PAD}V${RIBBON_H + CLIP_PAD}H${-CLIP_PAD}V${RIBBON_MID_Y + CLIP_PAD}Z`
+        );
       }
     };
 
@@ -355,30 +372,47 @@ export function Study06Ribbon({
                   <stop key={i} offset={`${(i / (stops.length - 1)) * 100}%`} stopColor={color} />
                 ))}
               </linearGradient>
+              {tweaks.blurMode === 'dynamic' &&
+                tweaks.blurBelowOnly &&
+                GLOW_STRANDS.map((s) => (
+                  <clipPath key={s} id={`${gradId}-below-${s}`} clipPathUnits="userSpaceOnUse">
+                    <path
+                      ref={(node) => {
+                        clipRefs.current[s] = node;
+                      }}
+                    />
+                  </clipPath>
+                ))}
             </defs>
 
             {/* 15 phase-twisted multi-strand sine curves */}
             <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-              {STRAND_LAYERS.map((strands, l) => (
-                <g
-                  key={l}
-                  ref={(node) => {
-                    layerRefs.current[l] = node;
-                  }}
-                >
-                  {strands.map((s) => (
+              {tweaks.blurMode === 'dynamic' &&
+                GLOW_STRANDS.map((s) => (
+                  <g key={s} clipPath={tweaks.blurBelowOnly ? `url(#${gradId}-below-${s})` : undefined}>
                     <path
-                      key={s}
                       ref={(node) => {
-                        pathRefs.current[s] = node;
+                        glowRefs.current[s] = node;
                       }}
-                      stroke={Math.abs(s - 7) <= 1 ? `url(#${gradId})` : strandColors[s]}
-                      strokeWidth={baseStrokeWidth(s)}
-                      strokeOpacity={0.3 + (1 - Math.abs(s - 7) / 7) * 0.66}
+                      stroke={strandColors[s]}
+                      strokeOpacity={0}
                     />
-                  ))}
-                </g>
-              ))}
+                  </g>
+                ))}
+
+              <g ref={sharpLayerRef}>
+                {STRAND_INDICES.map((s) => (
+                  <path
+                    key={s}
+                    ref={(node) => {
+                      pathRefs.current[s] = node;
+                    }}
+                    stroke={Math.abs(s - 7) <= 1 ? `url(#${gradId})` : strandColors[s]}
+                    strokeWidth={baseStrokeWidth(s)}
+                    strokeOpacity={0.3 + (1 - Math.abs(s - 7) / 7) * 0.66}
+                  />
+                ))}
+              </g>
             </g>
           </svg>
         </div>
