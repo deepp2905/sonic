@@ -30,7 +30,7 @@ See [PLAN.md](./PLAN.md) for the full design system, motion rules, reference syn
 
 ### Sources
 - **`DEMO` (default, active on load)** — Silent-safe deterministic `125 BPM` Deep Minimal House pulse so the full-screen canvas breathes immediately. Press `Space` to unmute the procedural Web Audio synth (`src/audio/TechnoSynth.ts`: warm round sub, tight kick, swung offbeat hi-hat, filtered minor-9th dub chord stabs).
-- **`DEVICE`** — Captures live audio from **Spotify, YouTube, or any app on the same machine** via `getDisplayMedia({ video: true, audio: { ... }, systemAudio: 'include' })`. Pick a browser tab or **Entire Screen + check "Share system audio"**. The unused video track stays disabled (so Chromium keeps the audio stream alive), and audio routes strictly to `AnalyserNode` (no feedback echo).
+- **`DEVICE`** — Captures live audio from **Spotify, YouTube, or any app on the same machine** via `getDisplayMedia({ video: true, audio: { ... }, systemAudio: 'include' })`. Pick a browser tab or **Entire Screen + check "Share system audio"**. The unused video track stays disabled (so Chromium keeps the audio stream alive), and audio routes strictly to `AnalyserNode` (no feedback echo). Hidden on phones and tablets, which cannot share their own sound.
 - **`MIC`** — Raw `getUserMedia` microphone input with `echoCancellation`, `noiseSuppression`, and `autoGainControl` disabled so browser DSP never crushes sub-bass or kick transients.
 
 ### How Motion Follows Sound
@@ -62,7 +62,7 @@ Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weig
 
 ## Palette & Mode System
 
-8 palettes × **Dark** and **Light** mode (`src/theme/palettes.ts` + `src/styles/tokens.css`), using native CSS `oklch()` with sRGB fallbacks. Every study draws with the same five palette colours (`getVisualStops`); pick a palette from the dock circles or with `P`. The colour wheel on the far left shuffles through all of them, changing on a beat about every 15 seconds.
+8 palettes × **Dark** and **Light** mode (`src/theme/palettes.ts` + `src/styles/tokens.css`), using native CSS `oklch()` with sRGB fallbacks. Every study draws with the same five palette colours (`getVisualStops`); pick a palette from the dock circles or with `P`. The colour wheel on the far left shuffles through all of them, holding each for 2 seconds and easing into the next over 2.
 
 - **Brutalist Monochrome:** `Raw Void`, `Mineral Slate`, `Infrared`, `Phosphor Acid`
 - **OKLCH Spectral Gradients:** `Sunrise`, `Thermal`, `Afterglow`, `Glacial Cobalt`
