@@ -1056,6 +1056,19 @@
 
 /* Touch: 40px targets with the same look */
 @media (pointer: coarse) {
+  /* Browser bars show the page background, so the study melts into it instead of being cut off */
+  .sonic-stage::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(to bottom, var(--bg), transparent) top / 100%
+        calc(40px + env(safe-area-inset-top, 0px)) no-repeat,
+      linear-gradient(to top, var(--bg), transparent) bottom / 100%
+        calc(40px + env(safe-area-inset-bottom, 0px)) no-repeat;
+  }
+
   .lab-root {
     --dock-control: 40px;
   }

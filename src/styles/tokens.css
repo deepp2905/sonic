@@ -4,6 +4,8 @@
    ========================================================================== */
 
 :root {
+  color-scheme: dark;
+
   /* Typography */
   --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
@@ -61,6 +63,7 @@
 }
 
 :root[data-mode='light'] {
+  color-scheme: light;
   --surface-dock: rgba(28, 30, 36, 0.10);
   --surface-popover: rgba(26, 28, 34, 0.13);
   --panel-border: rgba(0, 0, 0, 0.12);
