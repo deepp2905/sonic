@@ -12,7 +12,6 @@ export interface ShutterTweaks {
 export interface MembraneTweaks {
   reactivity: number;
   bassPunch: number;
-  peakHold: boolean;
   unlitOpacity: number;
   cellGap: number;
   springTension: number;
@@ -23,7 +22,6 @@ export interface HorizonTweaks {
   bassPunch: number;
   spireHeight: number;
   colorFlow: number;
-  coreGlow: number;
 }
 
 export interface SculptureTweaks {
@@ -105,7 +103,6 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
   membrane: {
     reactivity: 1.0,
     bassPunch: 1.0,
-    peakHold: true,
     unlitOpacity: 0.05,
     cellGap: 5,
     springTension: 1.0,
@@ -115,14 +112,13 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
     bassPunch: 1.0,
     spireHeight: 1.0,
     colorFlow: 1.0,
-    coreGlow: 0.85,
   },
   sculpture: {
     reactivity: 1.0,
     bassPunch: 1.0,
     curlStrength: 2.5,
-    particleCount: 60000,
-    particleSize: 0.6,
+    particleCount: 48000,
+    particleSize: 0.5,
     spinSpeed: 1.0,
   },
   corridor: {
@@ -181,7 +177,7 @@ const SHAPE_KEYS: ReadonlySet<string> = new Set([
   'curveIntensity', 'width', 'height', 'length', 'radius', 'cellGap', 'spireHeight', 'amplitude', 'twist',
 ]);
 const LOOK_KEYS: ReadonlySet<string> = new Set([
-  'glow', 'unlitOpacity', 'colorFlow', 'coreGlow', 'particleCount', 'particleSize',
+  'glow', 'unlitOpacity', 'colorFlow', 'particleCount', 'particleSize',
   'tileDensity', 'tileOpacity', 'wireOpacity',
 ]);
 
@@ -228,7 +224,6 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
   membrane: [
     { kind: 'slider', key: 'reactivity', label: 'Reactivity', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'bassPunch', label: 'Bass Punch', min: 0, max: 2.5, step: 0.05, decimals: 2 },
-    { kind: 'toggle', key: 'peakHold', label: 'Peak Hold' },
     { kind: 'slider', key: 'unlitOpacity', label: 'Unlit Opacity', min: 0.01, max: 0.3, step: 0.01, decimals: 2 },
     { kind: 'slider', key: 'cellGap', label: 'Cell Gap', min: 2, max: 14, step: 1, decimals: 0 },
     { kind: 'slider', key: 'springTension', label: 'Spring Tension', min: 0.4, max: 2.0, step: 0.05, decimals: 2 },
@@ -238,7 +233,6 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
     { kind: 'slider', key: 'bassPunch', label: 'Bass Punch', min: 0, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'spireHeight', label: 'Spire Height', min: 0.4, max: 1.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'colorFlow', label: 'Color Flow', min: 0, max: 2.5, step: 0.05, decimals: 2 },
-    { kind: 'slider', key: 'coreGlow', label: 'Core Glow', min: 0, max: 1.5, step: 0.05, decimals: 2 },
   ],
   sculpture: [
     { kind: 'slider', key: 'reactivity', label: 'Reactivity', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },

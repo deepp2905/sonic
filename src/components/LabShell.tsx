@@ -53,6 +53,8 @@ interface LabShellProps {
   onModeChange: (mode: ColorMode, viaKeyboard: boolean) => void;
   paletteId: PaletteId;
   onPaletteChange: (id: PaletteId, viaKeyboard: boolean) => void;
+  autoPalette: boolean;
+  onAutoPaletteToggle: () => void;
   reducedMotion: boolean;
   reducedMotionOverride: boolean;
   osReducedMotion: boolean;
@@ -83,6 +85,8 @@ export function LabShell({
   onModeChange,
   paletteId,
   onPaletteChange,
+  autoPalette,
+  onAutoPaletteToggle,
   instantSwitch,
   onMarkInstant,
 }: LabShellProps) {
@@ -392,8 +396,17 @@ export function LabShell({
 
           {/* Palette Circles */}
           <div className="dock-palette-group" role="group" aria-label="Color palettes">
+            <button
+              type="button"
+              className={`dock-color-circle dock-color-auto pressable${autoPalette ? ' is-active' : ''}`}
+              onClick={onAutoPaletteToggle}
+              aria-label="Auto palette"
+              aria-pressed={autoPalette}
+              title="Auto · shuffles through every palette"
+              tabIndex={isDockHidden ? -1 : 0}
+            />
             {dockPalettes.map((palette) => {
-              const active = palette.id === paletteId;
+              const active = !autoPalette && palette.id === paletteId;
               const tokens = palette.modes[mode];
               const fill =
                 palette.family === 'oklch'

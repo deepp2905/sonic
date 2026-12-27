@@ -13,10 +13,12 @@ Each study stays pure in its primary medium — no forced mashups of competing e
 | # | Study | Medium | Visual Direction | Status |
 | --- | --- | --- | --- | --- |
 | `01` | **Shutter** | Pure CSS (`transform`, `opacity`) | Horizontal fluted-glass louvers refracting a soft spectral orb | Stage preview |
-| `02` | **Membrane** | Motion (`useMotionValue`, `useSpring`) | Segmented LED matrix & peak-hold ticks with damped spring inertia | Stage preview |
+| `02` | **Membrane** | Motion (`useMotionValue`, `useSpring`) | Segmented LED matrix with damped spring inertia | Stage preview |
 | `03` | **Horizon** | GLSL Fragment Shader | Bi-polar cathedral waveform spires mirrored over rippled reflections | Stage preview |
 | `04` | **Sculpture** | Three.js | Monochrome curl-noise stipple/particle-cloud folded sphere | Stage preview |
-| `05` | **Corridor** | Architectural Wireframe | One-point hairline perspective corridor with frameless glowing slabs | Stage preview |
+| `05` | **Ribbon** | Motion SVG | Phase-twisted sine ribbon | Stage preview |
+| `06` | **Corridor** | Three.js | One-point hairline perspective corridor with frameless glowing slabs | Stage preview |
+| `07` | **Cylinder** | Three.js | The corridor as a round tunnel | Stage preview |
 
 See [PLAN.md](./PLAN.md) for the full design system, motion rules, reference synthesis, and roadmap.
 
@@ -60,7 +62,7 @@ Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weig
 
 ## Palette & Mode System
 
-8 palettes × **Dark** and **Light** mode (`src/theme/palettes.ts` + `src/styles/tokens.css`), using native CSS `oklch()` with sRGB fallbacks. Every study draws with the same five palette colours (`getVisualStops`); pick a palette from the dock circles or with `P`.
+8 palettes × **Dark** and **Light** mode (`src/theme/palettes.ts` + `src/styles/tokens.css`), using native CSS `oklch()` with sRGB fallbacks. Every study draws with the same five palette colours (`getVisualStops`); pick a palette from the dock circles or with `P`. The colour wheel on the far left shuffles through all of them, changing on a beat about every 15 seconds.
 
 - **Brutalist Monochrome:** `Raw Void`, `Mineral Slate`, `Infrared`, `Phosphor Acid`
 - **OKLCH Spectral Gradients:** `Sunrise`, `Thermal`, `Afterglow`, `Glacial Cobalt`
@@ -81,7 +83,7 @@ Opens full-screen in **Dark · OKLCH Sunrise** (`01 / Shutter`), already playing
 
 | Key | Action |
 | --- | --- |
-| `1` – `5` | Switch between Studies `01`–`05` *(instant)* |
+| `1` – `7` | Switch between Studies `01`–`07` *(instant)* |
 | `Space` | Mute / unmute demo synth, or pause / resume live input |
 | `D` | Toggle Dark / Light mode *(instant)* |
 | `P` | Cycle through all 8 palettes *(instant)* |

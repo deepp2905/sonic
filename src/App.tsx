@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AudioEngine, type AudioEngineState } from './audio/AudioEngine';
 import { LabShell } from './components/LabShell';
 import { StudyStage } from './studies/StudyStage';
@@ -13,6 +14,7 @@ import {
   type ColorMode,
   type PaletteId,
 } from './theme/palettes';
+import { useAutoPalette } from './theme/useAutoPalette';
 
 function readOsReducedMotion(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
@@ -28,6 +30,7 @@ export function App() {
   const [studyTweaks, setStudyTweaks] = useState<AllStudyTweaks>(createDefaultStudyTweaks);
   const [mode, setMode] = useState<ColorMode>('dark');
   const [paletteId, setPaletteId] = useState<PaletteId>('oklch-sunrise');
+  const [autoPalette, setAutoPalette] = useState<boolean>(false);
   const [instantSwitch, setInstantSwitch] = useState<boolean>(false);
   const [osReducedMotion, setOsReducedMotion] = useState<boolean>(readOsReducedMotion);
   const [reducedMotionOverride, setReducedMotionOverride] = useState<boolean>(false);
@@ -87,8 +90,25 @@ export function App() {
 
   const handlePaletteChange = useCallback((nextId: PaletteId, viaKeyboard: boolean) => {
     setInstantSwitch(viaKeyboard);
+    setAutoPalette(false);
     setPaletteId(nextId);
   }, []);
+
+  const paletteRef = useRef(paletteId);
+  paletteRef.current = paletteId;
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+
+  // Auto changes nobody asked for at that moment, so they fade instead of cutting
+  const handleAutoPaletteChange = useCallback((nextId: PaletteId) => {
+    if (reducedMotionRef.current || document.hidden || !document.startViewTransition) {
+      setPaletteId(nextId);
+      return;
+    }
+    document.startViewTransition(() => flushSync(() => setPaletteId(nextId)));
+  }, []);
+
+  useAutoPalette(engine, autoPalette, paletteRef, handleAutoPaletteChange);
 
   const handleReducedMotionToggle = useCallback(() => {
     setReducedMotionOverride((v) => !v);
@@ -141,6 +161,8 @@ export function App() {
         onModeChange={handleModeChange}
         paletteId={paletteId}
         onPaletteChange={handlePaletteChange}
+        autoPalette={autoPalette}
+        onAutoPaletteToggle={() => setAutoPalette((on) => !on)}
         reducedMotion={reducedMotion}
         reducedMotionOverride={reducedMotionOverride}
         osReducedMotion={osReducedMotion}

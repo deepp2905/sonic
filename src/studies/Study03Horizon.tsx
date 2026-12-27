@@ -45,7 +45,6 @@ uniform float u_reactivity;
 uniform float u_bassPunch;
 uniform float u_spireHeight;
 uniform float u_colorFlow;
-uniform float u_coreGlow;
 
 uniform float u_breakMix;
 uniform float u_buildMix;
@@ -164,9 +163,8 @@ void main() {
   float tipHalfW = stepX * 0.055;
   float fIdx = (uv.x - startX) / stepX - 0.5;
   float nearestIdx = floor(fIdx + 0.5);
-  vec3 coreTint = mix(u_ink, vec3(1.0), 1.0 - u_isLight);
 
-  // 40 Cathedral Waveform Spires + Axial Cores
+  // 40 Cathedral Waveform Spires
   if (uv.y <= HORIZON_Y + py * 2.0 && uv.y >= 0.04) {
     float dy = HORIZON_Y - uv.y;
     float heightScale = clamp(u_spireHeight, 0.4, 1.5);
@@ -201,13 +199,6 @@ void main() {
 
         vec3 baseToMid = mix(baseCol, midCol, smoothstep(0.0, 0.52, tH));
         vec3 fillCol = mix(baseToMid, tipCol, smoothstep(0.45, 1.0, tH));
-
-        // Luminous thin axial core needle along center of tall spires (dark mode only)
-        float coreHalfW = max(px * 0.55, tipHalfW * 0.36);
-        float coreX = 1.0 - smoothstep(coreHalfW * 0.32, coreHalfW * 1.48, abs(uv.x - cx));
-        float tallWeight = smoothstep(0.18, 0.56, amp);
-        float coreAlpha = coreX * tallWeight * (0.36 + 0.42 * (1.0 - tH * 0.52)) * mix(0.95, 0.0, u_isLight) * u_coreGlow * (1.0 - u_micSilence * 0.85);
-        fillCol = mix(fillCol, coreTint, clamp(coreAlpha * 0.5, 0.0, 1.0));
 
         // Governed internal luminance lift via u_lumBoost without harsh strobing
         fillCol *= mix(0.94 + u_lumBoost * 0.06, 1.0, u_isLight);
@@ -392,7 +383,6 @@ export function Study03Horizon({
     const uBassPunch = gl.getUniformLocation(program, 'u_bassPunch');
     const uSpireHeight = gl.getUniformLocation(program, 'u_spireHeight');
     const uColorFlow = gl.getUniformLocation(program, 'u_colorFlow');
-    const uCoreGlow = gl.getUniformLocation(program, 'u_coreGlow');
     const uBreakMix = gl.getUniformLocation(program, 'u_breakMix');
     const uBuildMix = gl.getUniformLocation(program, 'u_buildMix');
     const uDropMix = gl.getUniformLocation(program, 'u_dropMix');
@@ -525,7 +515,6 @@ export function Study03Horizon({
       if (uBassPunch) gl.uniform1f(uBassPunch, t.bassPunch);
       if (uSpireHeight) gl.uniform1f(uSpireHeight, t.spireHeight);
       if (uColorFlow) gl.uniform1f(uColorFlow, t.colorFlow);
-      if (uCoreGlow) gl.uniform1f(uCoreGlow, t.coreGlow);
       if (uBreakMix) gl.uniform1f(uBreakMix, frame.breakdownMix);
       if (uBuildMix) gl.uniform1f(uBuildMix, frame.buildMix);
       if (uDropMix) gl.uniform1f(uDropMix, frame.dropMix);

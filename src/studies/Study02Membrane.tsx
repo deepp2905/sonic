@@ -233,7 +233,6 @@ interface MatrixStageProps {
   tweaksRef: React.RefObject<MembraneTweaks>;
   cellGap: number;
   unlitOpacity: number;
-  peakHold: boolean;
   stops: readonly string[];
 }
 
@@ -244,13 +243,9 @@ function MatrixStage({
   tweaksRef,
   cellGap,
   unlitOpacity,
-  peakHold,
   stops,
 }: MatrixStageProps) {
-  const gridRef = useRef<HTMLDivElement | null>(null);
-  const rowPitchRef = useRef<number>(28.33);
   const cellRefs = useRef<(HTMLSpanElement | null)[]>(new Array(COLS * ROWS).fill(null));
-  const peakAnchorRefs = useRef<(HTMLDivElement | null)[]>(new Array(COLS).fill(null));
 
   const variantRef = useRef<MembraneVariant>(variant);
   const reducedRef = useRef<boolean>(reducedMotion);
@@ -263,41 +258,14 @@ function MatrixStage({
 
   const paintAllRef = useRef<() => void>(() => {});
 
-  // Measure column row pitch via ResizeObserver & whenever cellGap changes
-  useEffect(() => {
-    const grid = gridRef.current;
-    if (!grid) return;
-
-    const measure = () => {
-      const rect = grid.getBoundingClientRect();
-      const computed = window.getComputedStyle(grid);
-      const gapPx = parseFloat(computed.columnGap || computed.gap) || cellGap;
-      const colHeight = rect.height;
-      // 12 rows + 11 gaps = colHeight => pitch = cell + gap = (colHeight + gap) / 12
-      rowPitchRef.current = Math.max(4, (colHeight + gapPx) / ROWS);
-      paintAllRef.current();
-    };
-
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(grid);
-    return () => {
-      ro.disconnect();
-    };
-  }, [cellGap]);
-
   // Subscribe to authoritative MotionLayer stream — zero React re-renders per frame
   useEffect(() => {
     const targetLevels = new Float32Array(COLS);
     const range: ColumnRange = { low: new Float32Array(COLS), high: new Float32Array(COLS) };
-    const heldPeaks = new Float32Array(COLS);
-    const holdTimers = new Float32Array(COLS);
 
     // Per-column spring integrator state
     const pos = new Float32Array(COLS);
     const vel = new Float32Array(COLS);
-    const peakPos = new Float32Array(COLS);
-    const peakVel = new Float32Array(COLS);
     const colPulse = new Float32Array(COLS);
     colPulse.fill(1);
 
@@ -309,8 +277,6 @@ function MatrixStage({
     mapSpectrumToColumns(initial, tweaksRef.current, range, targetLevels);
     for (let c = 0; c < COLS; c++) {
       pos[c] = targetLevels[c];
-      peakPos[c] = targetLevels[c];
-      heldPeaks[c] = targetLevels[c];
     }
     lastMicSilenceMix = clamp01(initial.micSilenceMix);
 
@@ -320,7 +286,6 @@ function MatrixStage({
       const t = tweaksRef.current;
       const unlitOp = clamp(t.unlitOpacity, 0.01, 0.3);
       const lvl = clamp01(pos[c]);
-      const pk = clamp01(peakPos[c]);
       const activeFloat = lvl * ROWS;
       const pulse = isReduced ? 1 : colPulse[c];
       const silenceMask = clamp01((lastMicSilenceMix - 0.5) * 2);
@@ -429,28 +394,6 @@ function MatrixStage({
           }
         }
       }
-
-      const peakEl = peakAnchorRefs.current[c];
-      if (peakEl) {
-        if (
-          mode === 'halftone-grid' ||
-          !t.peakHold ||
-          isReduced ||
-          lastMicSilenceMix > 0.75 ||
-          pk <= 0.04
-        ) {
-          peakEl.style.opacity = '0';
-          peakEl.style.transform = 'translate3d(0, 0, 0)';
-        } else {
-          const pitch = rowPitchRef.current;
-          const peakRowIdx = Math.min(ROWS - 1, Math.max(0, Math.round(pk * ROWS - 0.5)));
-          const yPx = -peakRowIdx * pitch;
-          peakEl.style.color = rampRef.current[rampIndex(c, peakRowIdx, colorFlow)];
-          const silenceFade = 1 - clamp01((lastMicSilenceMix - 0.5) / 0.25);
-          peakEl.style.opacity = (clamp01((pk - 0.04) * 6) * silenceFade).toFixed(3);
-          peakEl.style.transform = `translate3d(0, ${yPx.toFixed(2)}px, 0)`;
-        }
-      }
     };
 
     paintAllRef.current = () => {
@@ -476,16 +419,10 @@ function MatrixStage({
 
       mapSpectrumToColumns(frame, t, range, targetLevels);
 
-      // Liquid peak decay: slower in breakdown, brisker in groove
-      const peakFallRate = 0.9 - frame.breakdownMix * 0.16;
-
       // Dynamic spring constants driven live by tweaks.springTension
       const levelK = (isReduced ? 110 : 1500) * tension;
       const levelZeta = isReduced ? 1.0 : 0.9;
       const levelC = 2 * Math.sqrt(levelK) * levelZeta;
-
-      const peakK = 120 * tension;
-      const peakC = 2 * Math.sqrt(peakK) * 0.88;
 
       const steps = Math.max(1, Math.ceil(dtSec / MAX_SUB_DT));
       const subDt = dtSec / steps;
@@ -493,38 +430,17 @@ function MatrixStage({
       for (let c = 0; c < COLS; c++) {
         const tgt = targetLevels[c];
 
-        if (isReduced || micSilenceMix > 0.75) {
-          heldPeaks[c] = tgt;
-          holdTimers[c] = 0;
-        } else if (tgt >= heldPeaks[c]) {
-          heldPeaks[c] = tgt;
-          holdTimers[c] = 0.28; // crisp ~280ms hardware peak hold
-        } else if (holdTimers[c] > 0) {
-          holdTimers[c] -= dtSec;
-        } else {
-          heldPeaks[c] = Math.max(tgt, heldPeaks[c] - dtSec * peakFallRate);
-        }
-
-        const pTgt = heldPeaks[c];
         let x = pos[c];
         let v = vel[c];
-        let px = peakPos[c];
-        let pv = peakVel[c];
 
         for (let s = 0; s < steps; s++) {
           const a = (tgt - x) * levelK - v * levelC;
           v += a * subDt;
           x += v * subDt;
-
-          const pa = (pTgt - px) * peakK - pv * peakC;
-          pv += pa * subDt;
-          px += pv * subDt;
         }
 
         pos[c] = clamp01(x);
         vel[c] = Math.abs(v) < 1e-4 && Math.abs(tgt - pos[c]) < 1e-4 ? 0 : v;
-        peakPos[c] = clamp01(px);
-        peakVel[c] = Math.abs(pv) < 1e-4 && Math.abs(pTgt - peakPos[c]) < 1e-4 ? 0 : pv;
 
         // Subtle bass-driven dot/bar scale pulse (eased to 1.0 in mic silence & reduced motion)
         colPulse[c] = isReduced
@@ -551,7 +467,7 @@ function MatrixStage({
   // Immediately repaint when visual props/tweaks change (even while paused)
   useEffect(() => {
     paintAllRef.current();
-  }, [variant, reducedMotion, unlitOpacity, peakHold, ramp]);
+  }, [variant, reducedMotion, unlitOpacity, ramp]);
 
   const cellClass =
     variant === 'segmented-bars'
@@ -564,7 +480,6 @@ function MatrixStage({
 
   return (
     <div
-      ref={gridRef}
       className="s02-matrix"
       role="img"
       aria-label="Audio spectrum membrane matrix"
@@ -584,23 +499,6 @@ function MatrixStage({
               </div>
             ))}
           </div>
-
-          {variant !== 'halftone-grid' && (
-            <div className="s02-peak-layer" aria-hidden="true">
-              <div
-                ref={(node) => {
-                  peakAnchorRefs.current[c] = node;
-                }}
-                className="s02-peak-anchor"
-              >
-                {variant === 'dot-matrix' ? (
-                  <span className="s02-peak-dot" />
-                ) : (
-                  <span className="s02-peak-bar" />
-                )}
-              </div>
-            </div>
-          )}
         </div>
       ))}
     </div>
@@ -633,7 +531,6 @@ export function Study02Membrane({
           tweaksRef={tweaksRef}
           cellGap={tweaks.cellGap}
           unlitOpacity={tweaks.unlitOpacity}
-          peakHold={tweaks.peakHold}
           stops={stops}
         />
       </div>
