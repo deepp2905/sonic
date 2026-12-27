@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import { getPaletteTokens, getVisualStops, type ColorMode, type PaletteId } from '../theme/palettes';
 import { observeStageSize } from './stageSize';
@@ -65,6 +65,10 @@ const float HORIZON_Y = 0.72;
 const float NUM_SPIRES = 40.0;
 const float SPAN_W = 1040.0 / 1440.0;
 const float MAX_UP_H = 0.56;
+// Reflection: squashed copy below the horizon, gone after this share of the screen height
+const float REFLECT_SQUASH = 0.42;
+const float REFLECT_H = 0.15;
+const float REFLECT_ALPHA = 0.26;
 
 float pingPong01(float x) {
   return 1.0 - abs(fract(x * 0.5) * 2.0 - 1.0);
@@ -166,8 +170,13 @@ void main() {
   float nearestIdx = floor(fIdx + 0.5);
 
   // 40 Cathedral Waveform Spires
-  if (uv.y <= HORIZON_Y + py * 2.0 && uv.y >= 0.04) {
-    float dy = HORIZON_Y - uv.y;
+  if (uv.y <= HORIZON_Y + REFLECT_H && uv.y >= 0.04) {
+    float depth = clamp((uv.y - HORIZON_Y) / REFLECT_H, 0.0, 1.0); // 0 at the horizon and above it
+    float below = step(HORIZON_Y, uv.y);
+    float dy = mix(HORIZON_Y - uv.y, (uv.y - HORIZON_Y) / REFLECT_SQUASH, below);
+    float softX = px * (0.85 + depth * 5.0); // the reflection blurs as it sinks
+    float softY = py * mix(0.85, 0.85 / REFLECT_SQUASH, below);
+    float capR = max(1.0, tipHalfW * u_res.x * 0.55);
     float heightScale = clamp(u_spireHeight, 0.4, 1.5);
     float flowPhase = u_time * u_colorFlow * 0.22 + u_bass * 0.25;
     vec3 spireAccum = col;
@@ -184,11 +193,17 @@ void main() {
       // Smooth hyperbolic asymptote preserves sharp cathedral peaks without flat-top clipping
       float h = maxH * (rawH / (maxH + rawH * 0.55));
 
-      // Crisp anti-aliased tapered trapezoid
+      // Straight taper that ends in a fine round cap, measured in pixels so the cap stays circular
       float tH = clamp(dy / max(0.0005, h), 0.0, 1.0);
-      float halfW = mix(baseHalfW, tipHalfW, tH);
-      float maskX = 1.0 - smoothstep(halfW - px * 0.85, halfW + px * 0.85, abs(uv.x - cx));
-      float maskY = smoothstep(-py * 0.75, py * 0.75, dy) * (1.0 - smoothstep(h - py * 0.85, h + py * 0.85, dy));
+      float yPx = dy * u_res.y;
+      float capY = max(1.0, h * u_res.y - capR);
+      float inCap = clamp((yPx - capY) / capR, 0.0, 1.0);
+      float halfWPx = yPx < capY
+        ? mix(baseHalfW * u_res.x, capR, max(0.0, yPx) / capY)
+        : capR * sqrt(1.0 - inCap * inCap);
+      float halfW = halfWPx * px;
+      float maskX = 1.0 - smoothstep(halfW - softX, halfW + softX, abs(uv.x - cx));
+      float maskY = smoothstep(-softY, softY, dy) * (1.0 - smoothstep(h - softY, h + softY, dy));
       float sMask = maskX * maskY;
 
       if (sMask > 0.001) {
@@ -208,7 +223,8 @@ void main() {
       }
     }
 
-    col = spireAccum;
+    float fade = (1.0 - depth) * (1.0 - depth);
+    col = mix(col, spireAccum, mix(1.0, REFLECT_ALPHA * fade, below));
   }
 
   // Thin, quiet horizon line
@@ -276,6 +292,8 @@ export function Study03Horizon({
   tweaks = DEFAULT_STUDY_TWEAKS.horizon,
 }: Study03HorizonProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Counts graphics resets; each one reruns the setup below, because a reset destroys every GL object
+  const [contextEpoch, setContextEpoch] = useState(0);
   const paletteRef = useRef<PaletteId>(paletteId);
   const modeRef = useRef<ColorMode>(mode);
   const reducedMotionRef = useRef<boolean>(reducedMotion);
@@ -534,8 +552,7 @@ export function Study03Horizon({
     };
 
     const handleContextRestored = () => {
-      contextLost = false;
-      cachedPaletteKey = '';
+      setContextEpoch((n) => n + 1);
     };
 
     canvas.addEventListener('webglcontextlost', handleContextLost, false);
@@ -565,7 +582,7 @@ export function Study03Horizon({
         gl.deleteShader(fragShader);
       }
     };
-  }, [engine]);
+  }, [engine, contextEpoch]);
 
   return (
     <canvas

@@ -14,7 +14,7 @@ Each study stays pure in its primary medium — no forced mashups of competing e
 | --- | --- | --- | --- | --- |
 | `01` | **Shutter** | Pure CSS (`transform`, `opacity`) | Horizontal fluted-glass louvers refracting a soft spectral orb | Stage preview |
 | `02` | **Membrane** | Motion (`useMotionValue`, `useSpring`) | Segmented LED matrix with damped spring inertia | Stage preview |
-| `03` | **Horizon** | GLSL Fragment Shader | Bi-polar cathedral waveform spires mirrored over rippled reflections | Stage preview |
+| `03` | **Horizon** | GLSL Fragment Shader | Bi-polar cathedral waveform spires over a short, fading reflection | Stage preview |
 | `04` | **Sculpture** | Three.js | Monochrome curl-noise stipple/particle-cloud folded sphere | Stage preview |
 | `05` | **Ribbon** | Motion SVG | Phase-twisted sine ribbon | Stage preview |
 | `06` | **Corridor** | Three.js | One-point hairline perspective corridor with frameless glowing slabs | Stage preview |
