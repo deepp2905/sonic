@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
-import type { ColorMode, PaletteId } from '../theme/palettes';
+import { getVisualStops, type ColorMode, type PaletteId } from '../theme/palettes';
 import type { MembraneVariant } from './studies';
 import { DEFAULT_STUDY_TWEAKS, type MembraneTweaks } from './studyTweaks';
 import './Study02Membrane.css';
@@ -22,8 +22,30 @@ const MAX_SUB_DT = 1 / 120;
 const COL_INDICES = Array.from({ length: COLS }, (_, i) => i);
 const ROW_INDICES = Array.from({ length: ROWS }, (_, i) => i);
 
-const ACCENT_ROW_DOT = 8; // Bottom 8/12 (66.7%) ink, top 4/12 (33.3%) accent
-const ACCENT_ROW_BAR = 8; // Bottom ~70% ink (rows 0..7), top ~30% accent (rows 8..11)
+/** Steps in the colour ramp shared by every lit cell */
+const RAMP_STEPS = 128;
+
+/** The palette's own colours as one long ramp, so a cell only has to look its colour up. */
+function buildRamp(stops: readonly string[]): string[] {
+  const rgb = stops.map((hex) => {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  });
+  return Array.from({ length: RAMP_STEPS }, (_, i) => {
+    const x = (i / (RAMP_STEPS - 1)) * (rgb.length - 1);
+    const k = Math.min(rgb.length - 2, Math.floor(x));
+    const mixed = rgb[k].map((v, ch) => Math.round(v + (rgb[k + 1][ch] - v) * (x - k)));
+    return `rgb(${mixed.join(', ')})`;
+  });
+}
+
+/** One gradient across the whole matrix, drifting slowly sideways like Horizon's. */
+function rampIndex(c: number, r: number, flow: number): number {
+  const t = (c / (COLS - 1)) * 0.85 + (r / (ROWS - 1)) * 0.45 + flow;
+  const w = 1 - Math.abs((t * 0.5 - Math.floor(t * 0.5)) * 2 - 1);
+  return Math.round(w * (RAMP_STEPS - 1));
+}
+
 
 // Precomputed sculptural column weights (zero per-frame Math.exp)
 const W_SUB = new Float32Array(COLS);
@@ -61,6 +83,49 @@ interface ColumnRange {
 
 /** Smallest range a column is stretched from; keeps near-silent bands from flickering. */
 const MIN_COLUMN_RANGE = 0.16;
+
+const shapeScratch = new Float32Array(COLS);
+/** Columns that move as one in the techno feel */
+const TECHNO_GROUP = 4;
+
+/** Rave folds the matrix around its centre, so column `c` plays the part of this one. */
+function foldColumn(c: number): number {
+  return Math.min(COLS - 1, Math.floor(Math.abs(c - (COLS - 1) / 2) * 2));
+}
+
+/** House: neighbours blend into a rolling hill. Techno: solid blocks. Rave: mirrored from the centre. */
+function shapeByGenre(frame: Readonly<MotionFrame>, levels: Float32Array): void {
+  const { houseMix, technoMix, raveMix, driftTime } = frame;
+  const live = clamp01(1 - frame.micSilenceMix) * clamp01(1 - frame.calmIdle);
+  if (live <= 0) return;
+  shapeScratch.set(levels);
+  for (let c = 0; c < COLS; c++) {
+    const own = shapeScratch[c];
+    const left = shapeScratch[Math.max(0, c - 1)];
+    const right = shapeScratch[Math.min(COLS - 1, c + 1)];
+    const farLeft = shapeScratch[Math.max(0, c - 2)];
+    const farRight = shapeScratch[Math.min(COLS - 1, c + 2)];
+    const roll = 0.07 * Math.sin(c * 0.42 - driftTime * 1.5) * Math.min(1, own * 3);
+    const hill = own * 0.3 + (left + right) * 0.22 + (farLeft + farRight) * 0.13 + roll;
+
+    const start = Math.floor(c / TECHNO_GROUP) * TECHNO_GROUP;
+    let sum = 0;
+    let top = 0;
+    for (let k = start; k < start + TECHNO_GROUP; k++) {
+      const v = shapeScratch[Math.min(COLS - 1, k)];
+      sum += v;
+      if (v > top) top = v;
+    }
+    const block = (sum / TECHNO_GROUP + top) / 2;
+
+    const shaped =
+      own +
+      (hill - own) * houseMix +
+      (block - own) * technoMix * 0.75 +
+      (shapeScratch[foldColumn(c)] - own) * raveMix * 0.85;
+    levels[c] = clamp01(own + (shaped - own) * live);
+  }
+}
 
 /**
  * Maps the 64 spectrum bins and drum hits onto the 20 columns.
@@ -153,6 +218,7 @@ function mapSpectrumToColumns(
     // Mic-silence resting default state: crisp single horizontal origin baseline (row 0)
     out[c] = clamp01(grooveLevel * micActive + ORIGIN_LINE_LEVEL * (1 - micActive));
   }
+  shapeByGenre(frame, out);
 }
 
 /* ==========================================================================
@@ -168,6 +234,7 @@ interface MatrixStageProps {
   cellGap: number;
   unlitOpacity: number;
   peakHold: boolean;
+  stops: readonly string[];
 }
 
 function MatrixStage({
@@ -178,6 +245,7 @@ function MatrixStage({
   cellGap,
   unlitOpacity,
   peakHold,
+  stops,
 }: MatrixStageProps) {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const rowPitchRef = useRef<number>(28.33);
@@ -188,6 +256,10 @@ function MatrixStage({
   const reducedRef = useRef<boolean>(reducedMotion);
   variantRef.current = variant;
   reducedRef.current = reducedMotion;
+
+  const ramp = useMemo(() => buildRamp(stops), [stops]);
+  const rampRef = useRef(ramp);
+  rampRef.current = ramp;
 
   const paintAllRef = useRef<() => void>(() => {});
 
@@ -230,6 +302,7 @@ function MatrixStage({
     colPulse.fill(1);
 
     let lastMicSilenceMix = 0;
+    let colorFlow = 0;
 
     // Seed initial state from current frame so first render is immediate
     const initial = engine.getMotionFrame();
@@ -257,26 +330,27 @@ function MatrixStage({
         const el = cellRefs.current[baseIndex + r];
         if (!el) continue;
 
+        const cellColor = rampRef.current[rampIndex(c, r, colorFlow)];
+
         if (mode === 'dot-matrix') {
-          const isAccent = r >= ACCENT_ROW_DOT;
           if (isReduced) {
             const coverage = clamp01(activeFloat - r);
-            const calmOpacity = unlitOp + coverage * (isAccent ? 0.8 : 0.76);
-            el.style.backgroundColor = isAccent && coverage > 0.25 ? 'var(--accent)' : 'var(--ink)';
+            const calmOpacity = unlitOp + coverage * 0.8;
+            el.style.backgroundColor = coverage > 0.02 ? cellColor : 'var(--ink)';
             el.style.opacity = calmOpacity.toFixed(3);
             el.style.transform = 'scale(1)';
           } else {
             const lit = r < Math.floor(activeFloat + 0.18);
             const partial = activeFloat - r;
             if (lit) {
-              el.style.backgroundColor = isAccent ? 'var(--accent)' : 'var(--ink)';
-              el.style.opacity = (isAccent ? 0.98 : 0.92).toFixed(3);
+              el.style.backgroundColor = cellColor;
+              el.style.opacity = '0.98';
               el.style.transform = `scale(${pulse.toFixed(3)})`;
             } else if (partial > 0.015) {
-              el.style.backgroundColor = isAccent ? 'var(--accent)' : 'var(--ink)';
+              el.style.backgroundColor = cellColor;
               el.style.opacity = (
                 unlitOp +
-                clamp01(partial * 2.2) * (isAccent ? 0.62 : 0.54)
+                clamp01(partial * 2.2) * 0.62
               ).toFixed(3);
               const partialScale = 1 + (pulse - 1) * clamp01(partial * 1.4);
               el.style.transform = `scale(${partialScale.toFixed(3)})`;
@@ -287,10 +361,9 @@ function MatrixStage({
             }
           }
         } else if (mode === 'segmented-bars') {
-          const isAccent = r >= ACCENT_ROW_BAR;
           if (isReduced) {
             const coverage = clamp01(activeFloat - r);
-            el.style.backgroundColor = isAccent && coverage > 0.25 ? 'var(--accent)' : 'var(--ink)';
+            el.style.backgroundColor = coverage > 0.02 ? cellColor : 'var(--ink)';
             el.style.opacity = (unlitOp + coverage * 0.76).toFixed(3);
             el.style.transform = 'scale(1)';
           } else {
@@ -298,14 +371,14 @@ function MatrixStage({
             const partial = activeFloat - r;
             const pulseX = 1 + (pulse - 1) * 0.15;
             if (lit) {
-              el.style.backgroundColor = isAccent ? 'var(--accent)' : 'var(--ink)';
-              el.style.opacity = (isAccent ? 0.98 : 0.92).toFixed(3);
+              el.style.backgroundColor = cellColor;
+              el.style.opacity = '0.98';
               el.style.transform = `scale(${pulseX.toFixed(3)}, ${pulse.toFixed(3)})`;
             } else if (partial > 0.015) {
-              el.style.backgroundColor = isAccent ? 'var(--accent)' : 'var(--ink)';
+              el.style.backgroundColor = cellColor;
               el.style.opacity = (
                 unlitOp +
-                clamp01(partial * 2.2) * (isAccent ? 0.58 : 0.52)
+                clamp01(partial * 2.2) * 0.6
               ).toFixed(3);
               const pFactor = clamp01(partial * 1.4);
               el.style.transform = `scale(${(1 + (pulseX - 1) * pFactor).toFixed(3)}, ${(1 + (pulse - 1) * pFactor).toFixed(3)})`;
@@ -318,7 +391,6 @@ function MatrixStage({
         } else {
           // halftone-grid: smooth distance-modulated dot density
           const rowNorm = (r + 0.5) / ROWS;
-          const isAccent = rowNorm > 0.62;
           const dist = lvl - rowNorm;
 
           if (isReduced) {
@@ -328,8 +400,7 @@ function MatrixStage({
                 : unlitOp + 0.1 * Math.exp(dist * 3.8);
             const restOp = r === 0 ? 0.88 : unlitOp;
             const op = activeOp * (1 - silenceMask) + restOp * silenceMask;
-            el.style.backgroundColor =
-              isAccent && dist >= -0.04 && silenceMask < 0.8 ? 'var(--accent)' : 'var(--ink)';
+            el.style.backgroundColor = dist >= -0.04 || (r === 0 && silenceMask > 0.5) ? cellColor : 'var(--ink)';
             el.style.opacity = clamp01(op).toFixed(3);
             el.style.transform = 'scale(0.68)';
           } else {
@@ -338,7 +409,7 @@ function MatrixStage({
             if (dist >= 0) {
               const depth = clamp01(dist * 1.45);
               scale = (0.66 + depth * 0.36) * pulse;
-              op = (isAccent ? 0.94 : 0.86) + depth * 0.06;
+              op = 0.92 + depth * 0.06;
             } else {
               const falloff = Math.exp(dist * 4.2);
               scale = 0.18 + 0.14 * falloff;
@@ -352,8 +423,7 @@ function MatrixStage({
               op = op * (1 - silenceMask) + restOp * silenceMask;
             }
 
-            el.style.backgroundColor =
-              isAccent && dist >= -0.08 && silenceMask < 0.8 ? 'var(--accent)' : 'var(--ink)';
+            el.style.backgroundColor = dist >= -0.08 || (r === 0 && silenceMask > 0.5) ? cellColor : 'var(--ink)';
             el.style.opacity = clamp01(op).toFixed(3);
             el.style.transform = `scale(${scale.toFixed(3)})`;
           }
@@ -375,6 +445,7 @@ function MatrixStage({
           const pitch = rowPitchRef.current;
           const peakRowIdx = Math.min(ROWS - 1, Math.max(0, Math.round(pk * ROWS - 0.5)));
           const yPx = -peakRowIdx * pitch;
+          peakEl.style.color = rampRef.current[rampIndex(c, peakRowIdx, colorFlow)];
           const silenceFade = 1 - clamp01((lastMicSilenceMix - 0.5) / 0.25);
           peakEl.style.opacity = (clamp01((pk - 0.04) * 6) * silenceFade).toFixed(3);
           peakEl.style.transform = `translate3d(0, ${yPx.toFixed(2)}px, 0)`;
@@ -401,6 +472,7 @@ function MatrixStage({
       const micSilenceMix = clamp01(frame.micSilenceMix);
       const micActive = 1 - micSilenceMix;
       lastMicSilenceMix = micSilenceMix;
+      if (!isReduced) colorFlow = frame.driftTime * 0.12;
 
       mapSpectrumToColumns(frame, t, range, targetLevels);
 
@@ -408,8 +480,8 @@ function MatrixStage({
       const peakFallRate = 0.9 - frame.breakdownMix * 0.16;
 
       // Dynamic spring constants driven live by tweaks.springTension
-      const levelK = (isReduced ? 110 : 520) * tension;
-      const levelZeta = isReduced ? 1.0 : 0.85;
+      const levelK = (isReduced ? 110 : 1500) * tension;
+      const levelZeta = isReduced ? 1.0 : 0.9;
       const levelC = 2 * Math.sqrt(levelK) * levelZeta;
 
       const peakK = 120 * tension;
@@ -457,7 +529,16 @@ function MatrixStage({
         // Subtle bass-driven dot/bar scale pulse (eased to 1.0 in mic silence & reduced motion)
         colPulse[c] = isReduced
           ? 1
-          : clamp(1 + frame.bassPunch * 0.16 * bassMul * W_BASS[c] * micActive, 1, 1.24);
+          : clamp(
+              1 +
+                frame.bassPunch *
+                  0.16 *
+                  bassMul *
+                  (W_BASS[c] + (W_BASS[foldColumn(c)] - W_BASS[c]) * frame.raveMix) *
+                  micActive,
+              1,
+              1.24
+            );
 
         paintColumn(c);
       }
@@ -470,7 +551,7 @@ function MatrixStage({
   // Immediately repaint when visual props/tweaks change (even while paused)
   useEffect(() => {
     paintAllRef.current();
-  }, [variant, reducedMotion, unlitOpacity, peakHold]);
+  }, [variant, reducedMotion, unlitOpacity, peakHold, ramp]);
 
   const cellClass =
     variant === 'segmented-bars'
@@ -532,12 +613,15 @@ function MatrixStage({
 
 export function Study02Membrane({
   engine,
+  paletteId,
+  mode,
   reducedMotion,
   variant,
   tweaks = DEFAULT_STUDY_TWEAKS.membrane,
 }: Study02MembraneProps) {
   const tweaksRef = useRef<MembraneTweaks>(tweaks);
   tweaksRef.current = tweaks;
+  const stops = useMemo(() => getVisualStops(paletteId, mode), [paletteId, mode]);
 
   return (
     <div className="s02-root" data-variant={variant} data-reduced-motion={reducedMotion}>
@@ -550,6 +634,7 @@ export function Study02Membrane({
           cellGap={tweaks.cellGap}
           unlitOpacity={tweaks.unlitOpacity}
           peakHold={tweaks.peakHold}
+          stops={stops}
         />
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
-import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
+import { getVisualStops, type ColorMode, type PaletteId } from '../theme/palettes';
 import { DEFAULT_STUDY_TWEAKS, type ShutterTweaks } from './studyTweaks';
 import './Study01Shutter.css';
 
@@ -13,6 +13,8 @@ export interface Study01ShutterProps {
 }
 
 const SHUTTER_SLATS = 20;
+/** Slats that move together in the techno feel */
+const BLOCK_SLATS = 5;
 
 interface SlatGeometry {
   index: number;
@@ -96,19 +98,18 @@ export function Study01Shutter({
   }
 
   const isLight = mode === 'light';
-  const tokens = useMemo(() => getPaletteTokens(paletteId, mode), [paletteId, mode]);
 
   const visuals = useMemo(() => {
-    const [s0, s1, s2, s3] = tokens.stops;
-    const bevelLight = isLight ? 'rgba(255, 255, 255, 0.50)' : 'rgba(255, 255, 255, 0.18)';
-    const bevelDark = isLight ? 'rgba(0, 0, 0, 0.22)' : 'rgba(0, 0, 0, 0.34)';
+    const [s0, s1, s2, s3, s4] = getVisualStops(paletteId, mode);
+    const bevelLight = isLight ? 'rgba(255, 255, 255, 0.32)' : 'rgba(255, 255, 255, 0.14)';
+    const bevelDark = isLight ? 'rgba(0, 0, 0, 0.12)' : 'rgba(0, 0, 0, 0.24)';
     const fresnel = `linear-gradient(180deg, ${bevelLight} 0%, rgba(255, 255, 255, 0.03) 24%, rgba(0, 0, 0, 0) 48%, ${bevelDark} 100%)`;
 
     // Single outer ambient glow
     const haloBg = `radial-gradient(circle at 50% 50%, ${hexToRgba(s1, 0.52)} 0%, ${hexToRgba(s2, 0.22)} 46%, rgba(0, 0, 0, 0) 72%)`;
 
     // One continuous gradient spanning the whole circular orb across all slats
-    const continuousOrbBg = `${fresnel}, linear-gradient(155deg, ${s0} 4%, ${s1} 36%, ${s2} 68%, ${s3} 96%)`;
+    const continuousOrbBg = `${fresnel}, linear-gradient(155deg, ${s0} 6%, ${s1} 28%, ${s2} 50%, ${s3} 72%, ${s4} 94%)`;
 
     return {
       haloBg,
@@ -118,7 +119,7 @@ export function Study01Shutter({
         : `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}`,
       haloBaseOpacity: DEFAULT_STUDY_TWEAKS.shutter.glow * (isLight ? 0.55 : 0.9) * 0.5,
     };
-  }, [tokens, isLight]);
+  }, [paletteId, mode, isLight]);
 
   useEffect(() => {
     const rootEl = rootRef.current;
@@ -179,6 +180,14 @@ export function Study01Shutter({
       const buildMix = clamp(safeNum(frame.buildMix, 0), 0, 1);
       const dropMix = clamp(safeNum(frame.dropMix, 0), 0, 1);
       const calmIdle = clamp(safeNum(frame.calmIdle, 0), 0, 1);
+      const houseMix = clamp(safeNum(frame.houseMix, 0), 0, 1);
+      const technoMix = clamp(safeNum(frame.technoMix, 0), 0, 1);
+      const raveMix = clamp(safeNum(frame.raveMix, 0), 0, 1);
+      const beatSwing = clamp(safeNum(frame.beatSwing, 0), -1, 1);
+      // House: one long roll. Techno: blocks trading sides on the beat. Rave: tight zigzag.
+      const waveTurns = 3 - houseMix * 1.1 + raveMix * 1.5;
+      const rippleAmount = 1 - houseMix * 0.55 + raveMix * 0.25;
+      const blockMix = technoMix * 0.6 * clamp(safeNum(frame.beatLock, 0), 0, 1);
       const spectrum = frame.spectrum;
       const playing = frame.playing;
 
@@ -285,19 +294,22 @@ export function Study01Shutter({
           slatEl.style.opacity = gentleOpacity.toFixed(3);
         } else {
           const dropSCurve = Math.sin((geo.t - 0.5) * Math.PI * 2.0);
-          const wave =
+          const flowWave =
             Math.sin(
-              geo.t * Math.PI * 3.0 +
+              geo.t * Math.PI * waveTurns +
                 driftTime * baseWaveSpeed +
                 snarePulse * 0.9 * reactMul +
                 buildOsc * 0.65
             ) *
               0.62 +
             Math.cos(geo.t * Math.PI * 5.0 - driftTime * 0.68 * speedMul - subWeight * 1.15) *
-              cosAmp +
+              cosAmp *
+              rippleAmount +
             dropSCurve * dropMix * 0.55;
+          const blockSide = Math.floor(i / BLOCK_SLATS) % 2 === 0 ? 1 : -1;
+          const wave = flowWave + (blockSide * beatSwing * 0.85 - flowWave) * blockMix;
 
-          const hatJitter = (i % 2 === 0 ? 1 : -1) * hatPulse * 9 * reactMul * vpScale;
+          const hatJitter = (i % 2 === 0 ? 1 : -1) * hatPulse * (9 + raveMix * 2) * reactMul * vpScale;
           const targetDx =
             clamp(
               wave * 0.62 * (rawAmpBase + spec * specAmpScale) + hatJitter,

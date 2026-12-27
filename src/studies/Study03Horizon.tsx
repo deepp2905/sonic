@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
-import { getPaletteTokens, type ColorMode, type PaletteId } from '../theme/palettes';
+import { getPaletteTokens, getVisualStops, type ColorMode, type PaletteId } from '../theme/palettes';
 import { DEFAULT_STUDY_TWEAKS, type HorizonTweaks } from './studyTweaks';
 
 export interface Study03HorizonProps {
@@ -44,10 +44,8 @@ uniform float u_micSilence;
 uniform float u_reactivity;
 uniform float u_bassPunch;
 uniform float u_spireHeight;
-uniform float u_colorRichness;
 uniform float u_colorFlow;
 uniform float u_coreGlow;
-uniform float u_isMonoPalette;
 
 uniform float u_breakMix;
 uniform float u_buildMix;
@@ -55,6 +53,8 @@ uniform float u_dropMix;
 uniform float u_tension;
 uniform float u_lumBoost;
 uniform float u_calmIdle;
+uniform vec3 u_genre; // house, techno, rave blend
+uniform float u_beatSwing;
 
 uniform vec3 u_bg;
 uniform vec3 u_ink;
@@ -78,28 +78,13 @@ vec3 samplePalette5(float t) {
   return mix(u_stops[3], u_stops[4], x - 3.0);
 }
 
-vec3 sampleVivid5(float t) {
-  float x = clamp(t, 0.0, 1.0) * 4.0;
-  vec3 c0 = vec3(0.165, 0.208, 1.0);
-  vec3 c1 = vec3(0.0, 0.898, 1.0);
-  vec3 c2 = vec3(1.0, 0.353, 0.212);
-  vec3 c3 = vec3(1.0, 0.784, 0.239);
-  vec3 c4 = vec3(0.851, 0.118, 0.522);
-  if (x < 1.0) return mix(c0, c1, x);
-  if (x < 2.0) return mix(c1, c2, x - 1.0);
-  if (x < 3.0) return mix(c2, c3, x - 2.0);
-  return mix(c3, c4, x - 3.0);
-}
-
 vec3 sampleHorizonColor(float t) {
-  float w = pingPong01(t);
-  vec3 palCol = samplePalette5(w);
-  vec3 vividCol = sampleVivid5(w);
-  float monoToVivid = u_isMonoPalette * smoothstep(0.25, 1.1, u_colorRichness);
-  return mix(palCol, vividCol, monoToVivid);
+  return samplePalette5(pingPong01(t));
 }
 
-float spireAmplitude(float idx) {
+float spireAmplitude(float spire) {
+  // Techno: spires rise as solid blocks of four
+  float idx = mix(spire, (floor(spire / 4.0) + 0.5) * 4.0 - 0.5, u_genre.y);
   float u = (idx + 0.5) / NUM_SPIRES;
   float sym = abs(u - 0.5) * 2.0;
 
@@ -127,11 +112,16 @@ float spireAmplitude(float idx) {
   float bandDrive = (
     centralCathedral * (u_kick * 0.72 + u_onset * 0.20 + u_sub * 0.12) +
     flankButtress * 1.10 * (u_mid * 0.55 + u_energy * 0.20) +
-    outerWing * 1.95 * (u_air * 0.68 + u_mid * 0.16 + u_buildMix * 0.22 + u_tension * 0.10)
+    outerWing * (1.95 + u_genre.z * 1.7) * (u_air * 0.68 + u_mid * 0.16 + u_buildMix * 0.22 + u_tension * 0.10)
   ) * u_reactivity;
 
   // Continuous living wave drift with strong organ-pipe differentiation
-  float waveDrift = sin(u_time * 1.45 + idx * 0.68) * 0.075 * (0.45 + 0.55 * organCadence);
+  float waveDrift = sin(u_time * 1.45 + idx * 0.68) * 0.075 * (0.45 + 0.55 * organCadence) * (1.0 - u_genre.y);
+  // House: a slow swell rolls across. Techno: blocks trade height on the beat. Rave: the edges shake.
+  float edgeEase = 1.0 - 0.75 * sym; // short outer spires move less, so they never flatten
+  waveDrift += u_genre.x * 0.13 * edgeEase * sin(u_time * 1.1 - idx * 0.24);
+  waveDrift += u_genre.y * 0.10 * edgeEase * u_beatSwing * (mod(floor(spire / 4.0), 2.0) * 2.0 - 1.0);
+  waveDrift += u_genre.z * 0.11 * sin(u_time * 3.1 + spire * 1.9) * (0.3 + 0.7 * sym);
   float idleBreath = 1.0 + sin(u_time * 0.6 + idx * 0.35) * (0.03 + u_calmIdle * 0.05);
   float structScale = 1.0 - u_breakMix * 0.26 + u_buildMix * 0.10 + u_dropMix * 0.20;
   float crownLive = centerCrown * (0.35 + u_kick * 0.42 * u_reactivity + u_bass * u_bassPunch * 0.38);
@@ -205,36 +195,22 @@ void main() {
       if (sMask > 0.001) {
         // Rich base-to-tip chromatic flow across u, tH, time, and bass
         float basePhase = u * 1.15 + flowPhase;
-        vec3 baseCol = sampleHorizonColor(basePhase) * mix(0.68, 0.86, u_isLight);
+        vec3 baseCol = sampleHorizonColor(basePhase);
         vec3 midCol = sampleHorizonColor(basePhase + 0.20 + tH * 0.34);
         vec3 tipCol = sampleHorizonColor(basePhase + 0.44 + tH * 0.56);
 
         vec3 baseToMid = mix(baseCol, midCol, smoothstep(0.0, 0.52, tH));
         vec3 fillCol = mix(baseToMid, tipCol, smoothstep(0.45, 1.0, tH));
 
-        // Luminous contrasting tip lift with bass & energy
-        float tipLift = smoothstep(0.50, 1.0, tH) * (0.12 + u_bass * u_bassPunch * 0.24 + u_energy * 0.14);
-        vec3 tipBright = mix(tipCol + vec3(0.18), vec3(1.0), 0.42);
-        fillCol = mix(fillCol, tipBright, clamp(tipLift * mix(1.0, 0.38, u_isLight), 0.0, 0.72));
-
-        // Luma-preserving saturation boost driven by u_colorRichness
-        float luma = dot(fillCol, vec3(0.2126, 0.7152, 0.0722));
-        fillCol = clamp(mix(vec3(luma), fillCol, 0.35 + u_colorRichness * 0.85), 0.0, 1.0);
-
-        // Subtle base tonal depth
-        float baseGlow = (1.0 - tH) * (0.10 + u_kick * 0.05 + u_onset * 0.04 + u_lumBoost * 0.10);
-        fillCol = mix(fillCol, mix(coreTint, fillCol, 0.55), baseGlow * (1.0 - u_isLight * 0.65));
-
         // Luminous thin axial core needle along center of tall spires (dark mode only)
         float coreHalfW = max(px * 0.55, tipHalfW * 0.36);
         float coreX = 1.0 - smoothstep(coreHalfW * 0.32, coreHalfW * 1.48, abs(uv.x - cx));
         float tallWeight = smoothstep(0.18, 0.56, amp);
         float coreAlpha = coreX * tallWeight * (0.36 + 0.42 * (1.0 - tH * 0.52)) * mix(0.95, 0.0, u_isLight) * u_coreGlow * (1.0 - u_micSilence * 0.85);
-        fillCol = mix(fillCol, coreTint, clamp(coreAlpha, 0.0, 1.0));
+        fillCol = mix(fillCol, coreTint, clamp(coreAlpha * 0.5, 0.0, 1.0));
 
         // Governed internal luminance lift via u_lumBoost without harsh strobing
-        float lumLift = 0.90 + u_energy * 0.10 + u_lumBoost * 0.24;
-        fillCol = clamp(mix(fillCol * lumLift, fillCol, u_isLight * 0.75), 0.0, 1.0);
+        fillCol *= mix(0.94 + u_lumBoost * 0.06, 1.0, u_isLight);
 
         spireAccum = mix(spireAccum, fillCol, sMask);
       }
@@ -415,14 +391,14 @@ export function Study03Horizon({
     const uReactivity = gl.getUniformLocation(program, 'u_reactivity');
     const uBassPunch = gl.getUniformLocation(program, 'u_bassPunch');
     const uSpireHeight = gl.getUniformLocation(program, 'u_spireHeight');
-    const uColorRichness = gl.getUniformLocation(program, 'u_colorRichness');
     const uColorFlow = gl.getUniformLocation(program, 'u_colorFlow');
     const uCoreGlow = gl.getUniformLocation(program, 'u_coreGlow');
-    const uIsMonoPalette = gl.getUniformLocation(program, 'u_isMonoPalette');
     const uBreakMix = gl.getUniformLocation(program, 'u_breakMix');
     const uBuildMix = gl.getUniformLocation(program, 'u_buildMix');
     const uDropMix = gl.getUniformLocation(program, 'u_dropMix');
     const uTension = gl.getUniformLocation(program, 'u_tension');
+    const uGenre = gl.getUniformLocation(program, 'u_genre');
+    const uBeatSwing = gl.getUniformLocation(program, 'u_beatSwing');
     const uLumBoost = gl.getUniformLocation(program, 'u_lumBoost');
     const uCalmIdle = gl.getUniformLocation(program, 'u_calmIdle');
     const uBg = gl.getUniformLocation(program, 'u_bg');
@@ -471,24 +447,7 @@ export function Study03Horizon({
       const bg = hexToRgb01(tokens.bg);
       const ink = hexToRgb01(tokens.ink);
 
-      // 5-stop bi-polar symmetry: polarStop on thermal, symmetric [0,1,2,1,0] on mono/other palettes
-      // (avoids pale background-tinted stop[3] washing out the right wing in light mode)
-      const fiveStops = tokens.polarStop
-        ? [
-            tokens.stops[0],
-            tokens.stops[1],
-            tokens.stops[2],
-            tokens.stops[3],
-            tokens.polarStop,
-          ]
-        : [
-            tokens.stops[0],
-            tokens.stops[1],
-            tokens.stops[2],
-            tokens.stops[1],
-            tokens.stops[0],
-          ];
-
+      const fiveStops = getVisualStops(pId, m);
       for (let i = 0; i < 5; i++) {
         const rgb = hexToRgb01(fiveStops[i]);
         stopBuffer[i * 3] = rgb[0];
@@ -500,9 +459,6 @@ export function Study03Horizon({
       if (uInk) gl.uniform3f(uInk, ink[0], ink[1], ink[2]);
       if (uStops) gl.uniform3fv(uStops, stopBuffer);
       if (uIsLight) gl.uniform1f(uIsLight, m === 'light' ? 1.0 : 0.0);
-      if (uIsMonoPalette) {
-        gl.uniform1f(uIsMonoPalette, pId === 'mono-raw' || pId === 'mono-mineral' ? 1.0 : 0.0);
-      }
     };
 
     const renderFrame = (frame: Readonly<MotionFrame>) => {
@@ -568,13 +524,14 @@ export function Study03Horizon({
       if (uReactivity) gl.uniform1f(uReactivity, t.reactivity);
       if (uBassPunch) gl.uniform1f(uBassPunch, t.bassPunch);
       if (uSpireHeight) gl.uniform1f(uSpireHeight, t.spireHeight);
-      if (uColorRichness) gl.uniform1f(uColorRichness, t.colorRichness);
       if (uColorFlow) gl.uniform1f(uColorFlow, t.colorFlow);
       if (uCoreGlow) gl.uniform1f(uCoreGlow, t.coreGlow);
       if (uBreakMix) gl.uniform1f(uBreakMix, frame.breakdownMix);
       if (uBuildMix) gl.uniform1f(uBuildMix, frame.buildMix);
       if (uDropMix) gl.uniform1f(uDropMix, frame.dropMix);
       if (uTension) gl.uniform1f(uTension, frame.sceneTension);
+      if (uGenre) gl.uniform3f(uGenre, frame.houseMix, frame.technoMix, frame.raveMix);
+      if (uBeatSwing) gl.uniform1f(uBeatSwing, frame.beatSwing);
       if (uLumBoost) gl.uniform1f(uLumBoost, frame.luminanceBoost);
       if (uCalmIdle) gl.uniform1f(uCalmIdle, frame.calmIdle);
 

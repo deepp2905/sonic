@@ -590,6 +590,20 @@
   grid-template-columns: repeat(3, 1fr);
 }
 
+.tweak-bool.is-genre {
+  grid-template-columns: repeat(4, auto);
+}
+
+.tweak-bool.is-genre .tweak-bool-btn {
+  padding: 0 6px;
+}
+
+/* The genre AUTO is using right now */
+.tweak-bool-btn.is-heard {
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--control-active-bg);
+}
+
 .tweak-bool.compact {
   display: inline-grid;
   grid-template-columns: auto auto;
@@ -690,45 +704,6 @@
   color: var(--ink-muted);
 }
 
-/* Palette Swatches */
-.palette-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
-}
-
-.palette-swatch {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 7px;
-  border: none;
-  border-radius: 9px;
-  text-align: left;
-  background-color: var(--control-pill);
-}
-
-.palette-swatch.is-active {
-  background-color: var(--control-active-bg);
-}
-
-.palette-chip {
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  border: none;
-  flex-shrink: 0;
-}
-
-.palette-name {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* ==========================================================================
    INLINE 1-LINE STATUS / ERROR TOAST
    ========================================================================== */
@@ -791,8 +766,7 @@
     background-color: var(--surface-hover);
   }
 
-  .action-pill:hover,
-  .palette-swatch:hover {
+  .action-pill:hover {
     background-color: var(--surface-hover);
     color: var(--ink);
   }

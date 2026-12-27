@@ -22,7 +22,6 @@ export interface HorizonTweaks {
   reactivity: number;
   bassPunch: number;
   spireHeight: number;
-  colorRichness: number;
   colorFlow: number;
   coreGlow: number;
 }
@@ -31,9 +30,9 @@ export interface SculptureTweaks {
   reactivity: number;
   bassPunch: number;
   curlStrength: number;
+  particleCount: number;
   particleSize: number;
   spinSpeed: number;
-  colorRichness: number;
 }
 
 export interface CorridorTweaks {
@@ -115,27 +114,26 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
     reactivity: 1.0,
     bassPunch: 1.0,
     spireHeight: 1.0,
-    colorRichness: 1.25,
     colorFlow: 1.0,
     coreGlow: 0.85,
   },
   sculpture: {
     reactivity: 1.0,
     bassPunch: 1.0,
-    curlStrength: 1.0,
-    particleSize: 1.0,
+    curlStrength: 2.5,
+    particleCount: 60000,
+    particleSize: 0.6,
     spinSpeed: 1.0,
-    colorRichness: 1.3,
   },
   corridor: {
     speed: 1.0,
     bassPunch: 1.0,
-    curveIntensity: 1.2,
+    curveIntensity: 3.6,
     bankAmount: 1.0,
-    width: 10.6,
-    height: 6.2,
-    length: 4.0,
-    tileDensity: 1.0,
+    width: 10.0,
+    height: 12.0,
+    length: 8.0,
+    tileDensity: 0.2,
     tileOpacity: 1.0,
     wireOpacity: 0.28,
   },
@@ -149,11 +147,11 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
   cylinder: {
     speed: 1.0,
     bassPunch: 1.0,
-    curveIntensity: 2.6,
+    curveIntensity: 3.6,
     bankAmount: 1.0,
     radius: 5.0,
-    length: 4.0,
-    tileDensity: 1.0,
+    length: 8.0,
+    tileDensity: 0.2,
     tileOpacity: 1.0,
     wireOpacity: 0.28,
   },
@@ -183,7 +181,7 @@ const SHAPE_KEYS: ReadonlySet<string> = new Set([
   'curveIntensity', 'width', 'height', 'length', 'radius', 'cellGap', 'spireHeight', 'amplitude', 'twist',
 ]);
 const LOOK_KEYS: ReadonlySet<string> = new Set([
-  'glow', 'unlitOpacity', 'colorRichness', 'colorFlow', 'coreGlow', 'particleSize',
+  'glow', 'unlitOpacity', 'colorFlow', 'coreGlow', 'particleCount', 'particleSize',
   'tileDensity', 'tileOpacity', 'wireOpacity',
 ]);
 
@@ -239,7 +237,6 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
     { kind: 'slider', key: 'reactivity', label: 'Reactivity', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'bassPunch', label: 'Bass Punch', min: 0, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'spireHeight', label: 'Spire Height', min: 0.4, max: 1.5, step: 0.05, decimals: 2 },
-    { kind: 'slider', key: 'colorRichness', label: 'Color', min: 0, max: 2.0, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'colorFlow', label: 'Color Flow', min: 0, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'coreGlow', label: 'Core Glow', min: 0, max: 1.5, step: 0.05, decimals: 2 },
   ],
@@ -247,9 +244,9 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
     { kind: 'slider', key: 'reactivity', label: 'Reactivity', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'bassPunch', label: 'Bass Punch', min: 0, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'curlStrength', label: 'Curl Flow', min: 0.1, max: 2.5, step: 0.05, decimals: 2 },
+    { kind: 'slider', key: 'particleCount', label: 'Particle Count', min: 4000, max: 60000, step: 1000, decimals: 0 },
     { kind: 'slider', key: 'particleSize', label: 'Particle Size', min: 0.5, max: 2.2, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'spinSpeed', label: 'Spin Speed', min: 0, max: 2.5, step: 0.05, decimals: 2 },
-    { kind: 'slider', key: 'colorRichness', label: 'Color', min: 0, max: 2.0, step: 0.05, decimals: 2 },
   ],
   corridor: CUBE_TWEAK_SCHEMA,
   ribbon: [

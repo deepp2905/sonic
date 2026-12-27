@@ -2,6 +2,8 @@ import { TechnoSynth, clampBpm, type GenrePreset } from './TechnoSynth';
 import { SignalAnalyzer } from './SignalAnalyzer';
 import { BeatClock } from './BeatClock';
 import { SongStructure, type MusicalState } from './SongStructure';
+import { GenreDetector } from './GenreDetector';
+import { LiveLevels } from './LiveLevels';
 import { MotionLayer, type MotionFrame, type MotionLayerInput } from '../motion/MotionLayer';
 
 export type { GenrePreset, MusicalState, MotionFrame };
@@ -67,13 +69,13 @@ interface SystemDisplayMediaOptions extends DisplayMediaStreamOptions {
 }
 
 export interface AudioFrame {
-  /** 20–60 Hz slow weight & spatial pressure */
+  /** 20–85 Hz slow weight & spatial pressure */
   sub: number;
-  /** 60–120 Hz rhythmic kick energy */
+  /** 45–190 Hz rhythmic kick and bass energy (overlaps sub) */
   kick: number;
-  /** 250–2000 Hz chord stabs / acid resonance */
+  /** 190–2600 Hz chord stabs / acid resonance */
   mid: number;
-  /** 6–14 kHz hi-hat crispness & shimmer */
+  /** 2.6–15.5 kHz hi-hat crispness & shimmer */
   air: number;
   /** Discrete kick transient pulse (0..1) with refractory gate */
   onset: number;
@@ -117,7 +119,10 @@ export interface AudioEngineState {
   playing: boolean;
   /** In 'demo' mode: false = silent-safe deterministic pulse, true = live audible synth */
   demoAudible: boolean;
+  /** Genre feel in use: the user's pick, or what AUTO last heard */
   preset: GenrePreset;
+  /** True when the feel follows the music on live input */
+  autoGenre: boolean;
   tuning: AudioTuning;
   /** Live BeatClock estimated BPM */
   detectedBpm: number;
@@ -141,6 +146,9 @@ type StateListener = (state: Readonly<AudioEngineState>) => void;
 
 /** How long Gain looks back to find the level it swings around */
 const GAIN_AVERAGE_MS = 900;
+/** A new track must jump this much more than the drums already do, or every kick would count as one */
+const CUT_OVER_USUAL = 1.35;
+const USUAL_NOVELTY_MS = 8000;
 const SPECTRUM_BINS = 64;
 const WAVEFORM_SAMPLES = 128;
 
@@ -167,6 +175,8 @@ export class AudioEngine {
   private analyser: AnalyserNode | null = null;
   /** Dedicated 1024-sample window analyser for low-latency kick transient detection */
   private kickAnalyser: AnalyserNode | null = null;
+  /** Shorter window for the visible spectrum, so it moves with the sound instead of trailing it */
+  private spectrumAnalyser: AnalyserNode | null = null;
   private synth: TechnoSynth | null = null;
   private synthDest: GainNode | null = null;
 
@@ -178,12 +188,15 @@ export class AudioEngine {
   // Analyser scratch buffers (allocated once)
   private freqBins: Uint8Array<ArrayBuffer> | null = null;
   private timeBins: Uint8Array<ArrayBuffer> | null = null;
+  private spectrumBins: Uint8Array<ArrayBuffer> | null = null;
   private kickWindow: Float32Array<ArrayBuffer> | null = null;
 
   // Pure-TS DSP & Motion modules (zero DOM/Web Audio globals)
   private readonly signalAnalyzer = new SignalAnalyzer();
+  private readonly liveLevels = new LiveLevels();
   private readonly beatClock = new BeatClock(GENRE_PRESETS.house.tuning.bpm);
   private readonly songStructure = new SongStructure();
+  private readonly genreDetector = new GenreDetector();
   private readonly motionLayer = new MotionLayer();
   private readonly motionInput: MotionLayerInput;
 
@@ -192,6 +205,7 @@ export class AudioEngine {
   private playing = true;
   private demoAudible = false;
   private preset: GenrePreset = 'house';
+  private autoGenre = true;
   private readonly bandAverages = new Float32Array(4);
   private readonly spectrumAverages = new Float32Array(SPECTRUM_BINS);
   private error: string | null = null;
@@ -211,6 +225,8 @@ export class AudioEngine {
   private lastEmittedStructure: MusicalState = 'groove';
   private lastCutNotifyMs = -10000;
   private avgNovelty = 0.14;
+  /** Largest jump the current music makes by itself (its drums), fading over several seconds */
+  private usualNovelty = 0;
   private rafId: number | null = null;
 
   // Adaptive per-band AGC / noise-floor trackers
@@ -269,6 +285,9 @@ export class AudioEngine {
       rawKick: 0,
       rawMid: 0,
       rawAir: 0,
+      liveBass: 0,
+      liveMid: 0,
+      liveAir: 0,
       kickOnset: 0,
       snareOnset: 0,
       hatOnset: 0,
@@ -308,6 +327,7 @@ export class AudioEngine {
       playing: this.playing,
       demoAudible: this.demoAudible,
       preset: this.preset,
+      autoGenre: this.autoGenre,
       tuning: { ...this.tuning },
       detectedBpm: bc.bpm,
       beatConfidence: bc.confidence,
@@ -344,7 +364,8 @@ export class AudioEngine {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new AudioCtx();
+      // 20 ms buffers: smaller ones can fall behind real time and drop sound on some PCs
+      this.ctx = new AudioCtx({ latencyHint: 'playback' });
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 4096;
       this.analyser.smoothingTimeConstant = 0.14;
@@ -356,6 +377,13 @@ export class AudioEngine {
       this.kickAnalyser.fftSize = 1024;
       this.kickAnalyser.smoothingTimeConstant = 0.0;
 
+      this.spectrumAnalyser = this.ctx.createAnalyser();
+      this.spectrumAnalyser.fftSize = 2048;
+      this.spectrumAnalyser.smoothingTimeConstant = 0;
+      this.spectrumAnalyser.minDecibels = this.analyser.minDecibels;
+      this.spectrumAnalyser.maxDecibels = this.analyser.maxDecibels;
+
+      this.spectrumBins = new Uint8Array(new ArrayBuffer(this.spectrumAnalyser.frequencyBinCount));
       this.freqBins = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
       this.timeBins = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
       this.kickWindow = new Float32Array(new ArrayBuffer(this.kickAnalyser.fftSize * 4));
@@ -366,8 +394,19 @@ export class AudioEngine {
     return this.ctx;
   }
 
+  /**
+   * Live input plays nothing, so it runs on a silent output. Tied to the speakers, a slow sound
+   * driver would drop part of what the mic hears. Only the demo needs the real speakers.
+   */
+  private setSilentOutput(silent: boolean): void {
+    const ctx = this.ctx as (AudioContext & { setSinkId?: (id: string | { type: 'none' }) => Promise<void> }) | null;
+    // Not supported everywhere; the speakers then stay in use, which is silent for live input anyway
+    ctx?.setSinkId?.(silent ? { type: 'none' } : '').catch(() => {});
+  }
+
   private ensureSynth(): TechnoSynth {
     const ctx = this.ensureAudioContext();
+    this.setSilentOutput(false);
     if (!this.synth && this.analyser) {
       this.synthDest = ctx.createGain();
       this.synthDest.gain.value = 1.0;
@@ -375,6 +414,7 @@ export class AudioEngine {
       if (this.kickAnalyser) {
         this.synthDest.connect(this.kickAnalyser);
       }
+      if (this.spectrumAnalyser) this.synthDest.connect(this.spectrumAnalyser);
       this.synthDest.connect(ctx.destination);
       this.synth = new TechnoSynth(ctx, this.synthDest, this.tuning.bpm, this.preset);
     }
@@ -424,7 +464,9 @@ export class AudioEngine {
     this.signalAnalyzer.reset();
     this.beatClock.notifySourceSwitch();
     this.songStructure.notifySourceSwitch();
+    this.genreDetector.reset();
     this.motionLayer.notifySourceSwitch();
+    this.liveLevels.reset();
   }
 
   private stopActiveInputs(): void {
@@ -499,6 +541,7 @@ export class AudioEngine {
         });
 
         const ctx = this.ensureAudioContext();
+        this.setSilentOutput(true);
         this.captureStream = stream;
         this.captureSourceNode = ctx.createMediaStreamSource(stream);
         if (this.analyser) {
@@ -508,12 +551,14 @@ export class AudioEngine {
         if (this.kickAnalyser) {
           this.captureSourceNode.connect(this.kickAnalyser);
         }
+        if (this.spectrumAnalyser) this.captureSourceNode.connect(this.spectrumAnalyser);
 
         const handleEnded = () => {
           if (this.captureStream !== stream) return;
           this.stopCaptureStream();
           this.beatClock.notifySourceSwitch();
           this.songStructure.notifySourceSwitch();
+          this.genreDetector.reset();
           this.signalAnalyzer.reset();
           this.source = 'demo';
           this.playing = true;
@@ -569,6 +614,7 @@ export class AudioEngine {
         this.awaitingMic = false;
 
         const ctx = this.ensureAudioContext();
+        this.setSilentOutput(true);
         this.captureStream = stream;
         this.captureSourceNode = ctx.createMediaStreamSource(stream);
         this.micGainNode = ctx.createGain();
@@ -582,6 +628,7 @@ export class AudioEngine {
         if (this.kickAnalyser) {
           this.micGainNode.connect(this.kickAnalyser);
         }
+        if (this.spectrumAnalyser) this.micGainNode.connect(this.spectrumAnalyser);
 
         stream.getAudioTracks().forEach((track) => {
           track.onended = () => {
@@ -589,6 +636,7 @@ export class AudioEngine {
             this.stopCaptureStream();
             this.beatClock.notifySourceSwitch();
             this.songStructure.notifySourceSwitch();
+            this.genreDetector.reset();
             this.signalAnalyzer.reset();
             this.source = 'demo';
             this.playing = true;
@@ -660,6 +708,34 @@ export class AudioEngine {
   }
 
   public setGenrePreset(preset: GenrePreset): void {
+    this.autoGenre = false;
+    this.applyGenre(preset);
+  }
+
+  /** Let live input pick the genre feel. The demo keeps the genre it is playing. */
+  public enableAutoGenre(): void {
+    if (this.autoGenre) return;
+    this.autoGenre = true;
+    this.genreDetector.reset();
+    this.emitState();
+  }
+
+  /** Move to the genre AUTO heard, keeping any slider the user has changed */
+  private followGenre(preset: GenrePreset): void {
+    const from = GENRE_PRESETS[this.preset].tuning;
+    const to = GENRE_PRESETS[preset].tuning;
+    const t = this.tuning;
+    this.preset = preset;
+    t.sensitivity = clamp((t.sensitivity / from.sensitivity) * to.sensitivity, 0.4, 2.5);
+    if (t.attackMs === from.attackMs) t.attackMs = to.attackMs;
+    if (t.releaseMs === from.releaseMs) t.releaseMs = to.releaseMs;
+    if (t.bpm === from.bpm) t.bpm = to.bpm;
+    this.synth?.setPreset(preset);
+    this.synth?.setBpm(t.bpm);
+    this.emitState();
+  }
+
+  private applyGenre(preset: GenrePreset): void {
     const config = GENRE_PRESETS[preset];
     this.preset = preset;
     // Preserve hardware/output latency offset when switching genre feel
@@ -705,7 +781,7 @@ export class AudioEngine {
   public resetTuning(): void {
     this.tuning.latencyOffsetMs = 0;
     this.beatClock.setLatencyOffsetMs(0);
-    this.setGenrePreset(this.preset);
+    this.applyGenre(this.preset);
   }
 
   public tapTempo(): number {
@@ -790,6 +866,10 @@ export class AudioEngine {
     mi.rawMid = this.frame.mid;
     mi.rawAir = this.frame.air;
     mi.hitGain = Math.min(1, this.tuning.sensitivity / GENRE_PRESETS[this.preset].tuning.sensitivity);
+    mi.genre = this.preset;
+    mi.liveBass = this.liveLevels.bass;
+    mi.liveMid = this.liveLevels.mid;
+    mi.liveAir = this.liveLevels.air;
     mi.kickOnset = bc.kickOnset;
     mi.snareOnset = bc.snareOnset;
     mi.hatOnset = bc.hatOnset;
@@ -826,6 +906,7 @@ export class AudioEngine {
 
     if (!this.playing) {
       const decay = 1 - Math.exp(-dtMs / 180);
+      this.liveLevels.steer(dtMs, 0, 0, 0);
       this.frame.sub *= 1 - decay;
       this.frame.kick *= 1 - decay;
       this.frame.mid *= 1 - decay;
@@ -926,6 +1007,7 @@ export class AudioEngine {
       scaledKick = clamp(rawKick * sensitivity, 0, 1);
       scaledMid = clamp(rawMid * sensitivity, 0, 1);
       scaledAir = clamp(rawAir * sensitivity, 0, 1);
+      this.liveLevels.steer(dtMs, Math.max(rawKick, rawSub * 0.4), rawMid, rawAir);
 
       const spec = this.frame.spectrum;
       for (let i = 0; i < SPECTRUM_BINS; i++) {
@@ -1001,9 +1083,10 @@ export class AudioEngine {
       this.analyser.getByteFrequencyData(this.freqBins);
       this.analyser.getByteTimeDomainData(this.timeBins);
       this.kickAnalyser.getFloatTimeDomainData(this.kickWindow);
+      const levelBins = this.spectrumBins ?? this.freqBins;
+      this.spectrumAnalyser?.getByteFrequencyData(levelBins);
 
       const nyquist = this.ctx.sampleRate / 2;
-      const hzPerBin = nyquist / this.freqBins.length;
       const isMic = this.source === 'mic';
       if (isMic) this.updateMicGain(dtMs);
 
@@ -1020,9 +1103,10 @@ export class AudioEngine {
       this.avgNovelty += (feats.spectralNovelty - this.avgNovelty) * novAlpha;
       const isHardTrackCut =
         now - this.lastCutNotifyMs > 2800 &&
-        feats.spectralNovelty > Math.max(1.05, this.avgNovelty * 3.2) &&
+        feats.spectralNovelty > Math.max(1.05, this.avgNovelty * 3.2, this.usualNovelty * CUT_OVER_USUAL) &&
         feats.centroidJump > 0.14 &&
         !this.songStructure.isExpectingDrop();
+      this.usualNovelty = Math.max(feats.spectralNovelty, this.usualNovelty * Math.exp(-dtMs / USUAL_NOVELTY_MS));
       if (isHardTrackCut) {
         this.lastCutNotifyMs = now;
         this.beatClock.notifyTrackCut();
@@ -1048,6 +1132,11 @@ export class AudioEngine {
       this.frame.tension = ss.tension;
       this.frame.dropTrigger = ss.dropTrigger;
 
+      if (this.autoGenre && this.source !== 'demo') {
+        const heard = this.genreDetector.update(dtMs, feats, bc, ss, this.source, this.preset);
+        if (heard !== this.preset) this.followGenre(heard);
+      }
+
       rawSub = feats.rawSub;
       rawKick = feats.rawKick;
       rawMid = feats.rawMid;
@@ -1061,6 +1150,19 @@ export class AudioEngine {
       this.frame.ambiguousTempo = bc.ambiguousTempo;
 
       const micSilent = isMic && ss.isSilence;
+      if (micSilent) {
+        this.liveLevels.steer(dtMs, 0, 0, 0);
+      } else {
+        // Partly follows the sliders: a full 1:1 made techno snap and house drag
+        this.liveLevels.update(
+          dtMs,
+          this.kickWindow,
+          this.ctx.sampleRate,
+          this.source,
+          0.4 + (0.6 * attackMs) / 15,
+          0.5 + (0.5 * releaseMs) / 200
+        );
+      }
 
       if (micSilent) {
         scaledSub = 0;
@@ -1120,6 +1222,7 @@ export class AudioEngine {
 
       // Rolling spectrum peak tracker with perceptual pink-noise tilt
       const spec = this.frame.spectrum;
+      const hzPerLevelBin = nyquist / levelBins.length;
       const minLog = Math.log(24);
       const maxLog = Math.log(Math.min(16000, nyquist));
       let frameMaxBin = 0;
@@ -1128,7 +1231,7 @@ export class AudioEngine {
         const f0 = Math.exp(minLog + ((maxLog - minLog) * i) / SPECTRUM_BINS);
         const f1 = Math.exp(minLog + ((maxLog - minLog) * (i + 1)) / SPECTRUM_BINS);
         const tilt = (1.0 + u * 0.55) * (isMic && u < 0.30 ? 1.85 : 1.0);
-        const tiltedBin = readBandEnergy(this.freqBins, f0, f1, hzPerBin) * tilt;
+        const tiltedBin = readBandEnergy(levelBins, f0, f1, hzPerLevelBin) * tilt;
         if (tiltedBin > frameMaxBin) frameMaxBin = tiltedBin;
       }
 
@@ -1142,7 +1245,7 @@ export class AudioEngine {
         const f0 = Math.exp(minLog + ((maxLog - minLog) * i) / SPECTRUM_BINS);
         const f1 = Math.exp(minLog + ((maxLog - minLog) * (i + 1)) / SPECTRUM_BINS);
         const tilt = (1.0 + u * 0.55) * (isMic && u < 0.30 ? 1.85 : 1.0);
-        const tiltedBin = readBandEnergy(this.freqBins, f0, f1, hzPerBin) * tilt;
+        const tiltedBin = readBandEnergy(levelBins, f0, f1, hzPerLevelBin) * tilt;
         const normalizedBin =
           this.source === 'demo' ? tiltedBin : tiltedBin / this.peakSpec;
         const specDrive = this.source === 'demo' ? 1.0 : (isMic ? 1.45 : 1.2);

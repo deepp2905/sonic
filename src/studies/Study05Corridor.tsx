@@ -9,6 +9,7 @@ import {
 } from '../motion/SpringPrimitives';
 import {
   getPaletteTokens,
+  getVisualStops,
   type ColorMode,
   type PaletteId,
   type PaletteModeTokens,
@@ -72,19 +73,11 @@ const MAX_CELL_ENTRIES = 96;
 const MAX_CELL_RUNNERS = 10;
 const MAX_ALPHA_STEP_DELTA = 0.34;
 
-/**
- * Forward pace within one beat: surges on the beat, settles before the next.
- * Averages 1 across the beat, so a base speed of one bay per beat covers exactly one bay.
- */
-const SURGE_DECAY = 4;
-const SURGE_BASE = 0.3;
-function beatSurge(phase: number): number {
-  const burst = (SURGE_DECAY * Math.exp(-SURGE_DECAY * phase)) / (1 - Math.exp(-SURGE_DECAY));
-  return SURGE_BASE + (1 - SURGE_BASE) * burst;
-}
+/** How strongly travel speed follows the live bass; it averages out to the base speed. */
+const SURGE = 2.4;
 
 /** Share of tile brightness that comes and goes with the kick. */
-const TILE_KICK_SHARE = 0.55;
+const TILE_KICK_SHARE = 0.22;
 
 interface Study05Telemetry {
   shape: CorridorShape;
@@ -180,20 +173,23 @@ vec3 oklabToLinear(vec3 c) {
   );
 }
 
-vec3 samplePalette(float t, vec3 s0, vec3 s1, vec3 s2, vec3 s3) {
-  float x = clamp(t, 0.0, 1.0) * 3.0;
+vec3 samplePalette(float t, vec3 s0, vec3 s1, vec3 s2, vec3 s3, vec3 s4) {
+  float x = clamp(t, 0.0, 1.0) * 4.0;
   vec3 a = linearToOklab(srgbToLinear(s0));
   vec3 b = linearToOklab(srgbToLinear(s1));
   vec3 c = linearToOklab(srgbToLinear(s2));
   vec3 d = linearToOklab(srgbToLinear(s3));
+  vec3 e = linearToOklab(srgbToLinear(s4));
 
   vec3 lab;
   if (x < 1.0) {
     lab = mix(a, b, smoothstep(0.0, 1.0, x));
   } else if (x < 2.0) {
     lab = mix(b, c, smoothstep(0.0, 1.0, x - 1.0));
-  } else {
+  } else if (x < 3.0) {
     lab = mix(c, d, smoothstep(0.0, 1.0, x - 2.0));
+  } else {
+    lab = mix(d, e, smoothstep(0.0, 1.0, x - 3.0));
   }
   return clamp(linearToSrgb(oklabToLinear(lab)), 0.0, 1.0);
 }
@@ -232,6 +228,7 @@ uniform vec3 u_s0;
 uniform vec3 u_s1;
 uniform vec3 u_s2;
 uniform vec3 u_s3;
+uniform vec3 u_s4;
 uniform vec3 u_fogColor;
 uniform float u_fogDensity;
 uniform float u_isLight;
@@ -250,13 +247,13 @@ void main() {
   float edge = smoothstep(0.0, 0.008, vUv.x) * smoothstep(1.0, 0.992, vUv.x) * smoothstep(0.0, 0.008, vUv.y) * smoothstep(1.0, 0.992, vUv.y);
   float gradSum = vColorT + vUv.x * 0.36 + vUv.y * 0.24;
   float gradT = 1.0 - abs(mod(gradSum, 2.0) - 1.0);
-  vec3 col = samplePalette(gradT, u_s0, u_s1, u_s2, u_s3);
-  float sheen = 0.94 + 0.10 * sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159) + u_bass * 0.08;
+  vec3 col = samplePalette(gradT, u_s0, u_s1, u_s2, u_s3, u_s4);
+  float sheen = 0.96 + 0.04 * sin(vUv.x * 3.14159) * sin(vUv.y * 3.14159) + u_bass * 0.04;
   col = clamp(col * sheen, 0.0, 1.0);
   float nearFade = smoothstep(0.3, 2.6, vViewZ);
   float litMix = clamp(vAlpha * u_tileOpacity * u_kickLight * edge * nearFade, 0.0, 1.0);
   vec3 surfaceCol = mix(u_fogColor, col, litMix);
-  vec3 finalCol = applyExp2Fog(surfaceCol, u_fogColor, u_fogDensity, vViewZ);
+  vec3 finalCol = applyExp2Fog(surfaceCol, u_fogColor, u_fogDensity * 0.6, vViewZ); // clearer than the wires
   gl_FragColor = vec4(finalCol, 1.0);
 }
 `;
@@ -292,8 +289,7 @@ class CorridorCellField {
   private readonly entries: CellEntry[] = [];
   private readonly runners: CellRunner[] = [];
   private rngState = 0x9e3779b9;
-  private prevBeatPhase = -1;
-  private prevKickPulse = 0;
+  private prevHitPulse = 0;
   private prevBassPunch = 0;
   private timeSinceTrigger = 0.5;
   private silenceTimer = 0;
@@ -368,8 +364,7 @@ class CorridorCellField {
       this.gridColorT.fill(0);
     }
     this.rngState = 0x9e3779b9;
-    this.prevBeatPhase = -1;
-    this.prevKickPulse = 0;
+    this.prevHitPulse = 0;
     this.prevBassPunch = 0;
     this.timeSinceTrigger = 0.5;
     this.silenceTimer = 0;
@@ -539,8 +534,7 @@ class CorridorCellField {
       for (let i = 0; i < MAX_CELL_RUNNERS; i++) {
         this.runners[i].active = false;
       }
-      this.prevBeatPhase = frame.beatPhase;
-      this.prevKickPulse = frame.kickPulse;
+      this.prevHitPulse = frame.hitPulse;
       this.prevBassPunch = frame.bassPunch;
       return;
     }
@@ -583,15 +577,13 @@ class CorridorCellField {
     this.timeSinceTrigger += dtSec;
     this.silenceTimer += dtSec;
 
-    const beatWrap = this.prevBeatPhase > 0.72 && frame.beatPhase < 0.28;
-    const kickEdge = frame.kickPulse > 0.2 && this.prevKickPulse <= 0.2;
+    const kickEdge = frame.hitPulse > 0.2 && this.prevHitPulse <= 0.2;
     const bassEdge = frame.bassPunch > 0.45 && this.prevBassPunch <= 0.45;
-    // Follow heard kicks; fall back to the predicted beat only when there are none
-    const beatTriggered = (frame.kickPresence > 0.3 ? kickEdge : beatWrap) && this.timeSinceTrigger >= 0.30;
+    // Follow detected kicks; without any, follow the live bass rising
+    const beatTriggered = (frame.kickPresence > 0.3 ? kickEdge : bassEdge) && this.timeSinceTrigger >= 0.30;
     const bassBurstTriggered = bassEdge && bassMul > 0.05 && this.timeSinceTrigger >= 0.14;
 
-    this.prevBeatPhase = frame.beatPhase;
-    this.prevKickPulse = frame.kickPulse;
+    this.prevHitPulse = frame.hitPulse;
     this.prevBassPunch = frame.bassPunch;
 
     if (!isQuiet) {
@@ -603,6 +595,8 @@ class CorridorCellField {
         let count = 0;
         let alphaBase = 1.0;
         let holdSec = 0.95;
+        // Techno lights evenly spaced tiles on one ring; house and rave scatter them
+        const ring = frame.technoMix > 0.5 && beatTriggered;
 
         if (bassBurstTriggered && !beatTriggered) {
           const rawBassCount =
@@ -639,14 +633,24 @@ class CorridorCellField {
           holdSec = 0.95;
         }
 
-        const runnerCap = bassBurstTriggered ? 2 : 1;
+        count = Math.max(1, Math.round(count * (1 + frame.raveMix * 0.4)));
+        holdSec *= 1 + frame.houseMix * 0.25 - frame.technoMix * 0.25 - frame.raveMix * 0.15;
+        const fadeIn = 0.03 + frame.houseMix * 0.05;
+        const ringBay = baseBay + 2;
+        const ringStart = this.beatCounter % sectors;
+        const ringStep = shape === 'cube' ? 2 : 3;
+        if (ring) count = Math.floor(sectors / ringStep);
+
+        const runnerCap = ring ? count : bassBurstTriggered ? 2 : 1;
         let launched = 0;
 
         for (let c = 0; c < count; c++) {
           const bayOffset = 1 + Math.floor(this.rand() * 3); // near enough to see: baseBay + 1 .. + 3
-          const bay = baseBay + bayOffset;
-          const sector = Math.floor(this.rand() * sectors);
-          const colorT = (this.baseColorT + c * 0.11) % 1;
+          const bay = ring ? ringBay : baseBay + bayOffset;
+          const sector = ring
+            ? (ringStart + c * ringStep) % sectors
+            : Math.floor(this.rand() * sectors);
+          const colorT = (this.baseColorT + (ring ? 0 : c * 0.11)) % 1;
 
           const spawned = this.spawnCell(
             bay,
@@ -654,7 +658,7 @@ class CorridorCellField {
             alphaBase,
             colorT,
             holdSec,
-            0.03,
+            fadeIn,
             0.62,
             sectors
           );
@@ -743,12 +747,13 @@ interface CorridorRig {
   ) => void;
 }
 
-function createCellUniforms(tokens: PaletteModeTokens, isLight: boolean) {
+function createCellUniforms(tokens: PaletteModeTokens, stops: readonly string[], isLight: boolean) {
   return {
-    u_s0: { value: hexToSrgbVec3(tokens.stops[0], new THREE.Vector3()) },
-    u_s1: { value: hexToSrgbVec3(tokens.stops[1], new THREE.Vector3()) },
-    u_s2: { value: hexToSrgbVec3(tokens.stops[2], new THREE.Vector3()) },
-    u_s3: { value: hexToSrgbVec3(tokens.stops[3], new THREE.Vector3()) },
+    u_s0: { value: hexToSrgbVec3(stops[0], new THREE.Vector3()) },
+    u_s1: { value: hexToSrgbVec3(stops[1], new THREE.Vector3()) },
+    u_s2: { value: hexToSrgbVec3(stops[2], new THREE.Vector3()) },
+    u_s3: { value: hexToSrgbVec3(stops[3], new THREE.Vector3()) },
+    u_s4: { value: hexToSrgbVec3(stops[4], new THREE.Vector3()) },
     u_fogColor: { value: hexToSrgbVec3(tokens.bg, new THREE.Vector3()) },
     u_fogDensity: { value: FOG_DENSITY },
     u_isLight: { value: isLight ? 1 : 0 },
@@ -814,6 +819,7 @@ function buildBatchedCellsGeometry(
 function createCorridorRig(
   shape: CorridorShape,
   tokens: PaletteModeTokens,
+  stops: readonly string[],
   isLight: boolean,
   wireOpacity: number
 ): CorridorRig {
@@ -844,7 +850,7 @@ function createCorridorRig(
     new THREE.ShaderMaterial({
       vertexShader: CELL_VERT,
       fragmentShader: CELL_FRAG,
-      uniforms: createCellUniforms(tokens, isLight),
+      uniforms: createCellUniforms(tokens, stops, isLight),
       transparent: false,
       depthWrite: true,
       depthTest: true,
@@ -1287,6 +1293,7 @@ function disposeRig(rig: CorridorRig, scene: THREE.Scene): void {
 function applyPaletteToRig(
   rig: CorridorRig,
   tokens: PaletteModeTokens,
+  stops: readonly string[],
   isLight: boolean,
   wireOpacity: number
 ): void {
@@ -1294,10 +1301,11 @@ function applyPaletteToRig(
   rig.primaryLineMat.opacity = wireOpacity;
 
   const u = rig.cellMat.uniforms;
-  hexToSrgbVec3(tokens.stops[0], u.u_s0.value as THREE.Vector3);
-  hexToSrgbVec3(tokens.stops[1], u.u_s1.value as THREE.Vector3);
-  hexToSrgbVec3(tokens.stops[2], u.u_s2.value as THREE.Vector3);
-  hexToSrgbVec3(tokens.stops[3], u.u_s3.value as THREE.Vector3);
+  hexToSrgbVec3(stops[0], u.u_s0.value as THREE.Vector3);
+  hexToSrgbVec3(stops[1], u.u_s1.value as THREE.Vector3);
+  hexToSrgbVec3(stops[2], u.u_s2.value as THREE.Vector3);
+  hexToSrgbVec3(stops[3], u.u_s3.value as THREE.Vector3);
+  hexToSrgbVec3(stops[4], u.u_s4.value as THREE.Vector3);
   hexToSrgbVec3(tokens.bg, u.u_fogColor.value as THREE.Vector3);
   u.u_isLight.value = isLight ? 1 : 0;
 }
@@ -1374,7 +1382,7 @@ export function Study05Corridor({
 
     // Build initial rig (synced cleanly by shape effect as well)
     const initialWireOpacity = finiteClamp(tweaksRef.current.wireOpacity, 0.05, 0.9, 0.28);
-    const initialRig = createCorridorRig(corridorShape, tokens, isLight, initialWireOpacity);
+    const initialRig = createCorridorRig(corridorShape, tokens, getVisualStops(paletteRef.current, modeRef.current), isLight, initialWireOpacity);
     scene.add(initialRig.group);
     rigRef.current = initialRig;
 
@@ -1477,8 +1485,9 @@ export function Study05Corridor({
         if (isSilent) {
           targetSpeed = 2.35;
         } else {
-          // One bay per beat, surging on the beat while there is a kick to follow
-          const surge = 1 + (beatSurge(frame.beatPhase) - 1) * frame.kickPresence * Math.min(1, bassMul);
+          // About one bay per beat, surging whenever the live bass rises
+          const surgeDepth = 1 - frame.houseMix * 0.45;
+          const surge = Math.max(0.35, 1 + frame.push * SURGE * Math.min(1, bassMul) * surgeDepth);
           const grooveSpeed = BAY_SPACING * (frame.bpm / 60) * surge;
           targetSpeed = 2.35 * frame.calmIdle + grooveSpeed * (1 - frame.calmIdle);
           targetSpeed = targetSpeed * (1 - frame.breakdownMix) + 3.0 * frame.breakdownMix;
@@ -1489,7 +1498,7 @@ export function Study05Corridor({
         if (targetSpeed < 1.5 * speedMul) targetSpeed = 1.5 * speedMul;
         targetSpeed *= micActive;
         // Respond fast enough to feel each surge while kicks are present, glide otherwise
-        const response = 2.2 + 26 * frame.kickPresence * (1 - frame.calmIdle);
+        const response = 2.2 + 22 * (1 - frame.calmIdle);
         scrollMomentum.step(targetSpeed, dtSec, response);
 
         // 2. Curvature scale (straightens completely to 0 in mic silence)
@@ -1501,6 +1510,8 @@ export function Study05Corridor({
         targetCurv = targetCurv * (1 - frame.breakdownMix) + 0.68 * frame.breakdownMix;
         targetCurv += frame.buildMix * (0.24 + frame.sceneTension * 0.18);
         targetCurv += frame.dropMix * 0.28;
+        // House sweeps, techno drives nearly straight, rave winds tighter
+        targetCurv *= 1 + frame.houseMix * 0.15 - frame.technoMix * 0.5 + frame.raveMix * 0.25;
         targetCurv *= curveMul * micActive;
         curvScaleSpring.step(targetCurv, dtSec);
 
@@ -1669,7 +1680,13 @@ export function Study05Corridor({
     }
     const tokens = getPaletteTokens(paletteRef.current, modeRef.current);
     const wireOpacity = finiteClamp(tweaksRef.current.wireOpacity, 0.05, 0.9, 0.28);
-    const nextRig = createCorridorRig(corridorShape, tokens, modeRef.current === 'light', wireOpacity);
+    const nextRig = createCorridorRig(
+      corridorShape,
+      tokens,
+      getVisualStops(paletteRef.current, modeRef.current),
+      modeRef.current === 'light',
+      wireOpacity
+    );
     scene.add(nextRig.group);
     rigRef.current = nextRig;
   }, [corridorShape]);
@@ -1687,7 +1704,7 @@ export function Study05Corridor({
       scene.fog = new THREE.FogExp2(tokens.bg, FOG_DENSITY);
     }
     if (rig) {
-      applyPaletteToRig(rig, tokens, isLight, wireOpacity);
+      applyPaletteToRig(rig, tokens, getVisualStops(paletteId, mode), isLight, wireOpacity);
     }
   }, [paletteId, mode, corridorShape]);
 

@@ -251,8 +251,9 @@ export function LabShell({
   ]);
 
   const handleGenrePresetChange = useCallback(
-    (preset: GenrePreset) => {
-      engine.setGenrePreset(preset);
+    (preset: GenrePreset | 'auto') => {
+      if (preset === 'auto') engine.enableAutoGenre();
+      else engine.setGenrePreset(preset);
     },
     [engine]
   );
@@ -326,7 +327,6 @@ export function LabShell({
         onResetStudyTweaks={onResetStudyTweaks}
         mode={mode}
         paletteId={paletteId}
-        onPaletteChange={(nextId) => onPaletteChange(nextId, false)}
         onGenrePresetChange={handleGenrePresetChange}
         onTuningChange={handleTuningChange}
       />
@@ -465,7 +465,7 @@ export function LabShell({
               }}
               aria-expanded={popoverOpen}
               aria-controls="sonic-tuning-popover"
-              aria-label="Open visual feel, palette, and audio controls"
+              aria-label="Open visual feel and audio controls"
               title={`Controls · ${activePalette.label}`}
               tabIndex={isDockHidden ? -1 : 0}
             >
