@@ -477,14 +477,10 @@ function MatrixStage({
 
   const gapPx = clamp(cellGap, 2, 14);
 
-  return (
-    <div
-      className="s02-matrix"
-      role="img"
-      aria-label="Audio spectrum membrane matrix"
-      style={{ '--s02-gap': `${gapPx}px` } as React.CSSProperties}
-    >
-      {COL_INDICES.map((c) => (
+  // The cells are painted directly, so new colours never need to rebuild the grid
+  const grid = useMemo(
+    () =>
+      COL_INDICES.map((c) => (
         <div key={c} className="s02-col">
           <div className="s02-col-cells">
             {ROW_INDICES.map((r) => (
@@ -499,7 +495,18 @@ function MatrixStage({
             ))}
           </div>
         </div>
-      ))}
+      )),
+    [cellClass]
+  );
+
+  return (
+    <div
+      className="s02-matrix"
+      role="img"
+      aria-label="Audio spectrum membrane matrix"
+      style={{ '--s02-gap': `${gapPx}px` } as React.CSSProperties}
+    >
+      {grid}
     </div>
   );
 }
