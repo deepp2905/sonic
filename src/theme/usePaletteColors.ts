@@ -8,7 +8,7 @@ import {
 } from './palettes';
 
 /** Long enough that the eye follows the colours moving instead of noticing a switch */
-const FADE_MS = 2600;
+export const PALETTE_FADE_MS = 2000;
 /** Colour steps are far too small to see at this rate, and every step redraws the gradients */
 const STEP_MS = 30;
 
@@ -174,7 +174,7 @@ export function usePaletteColors(id: PaletteId, mode: ColorMode, fade: boolean):
     let steppedAt = startedAt;
     let raf = 0;
     const step = (now: number) => {
-      const t = (now - startedAt) / FADE_MS;
+      const t = (now - startedAt) / PALETTE_FADE_MS;
       if (t >= 1) {
         show(target, false);
         return;

@@ -97,7 +97,7 @@ export function App() {
   const paletteRef = useRef(paletteId);
   paletteRef.current = paletteId;
 
-  useAutoPalette(engine, autoPalette, paletteRef, setPaletteId);
+  useAutoPalette(autoPalette, paletteRef, setPaletteId);
 
   const handleReducedMotionToggle = useCallback(() => {
     setReducedMotionOverride((v) => !v);
