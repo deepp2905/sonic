@@ -139,6 +139,8 @@ export interface AudioEngineState {
   error: string | null;
   /** True while the browser is waiting for the user to allow the microphone */
   awaitingMic: boolean;
+  /** True once the mic has run for a few seconds without picking up any music */
+  micHearsNothing: boolean;
 }
 
 type MotionListener = (frame: Readonly<MotionFrame>) => void;
@@ -163,6 +165,11 @@ function describeMicError(err: unknown): string {
   }
   return 'Could not start the mic. Press MIC to try again.';
 }
+
+/** The mic gets this long to pick up music before the hint appears */
+const MIC_HINT_AFTER_MS = 3000;
+/** Sound needed before the mic counts as hearing music */
+const MIC_HEARD_MS = 1000;
 
 /** Mic auto-gain: raises quiet room music to a usable level without amplifying a silent room. */
 const MIC_BASE_GAIN = 2.4;
@@ -210,6 +217,11 @@ export class AudioEngine {
   private readonly spectrumAverages = new Float32Array(SPECTRUM_BINS);
   private error: string | null = null;
   private awaitingMic = false;
+  private micHearsNothing = false;
+  /** False from the moment the mic starts until it has clearly picked something up */
+  private micHasHeard = false;
+  private micListenMs = 0;
+  private micSoundMs = 0;
   /** Bumped on every source change so a late permission answer cannot override a newer choice */
   private sourceRequest = 0;
   private tuning: AudioTuning = { ...GENRE_PRESETS.house.tuning };
@@ -337,6 +349,7 @@ export class AudioEngine {
       structureConfidence: ss.confidence,
       error: this.error,
       awaitingMic: this.awaitingMic,
+      micHearsNothing: this.micHearsNothing,
     };
   }
 
@@ -476,9 +489,35 @@ export class AudioEngine {
     this.stopCaptureStream();
   }
 
+  private resetMicListening(): void {
+    this.micHearsNothing = false;
+    this.micHasHeard = false;
+    this.micListenMs = 0;
+    this.micSoundMs = 0;
+  }
+
+  /**
+   * Flags a mic that has picked up nothing since it started, until it hears about a second of
+   * sound. A cough or a tap on the table is too short to count.
+   */
+  private trackMicListening(dtMs: number, isSilence: boolean): void {
+    if (this.source !== 'mic' || this.micHasHeard) return;
+    this.micListenMs += dtMs;
+    this.micSoundMs = Math.max(0, this.micSoundMs + (isSilence ? -dtMs : dtMs));
+    this.micHasHeard = this.micSoundMs >= MIC_HEARD_MS;
+    const hearsNothing =
+      !this.micHasHeard &&
+      (this.micHearsNothing || (this.micListenMs >= MIC_HINT_AFTER_MS && this.micSoundMs < 250));
+    if (hearsNothing !== this.micHearsNothing) {
+      this.micHearsNothing = hearsNothing;
+      this.emitState();
+    }
+  }
+
   public async setSource(nextSource: AudioSourceType): Promise<void> {
     const request = ++this.sourceRequest;
     this.awaitingMic = false;
+    this.resetMicListening();
     if (nextSource === this.source && nextSource === 'demo') {
       this.playing = true;
       this.emitState();
@@ -597,6 +636,8 @@ export class AudioEngine {
         return;
       }
 
+      // Safari only starts audio straight from the tap, so wake it before the permission prompt
+      this.ensureAudioContext();
       this.awaitingMic = true;
       this.emitState();
       try {
@@ -1127,6 +1168,7 @@ export class AudioEngine {
 
       // Pure-TS pre-AGC Song Structure classifier (breakdown / build / drop / groove)
       const ss = this.songStructure.update(dtMs, feats, bc, false, this.source);
+      this.trackMicListening(dtMs, ss.isSilence);
       this.frame.musicalState = ss.state;
       this.frame.structureConfidence = ss.confidence;
       this.frame.tension = ss.tension;

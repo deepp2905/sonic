@@ -343,6 +343,15 @@ export function LabShell({
         </div>
       )}
 
+      {audioState.source === 'mic' && audioState.micHearsNothing && (
+        <div className="status-banner is-hint" role="status">
+          <span>
+            Can&rsquo;t hear any music. Play some on another device, close enough for this one to
+            pick it up.
+          </span>
+        </div>
+      )}
+
       {/* Right-Edge Glass Inspector Panel (sibling of dock-anchor) */}
       <TuningPopover
         open={popoverOpen}

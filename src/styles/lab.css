@@ -779,6 +779,29 @@
   }
 }
 
+/* Stays until the mic picks something up, so it reads as a sentence and may wrap */
+.status-banner.is-hint {
+  width: max-content;
+  max-width: min(340px, calc(100vw - 28px));
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 12px;
+  line-height: 1.45;
+  letter-spacing: 0;
+  text-align: center;
+  text-wrap: balance;
+  white-space: normal;
+  pointer-events: none;
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+}
+
+@starting-style {
+  .status-banner.is-hint {
+    opacity: 0;
+    transform: translate3d(-50%, -8px, 0);
+  }
+}
+
 .banner-dismiss {
   font-size: 14px;
   line-height: 1;
