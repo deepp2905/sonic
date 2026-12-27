@@ -305,7 +305,7 @@ export function LabShell({
 
   return (
     <>
-      <h1 className="sr-only">SONIC, an audio visualizer for house, techno and rave</h1>
+      <h1 className="sr-only">Sonic: Audio Visualizer for Electronic Music</h1>
 
       {/* Top bar: study title and credit (fades completely on idle for pure projection) */}
       <header
