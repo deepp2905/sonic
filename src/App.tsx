@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AudioEngine, type AudioEngineState } from './audio/AudioEngine';
 import { LabShell } from './components/LabShell';
 import { StudyStage } from './studies/StudyStage';
@@ -56,7 +55,7 @@ export function App() {
   }, [engine]);
 
   // Apply data-mode and data-palette to document.documentElement
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyThemeToDocument(mode, paletteId);
   }, [mode, paletteId]);
 
@@ -97,19 +96,8 @@ export function App() {
 
   const paletteRef = useRef(paletteId);
   paletteRef.current = paletteId;
-  const reducedMotionRef = useRef(reducedMotion);
-  reducedMotionRef.current = reducedMotion;
 
-  // Auto changes nobody asked for at that moment, so they fade instead of cutting
-  const handleAutoPaletteChange = useCallback((nextId: PaletteId) => {
-    if (reducedMotionRef.current || document.hidden || !document.startViewTransition) {
-      setPaletteId(nextId);
-      return;
-    }
-    document.startViewTransition(() => flushSync(() => setPaletteId(nextId)));
-  }, []);
-
-  useAutoPalette(engine, autoPalette, paletteRef, handleAutoPaletteChange);
+  useAutoPalette(engine, autoPalette, paletteRef, setPaletteId);
 
   const handleReducedMotionToggle = useCallback(() => {
     setReducedMotionOverride((v) => !v);
@@ -144,6 +132,7 @@ export function App() {
         studyTweaks={studyTweaks}
         paletteId={paletteId}
         mode={mode}
+        fadePalette={autoPalette}
         reducedMotion={reducedMotion}
         instantSwitch={instantSwitch}
       />

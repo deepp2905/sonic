@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
-import { getVisualStops, type ColorMode, type PaletteId } from '../theme/palettes';
+import type { StageColors } from '../theme/usePaletteColors';
 import type { MembraneVariant } from './studies';
 import { DEFAULT_STUDY_TWEAKS, type MembraneTweaks } from './studyTweaks';
 import './Study02Membrane.css';
 
 export interface Study02MembraneProps {
   engine: AudioEngine;
-  paletteId: PaletteId;
-  mode: ColorMode;
+  colors: StageColors;
   reducedMotion: boolean;
   variant: MembraneVariant;
   tweaks?: MembraneTweaks;
@@ -511,15 +510,13 @@ function MatrixStage({
 
 export function Study02Membrane({
   engine,
-  paletteId,
-  mode,
+  colors,
   reducedMotion,
   variant,
   tweaks = DEFAULT_STUDY_TWEAKS.membrane,
 }: Study02MembraneProps) {
   const tweaksRef = useRef<MembraneTweaks>(tweaks);
   tweaksRef.current = tweaks;
-  const stops = useMemo(() => getVisualStops(paletteId, mode), [paletteId, mode]);
 
   return (
     <div className="s02-root" data-variant={variant} data-reduced-motion={reducedMotion}>
@@ -531,7 +528,7 @@ export function Study02Membrane({
           tweaksRef={tweaksRef}
           cellGap={tweaks.cellGap}
           unlitOpacity={tweaks.unlitOpacity}
-          stops={stops}
+          stops={colors.stops}
         />
       </div>
     </div>

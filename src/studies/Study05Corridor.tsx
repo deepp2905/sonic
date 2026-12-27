@@ -7,13 +7,7 @@ import {
   MomentumScalar,
   finiteClamp,
 } from '../motion/SpringPrimitives';
-import {
-  getPaletteTokens,
-  getVisualStops,
-  type ColorMode,
-  type PaletteId,
-  type PaletteModeTokens,
-} from '../theme/palettes';
+import type { StageColors } from '../theme/usePaletteColors';
 import {
   CorridorPath,
   PhraseBendScheduler,
@@ -32,8 +26,7 @@ type AnyCorridorTweaks = CubeTweaks | CylinderTweaks;
 
 export interface Study05CorridorProps {
   engine: AudioEngine;
-  paletteId: PaletteId;
-  mode: ColorMode;
+  colors: StageColors;
   reducedMotion: boolean;
   corridorShape: CorridorShape;
   tweaks?: AnyCorridorTweaks;
@@ -748,16 +741,16 @@ interface CorridorRig {
   ) => void;
 }
 
-function createCellUniforms(tokens: PaletteModeTokens, stops: readonly string[], isLight: boolean) {
+function createCellUniforms({ bg, stops, mode }: StageColors) {
   return {
     u_s0: { value: hexToSrgbVec3(stops[0], new THREE.Vector3()) },
     u_s1: { value: hexToSrgbVec3(stops[1], new THREE.Vector3()) },
     u_s2: { value: hexToSrgbVec3(stops[2], new THREE.Vector3()) },
     u_s3: { value: hexToSrgbVec3(stops[3], new THREE.Vector3()) },
     u_s4: { value: hexToSrgbVec3(stops[4], new THREE.Vector3()) },
-    u_fogColor: { value: hexToSrgbVec3(tokens.bg, new THREE.Vector3()) },
+    u_fogColor: { value: hexToSrgbVec3(bg, new THREE.Vector3()) },
     u_fogDensity: { value: FOG_DENSITY },
-    u_isLight: { value: isLight ? 1 : 0 },
+    u_isLight: { value: mode === 'light' ? 1 : 0 },
     u_tileOpacity: { value: 1.0 },
     u_bass: { value: 0.0 },
     u_kickLight: { value: 1.0 },
@@ -819,9 +812,7 @@ function buildBatchedCellsGeometry(
 
 function createCorridorRig(
   shape: CorridorShape,
-  tokens: PaletteModeTokens,
-  stops: readonly string[],
-  isLight: boolean,
+  colors: StageColors,
   wireOpacity: number
 ): CorridorRig {
   const group = new THREE.Group();
@@ -839,7 +830,7 @@ function createCorridorRig(
 
   const primaryLineMat = trackMat(
     new THREE.LineBasicMaterial({
-      color: new THREE.Color(tokens.ink),
+      color: new THREE.Color(colors.ink),
       transparent: true,
       opacity: wireOpacity,
       depthTest: true,
@@ -851,7 +842,7 @@ function createCorridorRig(
     new THREE.ShaderMaterial({
       vertexShader: CELL_VERT,
       fragmentShader: CELL_FRAG,
-      uniforms: createCellUniforms(tokens, stops, isLight),
+      uniforms: createCellUniforms(colors),
       transparent: false,
       depthWrite: true,
       depthTest: true,
@@ -1293,12 +1284,11 @@ function disposeRig(rig: CorridorRig, scene: THREE.Scene): void {
 
 function applyPaletteToRig(
   rig: CorridorRig,
-  tokens: PaletteModeTokens,
-  stops: readonly string[],
-  isLight: boolean,
+  colors: StageColors,
   wireOpacity: number
 ): void {
-  rig.primaryLineMat.color.set(tokens.ink);
+  const { bg, stops, mode } = colors;
+  rig.primaryLineMat.color.set(colors.ink);
   rig.primaryLineMat.opacity = wireOpacity;
 
   const u = rig.cellMat.uniforms;
@@ -1307,8 +1297,8 @@ function applyPaletteToRig(
   hexToSrgbVec3(stops[2], u.u_s2.value as THREE.Vector3);
   hexToSrgbVec3(stops[3], u.u_s3.value as THREE.Vector3);
   hexToSrgbVec3(stops[4], u.u_s4.value as THREE.Vector3);
-  hexToSrgbVec3(tokens.bg, u.u_fogColor.value as THREE.Vector3);
-  u.u_isLight.value = isLight ? 1 : 0;
+  hexToSrgbVec3(bg, u.u_fogColor.value as THREE.Vector3);
+  u.u_isLight.value = mode === 'light' ? 1 : 0;
 }
 
 /* ==========================================================================
@@ -1316,8 +1306,7 @@ function applyPaletteToRig(
    ========================================================================== */
 export function Study05Corridor({
   engine,
-  paletteId,
-  mode,
+  colors,
   reducedMotion,
   corridorShape,
   tweaks,
@@ -1332,25 +1321,20 @@ export function Study05Corridor({
       ? DEFAULT_STUDY_TWEAKS.cylinder
       : DEFAULT_STUDY_TWEAKS.corridor);
 
-  const paletteRef = useRef<PaletteId>(paletteId);
-  const modeRef = useRef<ColorMode>(mode);
+  const colorsRef = useRef(colors);
   const reducedMotionRef = useRef<boolean>(reducedMotion);
   const tweaksRef = useRef<AnyCorridorTweaks>(resolvedTweaks);
 
-  paletteRef.current = paletteId;
-  modeRef.current = mode;
+  colorsRef.current = colors;
   reducedMotionRef.current = reducedMotion;
   tweaksRef.current = resolvedTweaks;
-
-  const initialTokens = getPaletteTokens(paletteId, mode);
 
   // 1. Initialize WebGLRenderer, Scene, Camera, Living Path & Audio rAF Loop
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    const tokens = getPaletteTokens(paletteRef.current, modeRef.current);
-    const isLight = modeRef.current === 'light';
+    const initialColors = colorsRef.current;
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -1367,8 +1351,8 @@ export function Study05Corridor({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(tokens.bg);
-    scene.fog = new THREE.FogExp2(tokens.bg, FOG_DENSITY);
+    scene.background = new THREE.Color(initialColors.bg);
+    scene.fog = new THREE.FogExp2(initialColors.bg, FOG_DENSITY);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 220);
@@ -1384,7 +1368,7 @@ export function Study05Corridor({
 
     // Build initial rig (synced cleanly by shape effect as well)
     const initialWireOpacity = finiteClamp(tweaksRef.current.wireOpacity, 0.05, 0.9, 0.28);
-    const initialRig = createCorridorRig(corridorShape, tokens, getVisualStops(paletteRef.current, modeRef.current), isLight, initialWireOpacity);
+    const initialRig = createCorridorRig(corridorShape, initialColors, initialWireOpacity);
     scene.add(initialRig.group);
     rigRef.current = initialRig;
 
@@ -1680,13 +1664,10 @@ export function Study05Corridor({
     if (current) {
       disposeRig(current, scene);
     }
-    const tokens = getPaletteTokens(paletteRef.current, modeRef.current);
     const wireOpacity = finiteClamp(tweaksRef.current.wireOpacity, 0.05, 0.9, 0.28);
     const nextRig = createCorridorRig(
       corridorShape,
-      tokens,
-      getVisualStops(paletteRef.current, modeRef.current),
-      modeRef.current === 'light',
+      colorsRef.current,
       wireOpacity
     );
     scene.add(nextRig.group);
@@ -1697,18 +1678,16 @@ export function Study05Corridor({
   useEffect(() => {
     const scene = sceneRef.current;
     const rig = rigRef.current;
-    const tokens = getPaletteTokens(paletteId, mode);
-    const isLight = mode === 'light';
     const wireOpacity = finiteClamp(tweaksRef.current.wireOpacity, 0.05, 0.9, 0.28);
 
     if (scene) {
-      scene.background = new THREE.Color(tokens.bg);
-      scene.fog = new THREE.FogExp2(tokens.bg, FOG_DENSITY);
+      scene.background = new THREE.Color(colors.bg);
+      scene.fog = new THREE.FogExp2(colors.bg, FOG_DENSITY);
     }
     if (rig) {
-      applyPaletteToRig(rig, tokens, getVisualStops(paletteId, mode), isLight, wireOpacity);
+      applyPaletteToRig(rig, colors, wireOpacity);
     }
-  }, [paletteId, mode, corridorShape]);
+  }, [colors, corridorShape]);
 
   return (
     <div
@@ -1717,7 +1696,7 @@ export function Study05Corridor({
         width: '100%',
         height: '100%',
         overflow: 'hidden',
-        backgroundColor: initialTokens.bg,
+        backgroundColor: colors.bg,
       }}
     >
       {/* Full-bleed Three.js WebGL mount */}

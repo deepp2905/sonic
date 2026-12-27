@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
-import { getVisualStops, type ColorMode, type PaletteId } from '../theme/palettes';
+import type { StageColors } from '../theme/usePaletteColors';
 import { DEFAULT_STUDY_TWEAKS, type ShutterTweaks } from './studyTweaks';
 import './Study01Shutter.css';
 
 export interface Study01ShutterProps {
   engine: AudioEngine;
-  paletteId: PaletteId;
-  mode: ColorMode;
+  colors: StageColors;
   reducedMotion: boolean;
   tweaks?: ShutterTweaks;
 }
@@ -71,8 +70,7 @@ function safeNum(value: number, fallback = 0): number {
 
 export function Study01Shutter({
   engine,
-  paletteId,
-  mode,
+  colors,
   reducedMotion,
   tweaks = DEFAULT_STUDY_TWEAKS.shutter,
 }: Study01ShutterProps) {
@@ -97,10 +95,10 @@ export function Study01Shutter({
     prevScaleXRef.current = initScale;
   }
 
-  const isLight = mode === 'light';
+  const isLight = colors.mode === 'light';
 
   const visuals = useMemo(() => {
-    const [s0, s1, s2, s3, s4] = getVisualStops(paletteId, mode);
+    const [s0, s1, s2, s3, s4] = colors.stops;
     const bevelLight = isLight ? 'rgba(255, 255, 255, 0.32)' : 'rgba(255, 255, 255, 0.14)';
     const bevelDark = isLight ? 'rgba(0, 0, 0, 0.12)' : 'rgba(0, 0, 0, 0.24)';
     const fresnel = `linear-gradient(180deg, ${bevelLight} 0%, rgba(255, 255, 255, 0.03) 24%, rgba(0, 0, 0, 0) 48%, ${bevelDark} 100%)`;
@@ -119,7 +117,7 @@ export function Study01Shutter({
         : `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}`,
       haloBaseOpacity: DEFAULT_STUDY_TWEAKS.shutter.glow * (isLight ? 0.55 : 0.9) * 0.5,
     };
-  }, [paletteId, mode, isLight]);
+  }, [colors.stops, isLight]);
 
   useEffect(() => {
     const rootEl = rootRef.current;

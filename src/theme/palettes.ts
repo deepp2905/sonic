@@ -551,10 +551,4 @@ export function applyThemeToDocument(mode: ColorMode, paletteId: PaletteId): voi
   const root = document.documentElement;
   root.setAttribute('data-mode', mode);
   root.setAttribute('data-palette', paletteId);
-
-  const tokens = getPaletteTokens(paletteId, mode);
-  const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) {
-    metaTheme.setAttribute('content', tokens.bg);
-  }
 }

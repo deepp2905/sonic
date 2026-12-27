@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
-import { getPaletteTokens, getVisualStops, type ColorMode, type PaletteId } from '../theme/palettes';
+import type { StageColors } from '../theme/usePaletteColors';
 import { observeStageSize } from './stageSize';
 import { DEFAULT_STUDY_TWEAKS, type HorizonTweaks } from './studyTweaks';
 
 export interface Study03HorizonProps {
   engine: AudioEngine;
-  paletteId: PaletteId;
-  mode: ColorMode;
+  colors: StageColors;
   reducedMotion: boolean;
   tweaks?: HorizonTweaks;
 }
@@ -284,22 +283,19 @@ function compileShader(
 
 export function Study03Horizon({
   engine,
-  paletteId,
-  mode,
+  colors,
   reducedMotion,
   tweaks = DEFAULT_STUDY_TWEAKS.horizon,
 }: Study03HorizonProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   // Counts graphics resets; each one reruns the setup below, because a reset destroys every GL object
   const [contextEpoch, setContextEpoch] = useState(0);
-  const paletteRef = useRef<PaletteId>(paletteId);
-  const modeRef = useRef<ColorMode>(mode);
+  const colorsRef = useRef<StageColors>(colors);
   const reducedMotionRef = useRef<boolean>(reducedMotion);
   const tweaksRef = useRef<HorizonTweaks>(tweaks);
 
   // Keep latest props in refs so uniform updates never recreate WebGL context
-  paletteRef.current = paletteId;
-  modeRef.current = mode;
+  colorsRef.current = colors;
   reducedMotionRef.current = reducedMotion;
   tweaksRef.current = tweaks;
 
@@ -423,7 +419,7 @@ export function Study03Horizon({
 
     // Pre-allocated scratch buffers (zero GC per frame)
     const stopBuffer = new Float32Array(15);
-    let cachedPaletteKey = '';
+    let syncedColors: StageColors | null = null;
     let contextLost = false;
     let width = 1;
     let height = 1;
@@ -447,19 +443,15 @@ export function Study03Horizon({
     };
 
     const syncPaletteUniforms = () => {
-      const pId = paletteRef.current;
-      const m = modeRef.current;
-      const key = `${pId}:${m}`;
-      if (key === cachedPaletteKey) return;
-      cachedPaletteKey = key;
+      const next = colorsRef.current;
+      if (next === syncedColors) return;
+      syncedColors = next;
 
-      const tokens = getPaletteTokens(pId, m);
-      const bg = hexToRgb01(tokens.bg);
-      const ink = hexToRgb01(tokens.ink);
+      const bg = hexToRgb01(next.bg);
+      const ink = hexToRgb01(next.ink);
 
-      const fiveStops = getVisualStops(pId, m);
       for (let i = 0; i < 5; i++) {
-        const rgb = hexToRgb01(fiveStops[i]);
+        const rgb = hexToRgb01(next.stops[i]);
         stopBuffer[i * 3] = rgb[0];
         stopBuffer[i * 3 + 1] = rgb[1];
         stopBuffer[i * 3 + 2] = rgb[2];
@@ -468,7 +460,7 @@ export function Study03Horizon({
       if (uBg) gl.uniform3f(uBg, bg[0], bg[1], bg[2]);
       if (uInk) gl.uniform3f(uInk, ink[0], ink[1], ink[2]);
       if (uStops) gl.uniform3fv(uStops, stopBuffer);
-      if (uIsLight) gl.uniform1f(uIsLight, m === 'light' ? 1.0 : 0.0);
+      if (uIsLight) gl.uniform1f(uIsLight, next.mode === 'light' ? 1.0 : 0.0);
     };
 
     const renderFrame = (frame: Readonly<MotionFrame>) => {

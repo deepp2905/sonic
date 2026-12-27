@@ -1,15 +1,14 @@
 import { useEffect, useId, useMemo, useRef } from 'react';
 import { useMotionValue, useSpring } from 'motion/react';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
-import { getVisualStops, type ColorMode, type PaletteId } from '../theme/palettes';
+import type { StageColors } from '../theme/usePaletteColors';
 import { EasedHit } from '../motion/SpringPrimitives';
 import { DEFAULT_STUDY_TWEAKS, type RibbonTweaks } from './studyTweaks';
 import './Study06Ribbon.css';
 
 export interface Study06RibbonProps {
   engine: AudioEngine;
-  paletteId: PaletteId;
-  mode: ColorMode;
+  colors: StageColors;
   reducedMotion: boolean;
   tweaks?: RibbonTweaks;
 }
@@ -84,13 +83,12 @@ function sampleStopColor(stops: readonly string[], t: number): string {
 
 export function Study06Ribbon({
   engine,
-  paletteId,
-  mode,
+  colors,
   reducedMotion,
   tweaks = DEFAULT_STUDY_TWEAKS.ribbon,
 }: Study06RibbonProps) {
   const gradId = useId();
-  const stops = useMemo(() => getVisualStops(paletteId, mode), [paletteId, mode]);
+  const { stops } = colors;
 
   const strandColors = useMemo(
     () => STRAND_INDICES.map((s) => sampleStopColor(stops, s / (STRANDS - 1))),

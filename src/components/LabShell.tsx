@@ -21,7 +21,6 @@ import {
   buildPaletteGradient,
   getNextPaletteId,
   getPalette,
-  getPaletteTokens,
   getPalettesByFamily,
   type ColorMode,
   type PaletteId,
@@ -120,7 +119,6 @@ export function LabShell({
 
   const activeStudy = getStudyByIndex(studyIndex);
   const activePalette = getPalette(paletteId);
-  const activeTokens = getPaletteTokens(paletteId, mode);
   const dockPalettes = getPalettesByFamily('all');
   const liveBpm =
     audioState.source === 'demo' && !audioState.demoAudible
@@ -411,7 +409,7 @@ export function LabShell({
                   {active && (
                     <span
                       className="dock-study-dot"
-                      style={{ backgroundColor: activeTokens.accent }}
+                      style={{ backgroundColor: 'var(--accent)' }}
                       aria-hidden="true"
                     />
                   )}

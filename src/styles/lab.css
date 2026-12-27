@@ -310,16 +310,6 @@
   background: conic-gradient(#ff3b30, #ffb000, #c8ff00, #2fd6c3, #2f6bff, #b14bff, #ff3b30);
 }
 
-/* Auto palette change: a plain fade that never blocks the dock */
-::view-transition {
-  pointer-events: none;
-}
-
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 500ms;
-}
-
 .dock-tuning-btn {
   padding: 0 7px;
 }

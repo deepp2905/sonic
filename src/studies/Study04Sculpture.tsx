@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import type { AudioEngine, MotionFrame } from '../audio/AudioEngine';
 import {
@@ -7,20 +7,13 @@ import {
   FixedTimestepStepper,
   MomentumScalar,
 } from '../motion/SpringPrimitives';
-import {
-  getPaletteTokens,
-  getVisualStops,
-  type ColorMode,
-  type PaletteId,
-  type PaletteModeTokens,
-} from '../theme/palettes';
+import type { StageColors } from '../theme/usePaletteColors';
 import { fitVerticalFov, observeStageSize } from './stageSize';
 import { DEFAULT_STUDY_TWEAKS, type SculptureTweaks } from './studyTweaks';
 
 export interface Study04SculptureProps {
   engine: AudioEngine;
-  paletteId: PaletteId;
-  mode: ColorMode;
+  colors: StageColors;
   reducedMotion: boolean;
   tweaks?: SculptureTweaks;
 }
@@ -439,16 +432,14 @@ function writeSrgbUniform(uniform: { value: THREE.Color } | undefined, hex: stri
 
 function applyPaletteUniforms(
   materials: THREE.ShaderMaterial[],
-  tokens: PaletteModeTokens,
-  mode: ColorMode,
-  paletteId: PaletteId
+  colors: StageColors
 ): void {
-  const isLight = mode === 'light' ? 1.0 : 0.0;
-  const stops = getVisualStops(paletteId, mode);
+  const isLight = colors.mode === 'light' ? 1.0 : 0.0;
+  const { bg, stops } = colors;
 
   for (const mat of materials) {
     const u = mat.uniforms;
-    writeSrgbUniform(u.u_bg, tokens.bg);
+    writeSrgbUniform(u.u_bg, bg);
     writeSrgbUniform(u.u_s0, stops[0]);
     writeSrgbUniform(u.u_s1, stops[1]);
     writeSrgbUniform(u.u_s2, stops[2]);
@@ -473,8 +464,7 @@ function applyTweakUniforms(
 
 export function Study04Sculpture({
   engine,
-  paletteId,
-  mode,
+  colors,
   reducedMotion,
   tweaks = DEFAULT_STUDY_TWEAKS.sculpture,
 }: Study04SculptureProps) {
@@ -483,10 +473,7 @@ export function Study04Sculpture({
   const materialsRef = useRef<THREE.ShaderMaterial[]>([]);
   const reducedMotionRef = useRef(reducedMotion);
   const tweaksRef = useRef<SculptureTweaks>(tweaks);
-  const tokens = useMemo(() => getPaletteTokens(paletteId, mode), [paletteId, mode]);
-  const tokensRef = useRef(tokens);
-  const modeRef = useRef(mode);
-  const paletteIdRef = useRef(paletteId);
+  const colorsRef = useRef(colors);
 
   useEffect(() => {
     reducedMotionRef.current = reducedMotion;
@@ -500,13 +487,11 @@ export function Study04Sculpture({
   }, [tweaks]);
 
   useEffect(() => {
-    tokensRef.current = tokens;
-    modeRef.current = mode;
-    paletteIdRef.current = paletteId;
+    colorsRef.current = colors;
     if (materialsRef.current.length > 0) {
-      applyPaletteUniforms(materialsRef.current, tokens, mode, paletteId);
+      applyPaletteUniforms(materialsRef.current, colors);
     }
-  }, [tokens, mode, paletteId]);
+  }, [colors]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -565,7 +550,7 @@ export function Study04Sculpture({
       u_buildMix: { value: 0.0 },
       u_dropMix: { value: 0.0 },
       u_dpr: { value: initialDpr },
-      u_isLight: { value: modeRef.current === 'light' ? 1.0 : 0.0 },
+      u_isLight: { value: colorsRef.current.mode === 'light' ? 1.0 : 0.0 },
       u_keyLight: { value: KEY_LIGHT_DIR.clone() },
       u_fillLight: { value: FILL_LIGHT_DIR.clone() },
       u_bg: { value: new THREE.Color() },
@@ -594,7 +579,7 @@ export function Study04Sculpture({
 
     const allMaterials = [stippleMat];
     materialsRef.current = allMaterials;
-    applyPaletteUniforms(allMaterials, tokensRef.current, modeRef.current, paletteIdRef.current);
+    applyPaletteUniforms(allMaterials, colorsRef.current);
     applyTweakUniforms(allMaterials, tweaksRef.current);
 
     const resize = () => {
@@ -820,7 +805,7 @@ export function Study04Sculpture({
         width: '100%',
         height: '100%',
         overflow: 'hidden',
-        backgroundColor: tokens.bg,
+        backgroundColor: colors.bg,
       }}
       aria-label="Study 04 Sculpture audio-reactive 3D stipple cloud"
     />

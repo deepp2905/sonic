@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { AudioEngine } from '../audio/AudioEngine';
 import { StageLoader } from '../components/StageLoader';
 import type { ColorMode, PaletteId } from '../theme/palettes';
+import { usePaletteColors } from '../theme/usePaletteColors';
 import { getStudyByIndex, type MembraneVariant } from './studies';
 import type { AllStudyTweaks } from './studyTweaks';
 import { Study01Shutter } from './Study01Shutter';
@@ -27,6 +28,8 @@ interface StudyStageProps {
   studyTweaks: AllStudyTweaks;
   paletteId: PaletteId;
   mode: ColorMode;
+  /** Let a palette change flow in instead of switching at once */
+  fadePalette: boolean;
   reducedMotion: boolean;
   instantSwitch: boolean;
 }
@@ -38,10 +41,12 @@ export function StudyStage({
   studyTweaks,
   paletteId,
   mode,
+  fadePalette,
   reducedMotion,
   instantSwitch,
 }: StudyStageProps) {
   const study = getStudyByIndex(studyIndex);
+  const colors = usePaletteColors(paletteId, mode, fadePalette);
   const [transitioning, setTransitioning] = useState(false);
   const prevStudyRef = useRef(studyIndex);
 
@@ -70,8 +75,7 @@ export function StudyStage({
           {study.id === 'shutter' && (
             <Study01Shutter
               engine={engine}
-              paletteId={paletteId}
-              mode={mode}
+              colors={colors}
               reducedMotion={reducedMotion}
               tweaks={studyTweaks.shutter}
             />
@@ -79,8 +83,7 @@ export function StudyStage({
           {study.id === 'membrane' && (
             <Study02Membrane
               engine={engine}
-              paletteId={paletteId}
-              mode={mode}
+              colors={colors}
               reducedMotion={reducedMotion}
               variant={membraneVariant}
               tweaks={studyTweaks.membrane}
@@ -89,8 +92,7 @@ export function StudyStage({
           {study.id === 'horizon' && (
             <Study03Horizon
               engine={engine}
-              paletteId={paletteId}
-              mode={mode}
+              colors={colors}
               reducedMotion={reducedMotion}
               tweaks={studyTweaks.horizon}
             />
@@ -98,8 +100,7 @@ export function StudyStage({
           {study.id === 'sculpture' && (
             <Study04Sculpture
               engine={engine}
-              paletteId={paletteId}
-              mode={mode}
+              colors={colors}
               reducedMotion={reducedMotion}
               tweaks={studyTweaks.sculpture}
             />
@@ -107,8 +108,7 @@ export function StudyStage({
           {study.id === 'corridor' && (
             <Study05Corridor
               engine={engine}
-              paletteId={paletteId}
-              mode={mode}
+              colors={colors}
               reducedMotion={reducedMotion}
               corridorShape="cube"
               tweaks={studyTweaks.corridor}
@@ -117,8 +117,7 @@ export function StudyStage({
           {study.id === 'ribbon' && (
             <Study06Ribbon
               engine={engine}
-              paletteId={paletteId}
-              mode={mode}
+              colors={colors}
               reducedMotion={reducedMotion}
               tweaks={studyTweaks.ribbon}
             />
@@ -126,8 +125,7 @@ export function StudyStage({
           {study.id === 'cylinder' && (
             <Study05Corridor
               engine={engine}
-              paletteId={paletteId}
-              mode={mode}
+              colors={colors}
               reducedMotion={reducedMotion}
               corridorShape="cylinder"
               tweaks={studyTweaks.cylinder}
