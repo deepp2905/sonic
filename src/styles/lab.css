@@ -50,7 +50,7 @@
   position: fixed;
   inset: 0;
   z-index: 1;
-  /* Studies size themselves in cqw/cqh, so they follow the stage when the panel takes space */
+  /* Studies size themselves in cqw/cqh. The stage always fills the screen; the panel floats over it */
   container-type: size;
   overflow: hidden;
   background-color: var(--bg);
@@ -991,7 +991,7 @@
   }
 }
 
-/* Phones and narrow windows: the panel becomes a bottom sheet and the study keeps the space above it */
+/* Phones and narrow windows: the panel becomes a bottom sheet over the study */
 @media (max-width: 767px) and (min-height: 501px) {
   .hud-top-bar {
     padding: calc(20px + env(safe-area-inset-top, 0px)) 18px 0;
@@ -1009,13 +1009,9 @@
     transform-origin: bottom center;
     transform: translate3d(0, 16px, 0) scale(0.97);
   }
-
-  .lab-root:has(.tuning-popover.is-open) .sonic-stage {
-    bottom: calc(var(--sheet-height) + 12px + env(safe-area-inset-bottom, 0px));
-  }
 }
 
-/* Landscape phones: the panel stays on the right and the study moves beside it */
+/* Landscape phones: the panel stays on the right, over the study */
 @media (max-height: 500px) {
   .lab-root {
     --dock-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
@@ -1023,12 +1019,6 @@
 
   .hud-top-bar {
     padding-top: calc(18px + env(safe-area-inset-top, 0px));
-  }
-}
-
-@media (max-height: 500px) and (max-width: 1023px) {
-  .lab-root:has(.tuning-popover.is-open) .sonic-stage {
-    right: calc(320px + env(safe-area-inset-right, 0px));
   }
 }
 
