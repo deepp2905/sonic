@@ -35,6 +35,11 @@
   );
   --sheet-height: 54%;
 
+  /*
+   * Every layer inside is absolute, never fixed. Safari 26 colors its bars from a fixed element at
+   * the screen edge and keeps that first color for good; with none there it follows the page
+   * background, which changes with the palette. The page never scrolls, so the two look the same.
+   */
   position: relative;
   width: 100%;
   height: 100%;
@@ -47,7 +52,7 @@
    CALIBRATION STAGE & CROSSFADE (Zero pointer bending/distortion)
    ========================================================================== */
 .sonic-stage {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 1;
   /* Studies size themselves in cqw/cqh. The stage always fills the screen; the panel floats over it */
@@ -74,7 +79,7 @@
    MINIMAL THEME-COLORED STAGE LOADER (Blank screen + progress bar only)
    ========================================================================== */
 .stage-loader {
-  position: fixed;
+  position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
@@ -115,7 +120,7 @@
    SWISS TOP TELEMETRY BAR (Matches Paper artboards, fades completely on idle)
    ========================================================================== */
 .hud-top-bar {
-  position: fixed;
+  position: absolute;
   top: 0;
   left: 0;
   right: 0;
@@ -187,7 +192,7 @@
    MINIMAL FLOATING HORIZONTAL DOCK (Auto-hides on idle)
    ========================================================================== */
 .dock-anchor {
-  position: fixed;
+  position: absolute;
   bottom: var(--dock-bottom);
   left: 50%;
   z-index: 25;
@@ -410,7 +415,7 @@
    Same surface, type and corners as the dock: outer radius = control radius + padding
    ========================================================================== */
 .tuning-popover {
-  position: fixed;
+  position: absolute;
   top: calc(16px + env(safe-area-inset-top, 0px));
   right: calc(16px + env(safe-area-inset-right, 0px));
   bottom: calc(16px + env(safe-area-inset-bottom, 0px));
@@ -792,7 +797,7 @@
    INLINE 1-LINE STATUS / ERROR TOAST
    ========================================================================== */
 .status-banner {
-  position: fixed;
+  position: absolute;
   top: calc(48px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translate3d(-50%, 0, 0);
@@ -1031,7 +1036,7 @@
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) {
   .panel-backdrop {
     display: block;
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 29;
     cursor: pointer;
