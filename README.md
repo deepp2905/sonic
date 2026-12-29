@@ -29,9 +29,18 @@ See [PLAN.md](./PLAN.md) for the full design system, motion rules, reference syn
 `src/audio/AudioEngine.ts` runs a decoupled `requestAnimationFrame` loop with **zero per-frame React re-renders**. Components subscribe directly and mutate DOM refs or `<canvas>` buffers in place.
 
 ### Sources
-- **`DEMO` (default, active on load)** — Silent-safe deterministic `125 BPM` Deep Minimal House pulse so the full-screen canvas breathes immediately. Press `Space` to unmute the procedural Web Audio synth (`src/audio/TechnoSynth.ts`: warm round sub, tight kick, swung offbeat hi-hat, filtered minor-9th dub chord stabs).
+- **`DEMO` (default, active on load)** — Silent pulse at the genre's tempo, so the full-screen canvas breathes immediately. Press `Space` to hear the genre's track, and the visuals follow the recording (`src/audio/DemoPlayer.ts`). A track downloads the first time you play it.
 - **`DEVICE`** — Captures live audio from **Spotify, YouTube, or any app on the same machine** via `getDisplayMedia({ video: true, audio: { ... }, systemAudio: 'include' })`. Pick a browser tab or **Entire Screen + check "Share system audio"**. The unused video track stays disabled (so Chromium keeps the audio stream alive), and audio routes strictly to `AnalyserNode` (no feedback echo). Hidden on phones and tablets, which cannot share their own sound.
 - **`MIC`** — Raw `getUserMedia` microphone input with `echoCancellation`, `noiseSuppression`, and `autoGainControl` disabled so browser DSP never crushes sub-bass or kick transients.
+
+### Demo Tracks
+All three are [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain): free to use and share, no credit required. Each is cut to a seamless loop and levelled to the same loudness.
+
+| Genre | Track | Artist | Tempo |
+| --- | --- | --- | --- |
+| `HOUSE` | [Funky House](https://opengameart.org/content/funky-house) | Of Far Different Nature | `128 BPM` |
+| `TECHNO` | [Robotic City V2](https://opengameart.org/content/robotic-city-v2) | section31 | `130 BPM` |
+| `RAVE` | [Sky Trance](https://opengameart.org/content/sky-trance) | MintoDog | `140 BPM` |
 
 ### How Motion Follows Sound
 Hits follow the live loudness of the bass, mids and highs (`src/audio/LiveLevels.ts`), so they land with the sound and their size follows how loud it is. A detected drum only adds a small accent. The tempo tracker sets the slow things: travel speed, the BPM readout, genre and song structure.
@@ -45,9 +54,9 @@ Each genre also sets its own response:
 
 | Preset | Tempo | Attack | Release | Gain | Character |
 | --- | --- | --- | --- | --- | --- |
-| **`HOUSE`** *(default)* | `125 BPM` | `20 ms` | `260 ms` | `0.95×` | Liquid, warm, restrained |
-| **`TECHNO`** | `134 BPM` | `10 ms` | `140 ms` | `1.15×` | Sharp, stark, architectural snap |
-| **`RAVE`** | `142 BPM` | `12 ms` | `210 ms` | `1.35×` | Dynamic headroom & drop contrast |
+| **`HOUSE`** *(default)* | `128 BPM` | `20 ms` | `260 ms` | `0.95×` | Liquid, warm, restrained |
+| **`TECHNO`** | `130 BPM` | `10 ms` | `140 ms` | `1.15×` | Sharp, stark, architectural snap |
+| **`RAVE`** | `140 BPM` | `12 ms` | `210 ms` | `1.35×` | Dynamic headroom & drop contrast |
 
 ### Curated Signals
 Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weighted signals:
@@ -84,7 +93,7 @@ Opens full-screen in **Dark · OKLCH Sunrise** (`01 / Shutter`), already playing
 | Key | Action |
 | --- | --- |
 | `1` – `7` | Switch between Studies `01`–`07` *(instant)* |
-| `Space` | Mute / unmute demo synth, or pause / resume live input |
+| `Space` | Play / mute the demo track, or pause / resume live input |
 | `D` | Toggle Dark / Light mode *(instant)* |
 | `P` | Cycle through all 8 palettes *(instant)* |
 | `F` | Toggle Fullscreen |
@@ -119,7 +128,7 @@ npm run preview    # Preview the production build locally
 src/
   audio/
     AudioEngine.ts      # Decoupled RAF signal loop (DEMO / DEVICE / MIC + genre envelopes)
-    TechnoSynth.ts      # Procedural Web Audio synth (Deep Minimal House / Techno / Rave)
+    DemoPlayer.ts       # Loops the CC0 house, techno and rave tracks in public/audio
   theme/
     palettes.ts         # 8 palettes × dark/light metadata & gradient helpers
   styles/
@@ -141,7 +150,7 @@ src/
 ## Stack
 
 - **React 19** + **TypeScript** + **Vite 6**
-- **Web Audio API** (`AnalyserNode`, `getDisplayMedia`, `getUserMedia`, procedural synthesis)
+- **Web Audio API** (`AnalyserNode`, `getDisplayMedia`, `getUserMedia`, looped `AudioBufferSourceNode`)
 - **Three.js** + **Motion (`motion/react`)** + **Lucide Icons**
 - **Geist** & **Geist Mono** typography
 

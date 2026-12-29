@@ -21,7 +21,7 @@
 
 import type { SignalSourceType } from '../audio/SignalAnalyzer';
 import type { MusicalState } from '../audio/SongStructure';
-import type { GenrePreset } from '../audio/TechnoSynth';
+import type { GenrePreset } from '../audio/DemoPlayer';
 import { DampedSpring, expAlpha, finiteClamp, wrapPhase01 } from './SpringPrimitives';
 
 export const MAX_DT_SEC = 0.05;

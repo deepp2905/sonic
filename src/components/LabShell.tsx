@@ -63,7 +63,7 @@ interface LabShellProps {
 }
 
 const SOURCE_OPTIONS: readonly { id: AudioSourceType; label: string; hint: string }[] = [
-  { id: 'demo', label: 'DEMO', hint: '125 BPM Deep Minimal House pulse' },
+  { id: 'demo', label: 'DEMO', hint: 'Built-in house, techno and rave tracks' },
   { id: 'device', label: 'DEVICE', hint: 'Capture system / tab audio (Spotify, YouTube)' },
   { id: 'mic', label: 'MIC', hint: 'Raw microphone input (no browser DSP)' },
 ];
@@ -297,8 +297,8 @@ export function LabShell({
   const playMuteActive = isDemoSource ? audioState.demoAudible : audioState.playing;
   const playMuteLabel = isDemoSource
     ? audioState.demoAudible
-      ? 'Mute Demo Synth (Space)'
-      : 'Unmute Demo House Synth (Space)'
+      ? 'Mute Demo Track (Space)'
+      : 'Play Demo Track (Space)'
     : audioState.playing
       ? 'Pause Live Audio Analysis (Space)'
       : 'Resume Live Audio Analysis (Space)';
