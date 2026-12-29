@@ -28,7 +28,7 @@ export function App() {
   const [membraneVariant, setMembraneVariant] = useState<MembraneVariant>('dot-matrix');
   const [studyTweaks, setStudyTweaks] = useState<AllStudyTweaks>(createDefaultStudyTweaks);
   const [paletteId, setPaletteId] = useState<PaletteId>('oklch-sunrise');
-  const [autoPalette, setAutoPalette] = useState<boolean>(false);
+  const [autoPalette, setAutoPalette] = useState<boolean>(true);
   const [instantSwitch, setInstantSwitch] = useState<boolean>(false);
   const [osReducedMotion, setOsReducedMotion] = useState<boolean>(readOsReducedMotion);
   const [reducedMotionOverride, setReducedMotionOverride] = useState<boolean>(false);

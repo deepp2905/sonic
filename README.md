@@ -76,7 +76,7 @@ Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weig
 - **Brutalist Monochrome:** `Void`, `Slate`, `Infrared`, `Acid`
 - **OKLCH Spectral Gradients:** `Sunrise`, `Thermal`, `Afterglow`, `Cobalt`
 
-Opens full-screen in **OKLCH Sunrise** (`Corridor`), already playing.
+Opens full-screen on `Corridor`, already playing, with `Auto` on: it starts at **OKLCH Sunrise** and flows on from there.
 
 ---
 
