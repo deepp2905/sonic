@@ -4,11 +4,12 @@ import { isStudyLoaded, loadStudy, preloadStudies } from './studyChunks';
 
 /** The bar runs this long at least, so it reads as a calm moment instead of a flicker */
 const MIN_BAR_MS = 2200;
-/** The last stretch to full, matching stage-loader-finish */
+/** The last stretch to full, matching StageLoader */
 const FINISH_MS = 300;
 const RETRY_MS = 2000;
 
-export type LoadPhase = 'loading' | 'finishing' | 'ready';
+/** 'loaded': the study is here and can get ready unseen while the bar runs on */
+export type LoadPhase = 'loading' | 'loaded' | 'finishing' | 'ready';
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
@@ -39,6 +40,8 @@ export function useStudyLoader(id: StudyId): LoadPhase {
           await wait(RETRY_MS);
         }
       }
+      if (cancelled) return;
+      setState({ id, phase: 'loaded' });
       // The study on screen comes first, then the rest while the bar runs
       preloadStudies();
       await minimum;

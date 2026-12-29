@@ -46,8 +46,8 @@ interface StudyLayerProps {
 }
 
 /**
- * One study on the stage. Only one thing shows at a time: it gets ready unseen, and enters once the
- * study before it, or its own loading bar, has left.
+ * One study on the stage. It gets ready unseen, and enters once the study before it has left, or as
+ * its own loading bar runs the last stretch to full.
  */
 export function StudyLayer({
   layerKey,
@@ -65,14 +65,17 @@ export function StudyLayer({
 }: StudyLayerProps) {
   const phase = useStudyLoader(id);
   const ready = phase === 'ready';
+  const loaded = phase !== 'loading';
+  const finishing = ready || phase === 'finishing';
   const [hasLoader] = useState(!ready);
   const [loaderGone, setLoaderGone] = useState(false);
   const [mounted, setMounted] = useState(instant);
   const [warm, setWarm] = useState(instant && ready);
   const [settled, setSettled] = useState(warm);
-  const shown = warm && alone && !leaving && (!hasLoader || loaderGone);
+  const shown = warm && alone && !leaving && finishing;
   const [stalled, setStalled] = useState(false);
-  const loading = hasLoader && !shown && !leaving && !stalled;
+  // The controls wait for the bar to fill, even though the study is already coming in behind it
+  const loading = hasLoader && !(shown && ready) && !leaving && !stalled;
   const seenRef = useRef(false);
   const Corridor = corridorChunk.Component;
   const Horizon = horizonChunk.Component;
@@ -107,16 +110,16 @@ export function StudyLayer({
   }, [ready, hasLoader]);
 
   useEffect(() => {
-    if (!ready || mounted) return;
+    if (!loaded || mounted) return;
     // Setting up a study blocks the page, so let the exit start moving first
     let raf = requestAnimationFrame(() => {
       raf = requestAnimationFrame(() => setMounted(true));
     });
     return () => cancelAnimationFrame(raf);
-  }, [ready, mounted]);
+  }, [loaded, mounted]);
 
   useEffect(() => {
-    if (!ready || !mounted || warm) return;
+    if (!loaded || !mounted || warm) return;
     // The first few draws of a study are heavy. Let them pass unseen so the entrance never hitches.
     const startedAt = performance.now();
     let last = startedAt;
@@ -137,7 +140,7 @@ export function StudyLayer({
       raf = requestAnimationFrame(warmUp);
     });
     return () => cancelAnimationFrame(raf);
-  }, [ready, mounted, warm, id]);
+  }, [loaded, mounted, warm, id]);
 
   useEffect(() => {
     if (!shown || settled) return;
@@ -150,9 +153,9 @@ export function StudyLayer({
   return (
     <div className="study-layer" aria-hidden={leaving || undefined}>
       {hasLoader && alone && !loaderGone && (
-        <StageLoader finishing={phase !== 'loading'} leaving={ready || leaving} />
+        <StageLoader finishing={finishing} leaving={ready || leaving} reducedMotion={reducedMotion} />
       )}
-      {ready && mounted && (
+      {loaded && mounted && (
         <div className={`study-scene${state}`}>
           {id === 'shutter' && (
             <Study01Shutter

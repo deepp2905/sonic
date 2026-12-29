@@ -116,7 +116,9 @@
   inset: 0;
   display: grid;
   place-items: center;
-  background-color: var(--bg);
+  /* Over the study, which comes in behind the bar's last stretch */
+  z-index: 1;
+  pointer-events: none;
   transition: opacity var(--dur-study-out) ease;
 }
 
@@ -125,7 +127,7 @@
 }
 
 .stage-loader-track {
-  width: min(180px, 42vw);
+  width: min(240px, 56vw);
   height: 2px;
   border-radius: 999px;
   background-color: var(--hairline);
@@ -137,25 +139,15 @@
   height: 100%;
   border-radius: 999px;
   overflow: hidden;
-  transform: translateX(-94%);
-  animation: stage-loader-progress 2200ms linear forwards;
+  /* StageLoader moves this and the colors against each other */
+  transform: translateX(-100%);
 }
 
-.stage-loader.is-finishing .stage-loader-fill {
-  animation: stage-loader-finish 300ms var(--ease-out) forwards;
-}
-
-/* Moves exactly against the fill, so the colors stay still while the bar uncovers them */
 .stage-loader-colors {
   position: relative;
   width: 100%;
   height: 100%;
-  transform: translateX(94%);
-  animation: stage-loader-hold 2200ms linear forwards;
-}
-
-.stage-loader.is-finishing .stage-loader-colors {
-  animation: stage-loader-hold-finish 300ms var(--ease-out) forwards;
+  transform: translateX(100%);
 }
 
 .stage-loader-colors > * {
@@ -166,48 +158,6 @@
 /* The gradients fade in one over the other */
 .stage-loader-colors > * + * {
   opacity: 0;
-}
-
-@keyframes stage-loader-progress {
-  0% {
-    transform: translateX(-94%);
-  }
-  55% {
-    transform: translateX(-38%);
-  }
-  100% {
-    transform: translateX(-8%);
-  }
-}
-
-@keyframes stage-loader-finish {
-  from {
-    transform: translateX(-8%);
-  }
-  to {
-    transform: translateX(0);
-  }
-}
-
-@keyframes stage-loader-hold {
-  0% {
-    transform: translateX(94%);
-  }
-  55% {
-    transform: translateX(38%);
-  }
-  100% {
-    transform: translateX(8%);
-  }
-}
-
-@keyframes stage-loader-hold-finish {
-  from {
-    transform: translateX(8%);
-  }
-  to {
-    transform: translateX(0);
-  }
 }
 
 /* ==========================================================================
@@ -1018,15 +968,11 @@
     transition: none !important;
   }
 
-  .stage-loader-fill,
-  .stage-loader.is-finishing .stage-loader-fill {
-    animation: none;
+  .stage-loader-fill {
     transform: translateX(-35%);
   }
 
-  .stage-loader-colors,
-  .stage-loader.is-finishing .stage-loader-colors {
-    animation: none;
+  .stage-loader-colors {
     transform: translateX(35%);
   }
 }
@@ -1054,12 +1000,10 @@
 }
 
 :root[data-reduced-motion='true'] .stage-loader .stage-loader-fill {
-  animation: none;
   transform: translateX(-35%);
 }
 
 :root[data-reduced-motion='true'] .stage-loader .stage-loader-colors {
-  animation: none;
   transform: translateX(35%);
 }
 
