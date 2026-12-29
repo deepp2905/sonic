@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ArrowExpand01Icon from '@hugeicons/core-free-icons/ArrowExpand01Icon';
 import ArrowShrink01Icon from '@hugeicons/core-free-icons/ArrowShrink01Icon';
 import ArrowUp01Icon from '@hugeicons/core-free-icons/ArrowUp01Icon';
+import ArrowUpRight01Icon from '@hugeicons/core-free-icons/ArrowUpRight01Icon';
 import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
 import Mic01Icon from '@hugeicons/core-free-icons/Mic01Icon';
 import PauseIcon from '@hugeicons/core-free-icons/PauseIcon';
@@ -366,7 +367,7 @@ export function LabShell({
         <span className="hud-text" aria-hidden="true">
           {activeStudy.title}
         </span>
-        <span className="hud-text">
+        <span className="hud-text hud-credit">
           Created by{' '}
           <a
             className="hud-credit-link"
@@ -380,6 +381,7 @@ export function LabShell({
             }}
           >
             Deep Patel
+            <Icon icon={ArrowUpRight01Icon} size={14} />
           </a>
         </span>
       </header>

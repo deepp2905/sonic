@@ -150,9 +150,17 @@
   white-space: nowrap;
 }
 
+.hud-credit {
+  color: var(--ink-subtle);
+}
+
 .hud-credit-link {
   position: relative;
-  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-muted);
+  transition: color var(--dur-hover) var(--ease-out);
   text-decoration: none;
   border-radius: 3px;
   pointer-events: auto;
@@ -849,9 +857,7 @@
    ========================================================================== */
 @media (hover: hover) and (pointer: fine) {
   .hud-credit-link:hover {
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 3px;
+    color: var(--ink);
   }
 
   .dock-btn:not(.is-active):hover,
