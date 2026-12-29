@@ -491,6 +491,8 @@
   letter-spacing: 0.09em;
   color: var(--ink-muted);
   white-space: nowrap;
+  /* The highlight keeps up with the pointer: only the press moves gradually, colors switch at once */
+  transition: transform var(--dur-press) var(--ease-out);
 }
 
 .dock-menu-item.is-active {
