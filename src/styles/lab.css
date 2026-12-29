@@ -108,6 +108,13 @@
   visibility: hidden;
 }
 
+/* Not quite 0, so the glass gets its slow first draw now instead of freezing the study's entrance */
+.lab-root[data-loading] > .dock-anchor {
+  opacity: 0.001;
+  visibility: visible;
+  transition: none;
+}
+
 /* ==========================================================================
    MINIMAL THEME-COLORED STAGE LOADER (Blank screen + progress bar only)
    ========================================================================== */
@@ -116,10 +123,10 @@
   inset: 0;
   display: grid;
   place-items: center;
-  /* Over the study, which comes in behind the bar's last stretch */
+  /* Over the study, which gets ready unseen behind it */
   z-index: 1;
   pointer-events: none;
-  transition: opacity var(--dur-study-out) ease;
+  transition: opacity var(--dur-popover-out) ease;
 }
 
 .stage-loader.is-leaving {

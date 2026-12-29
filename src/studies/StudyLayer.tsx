@@ -11,6 +11,8 @@ import { useStudyLoader } from './useStudyLoader';
 
 /** A little longer than --dur-study-out, so the stage is empty before the next study enters */
 const EXIT_MS = 220;
+/** A little longer than the full bar takes to fade (--dur-popover-out) */
+const BAR_EXIT_MS = 160;
 /** A little longer than --dur-study-in */
 const ENTER_MS = 440;
 /** A new study counts as drawing smoothly once it goes this long without a slow frame */
@@ -46,8 +48,8 @@ interface StudyLayerProps {
 }
 
 /**
- * One study on the stage. It gets ready unseen, and enters once the study before it has left, or as
- * its own loading bar runs the last stretch to full.
+ * One study on the stage. Only one thing shows at a time: it gets ready unseen, while its loading
+ * bar runs, and enters once that bar, or the study before it, has left.
  */
 export function StudyLayer({
   layerKey,
@@ -66,16 +68,14 @@ export function StudyLayer({
   const phase = useStudyLoader(id);
   const ready = phase === 'ready';
   const loaded = phase !== 'loading';
-  const finishing = ready || phase === 'finishing';
   const [hasLoader] = useState(!ready);
   const [loaderGone, setLoaderGone] = useState(false);
   const [mounted, setMounted] = useState(instant);
   const [warm, setWarm] = useState(instant && ready);
   const [settled, setSettled] = useState(warm);
-  const shown = warm && alone && !leaving && finishing;
+  const shown = warm && alone && !leaving && (!hasLoader || loaderGone);
   const [stalled, setStalled] = useState(false);
-  // The controls wait for the bar to fill, even though the study is already coming in behind it
-  const loading = hasLoader && !(shown && ready) && !leaving && !stalled;
+  const loading = hasLoader && !shown && !leaving && !stalled;
   const seenRef = useRef(false);
   const Corridor = corridorChunk.Component;
   const Horizon = horizonChunk.Component;
@@ -105,7 +105,7 @@ export function StudyLayer({
 
   useEffect(() => {
     if (!ready || !hasLoader) return;
-    const timer = window.setTimeout(() => setLoaderGone(true), EXIT_MS);
+    const timer = window.setTimeout(() => setLoaderGone(true), BAR_EXIT_MS);
     return () => window.clearTimeout(timer);
   }, [ready, hasLoader]);
 
@@ -153,7 +153,11 @@ export function StudyLayer({
   return (
     <div className="study-layer" aria-hidden={leaving || undefined}>
       {hasLoader && alone && !loaderGone && (
-        <StageLoader finishing={finishing} leaving={ready || leaving} reducedMotion={reducedMotion} />
+        <StageLoader
+          finishing={ready || phase === 'finishing'}
+          leaving={ready || leaving}
+          reducedMotion={reducedMotion}
+        />
       )}
       {loaded && mounted && (
         <div className={`study-scene${state}`}>
