@@ -515,7 +515,7 @@ export function LabShell({
               })}
             </div>
 
-            <div className="dock-pill">
+            <div className="dock-pill dock-tuning">
               <button
                 ref={popoverTriggerRef}
                 type="button"

@@ -1048,6 +1048,11 @@
 
 /* No room for both: the open panel replaces the dock */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) {
+  /* On phones the tweak button sits left of Play Demo */
+  .dock-tuning {
+    order: -1;
+  }
+
   .panel-backdrop {
     display: block;
     position: absolute;
