@@ -3,7 +3,6 @@ import ArrowExpand01Icon from '@hugeicons/core-free-icons/ArrowExpand01Icon';
 import ArrowShrink01Icon from '@hugeicons/core-free-icons/ArrowShrink01Icon';
 import ArrowUp01Icon from '@hugeicons/core-free-icons/ArrowUp01Icon';
 import ArrowUpRight01Icon from '@hugeicons/core-free-icons/ArrowUpRight01Icon';
-import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
 import Mic01Icon from '@hugeicons/core-free-icons/Mic01Icon';
 import PauseIcon from '@hugeicons/core-free-icons/PauseIcon';
 import PlayIcon from '@hugeicons/core-free-icons/PlayIcon';
@@ -62,9 +61,9 @@ interface LabShellProps {
   onMarkInstant: (instant: boolean) => void;
 }
 
+// The engine also supports 'device' (system / tab audio); it is left out of the menu on purpose
 const SOURCE_OPTIONS = [
   { id: 'demo', label: 'PLAY DEMO', icon: PlayIcon, hint: 'Built-in house, techno and rave tracks' },
-  { id: 'device', label: 'DEVICE', icon: ComputerIcon, hint: 'Capture system / tab audio (Spotify, YouTube)' },
   { id: 'mic', label: 'MIC', icon: Mic01Icon, hint: 'Raw microphone input (no browser DSP)' },
 ] as const;
 
@@ -77,16 +76,6 @@ function paletteSwatch(palette: PaletteDefinition): string {
     ? buildPaletteGradient(palette.tokens, 135)
     : `linear-gradient(135deg, ${bg} 0%, ${bg} 50%, ${accent} 50%, ${accent} 100%)`;
 }
-
-// Phones and tablets cannot share the sound they are playing, so only DEMO and MIC make sense there
-const CAN_SHARE_DEVICE_AUDIO =
-  typeof window === 'undefined' ||
-  (!window.matchMedia('(hover: none) and (pointer: coarse)').matches &&
-    (!navigator.mediaDevices || 'getDisplayMedia' in navigator.mediaDevices));
-
-const AVAILABLE_SOURCES = SOURCE_OPTIONS.filter(
-  (opt) => opt.id !== 'device' || CAN_SHARE_DEVICE_AUDIO
-);
 
 const IDLE_HIDE_MS = 2500;
 
@@ -503,9 +492,9 @@ export function LabShell({
           </div>
 
           <div className="dock-cluster">
-            {/* Audio sources: demo, device, mic (no device on phones and tablets) */}
+            {/* Audio sources: demo, mic */}
             <div className="dock-pill dock-sources" role="group" aria-label="Audio source">
-              {AVAILABLE_SOURCES.map((opt) => {
+              {SOURCE_OPTIONS.map((opt) => {
                 const active = audioState.source === opt.id;
                 const canMute = opt.id === 'demo' && active && audioState.demoAudible;
                 const paused = opt.id !== 'demo' && active && !audioState.playing;

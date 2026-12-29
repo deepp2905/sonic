@@ -30,7 +30,7 @@ See [PLAN.md](./PLAN.md) for the full design system, motion rules, reference syn
 
 ### Sources
 - **`DEMO` (default, active on load)** — Silent pulse at the genre's tempo, so the full-screen canvas breathes immediately. Press `Space` to hear the genre's track, and the visuals follow the recording (`src/audio/DemoPlayer.ts`). A track downloads the first time you play it.
-- **`DEVICE`** — Captures live audio from **Spotify, YouTube, or any app on the same machine** via `getDisplayMedia({ video: true, audio: { ... }, systemAudio: 'include' })`. Pick a browser tab or **Entire Screen + check "Share system audio"**. The unused video track stays disabled (so Chromium keeps the audio stream alive), and audio routes strictly to `AnalyserNode` (no feedback echo). Hidden on phones and tablets, which cannot share their own sound.
+- **`DEVICE`** — Captures live audio from **Spotify, YouTube, or any app on the same machine** via `getDisplayMedia({ video: true, audio: { ... }, systemAudio: 'include' })`. Pick a browser tab or **Entire Screen + check "Share system audio"**. The unused video track stays disabled (so Chromium keeps the audio stream alive), and audio routes strictly to `AnalyserNode` (no feedback echo). Not shown in the menu for now; the engine still supports it through `engine.setSource('device')`.
 - **`MIC`** — Raw `getUserMedia` microphone input with `echoCancellation`, `noiseSuppression`, and `autoGainControl` disabled so browser DSP never crushes sub-bass or kick transients.
 
 ### Demo Tracks
