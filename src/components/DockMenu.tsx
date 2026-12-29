@@ -46,7 +46,7 @@ export function DockMenu({ id, label, items, open, onOpenChange, tabIndex, child
       const target = e.target as Element;
       if (rootRef.current?.contains(target)) return;
       // Another dock button, or a toast's close button, makes its own sound
-      if (!target.closest('.dock-anchor, .status-banner')) play('fallingTriplet');
+      if (!target.closest('.dock-anchor, .status-banner')) play('doubleChirp');
       onOpenChange(false, false);
     };
     window.addEventListener('pointerdown', onPointerDown);
@@ -129,7 +129,7 @@ export function DockMenu({ id, label, items, open, onOpenChange, tabIndex, child
           aria-controls={id}
           aria-label={label}
           onClick={(e) => {
-            play(open ? 'fallingTriplet' : 'doubleChirp');
+            play('doubleChirp');
             setOpen(!open, e.detail === 0);
           }}
           tabIndex={tabIndex}
