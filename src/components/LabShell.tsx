@@ -74,10 +74,9 @@ const SOURCE_OPTIONS = [
 const AUTO_SWATCH = 'conic-gradient(#ff3b30, #ffb000, #c8ff00, #2fd6c3, #2f6bff, #b14bff, #ff3b30)';
 
 function paletteSwatch(palette: PaletteDefinition): string {
-  const { bg, accent } = palette.tokens;
-  return palette.family === 'oklch'
-    ? buildPaletteGradient(palette.tokens, 135)
-    : `linear-gradient(135deg, ${bg} 0%, ${bg} 50%, ${accent} 50%, ${accent} 100%)`;
+  if (palette.family === 'oklch') return buildPaletteGradient(palette.tokens, 135);
+  // The darkest stop would vanish into the dock and make the dot look cut off
+  return `linear-gradient(135deg, ${palette.tokens.stops.slice(0, 3).join(', ')})`;
 }
 
 const COLOR_OPTIONS: readonly SwapOption[] = [
