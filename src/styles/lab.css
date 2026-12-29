@@ -303,8 +303,7 @@
     transform 280ms var(--ease-out);
 }
 
-.floating-dock,
-.dock-cluster {
+.floating-dock {
   display: flex;
   gap: var(--dock-gap);
 }
@@ -1082,23 +1081,33 @@
     --dock-rows: 2;
   }
 
+  /* The first column is as wide as the tweak button */
   .floating-dock {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: calc(var(--dock-control) + var(--dock-pad) * 2) auto auto;
     width: max-content;
     max-width: calc(100vw - 24px);
   }
 
-  .dock-cluster:first-child > *,
-  .dock-sources,
+  .dock-palette {
+    grid-column: 1 / 3;
+  }
+
+  .dock-sources {
+    grid-column: 2 / 4;
+  }
+
   .dock-sources .dock-btn {
     flex: 1 1 auto;
   }
 
-  .dock-cluster:first-child .dock-btn {
+  .dock-palette .dock-btn,
+  .dock-menu > .dock-btn {
     width: 100%;
   }
 
-  .dock-cluster:first-child .dock-btn > :last-child {
+  .dock-palette .dock-btn > :last-child,
+  .dock-menu > .dock-btn > :last-child {
     margin-left: auto;
   }
 }
@@ -1144,8 +1153,12 @@
 /* No room for both: the open panel replaces the dock */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) {
   /* On phones the rows read: color, study / tweak, Mic, Play Demo */
-  .dock-menu {
+  .dock-palette {
     order: 1;
+  }
+
+  .dock-menu {
+    order: 2;
   }
 
   /* The study pill is on the right now, so its list lines up with its right edge */
@@ -1156,11 +1169,16 @@
   }
 
   .dock-tuning {
-    order: -1;
+    order: 3;
   }
 
   .dock-sources {
+    order: 4;
     flex-direction: row-reverse;
+  }
+
+  .dock-fullscreen {
+    order: 5;
   }
 
   .panel-backdrop {

@@ -442,101 +442,97 @@ export function LabShell({
         onBlur={() => setDockFocused(false)}
       >
         <nav className="floating-dock" aria-label="SONIC Visualizer Controls">
-          <div className="dock-cluster">
-            {CAN_FULLSCREEN && (
-              <div className="dock-pill dock-fullscreen">
+          {/* Audio sources: demo, mic */}
+          <div className="dock-pill dock-sources" role="group" aria-label="Audio source">
+            {SOURCE_OPTIONS.map((opt) => {
+              const active = audioState.source === opt.id;
+              const canMute = opt.id === 'demo' && active && audioState.demoAudible;
+              const paused = opt.id !== 'demo' && active && !audioState.playing;
+              const action = !active
+                ? opt.hint
+                : opt.id === 'demo'
+                  ? `${canMute ? 'Mute' : 'Play'} demo track (Space)`
+                  : `${paused ? 'Resume' : 'Pause'} live audio (Space)`;
+              return (
                 <button
+                  key={opt.id}
                   type="button"
-                  className={`dock-btn is-icon pressable${isFullscreen ? ' is-open' : ''}`}
-                  onClick={() => void toggleFullscreen()}
-                  aria-label={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
-                  title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
+                  className={`dock-btn pressable tabular${active ? ' is-active' : ''}`}
+                  onClick={() => handleSourcePress(opt.id)}
+                  aria-pressed={active}
+                  title={action}
                   tabIndex={dockTabIndex}
                 >
-                  <Icon icon={isFullscreen ? ArrowShrink01Icon : ArrowExpand01Icon} />
+                  <Icon icon={canMute ? VolumeMute02Icon : paused ? PauseIcon : opt.icon} />
+                  <span>{canMute ? 'MUTE DEMO' : opt.label}</span>
                 </button>
-              </div>
-            )}
+              );
+            })}
+          </div>
 
-            <DockMenu
-              id="sonic-study-menu"
-              label={`Study: ${activeStudy.title}`}
-              items={studyItems}
-              open={studyMenuOpen}
-              onOpenChange={handleStudyMenu}
+          <DockMenu
+            id="sonic-study-menu"
+            label={`Study: ${activeStudy.title}`}
+            items={studyItems}
+            open={studyMenuOpen}
+            onOpenChange={handleStudyMenu}
+            tabIndex={dockTabIndex}
+          >
+            <SwapLabel options={STUDY_OPTIONS} value={activeStudy.id} />
+            <Icon icon={ArrowUp01Icon} />
+          </DockMenu>
+
+          <div className="dock-pill dock-palette">
+            <button
+              type="button"
+              className="dock-btn dock-color pressable tabular"
+              onClick={(e) => {
+                showNextColor(e.detail === 0);
+                // Otherwise Space would change the color again instead of playing the demo
+                if (e.detail > 0) e.currentTarget.blur();
+              }}
+              aria-label={`Color: ${autoPalette ? 'Auto' : activePalette.label}. Show the next one`}
+              title="Next color (P)"
               tabIndex={dockTabIndex}
             >
-              <SwapLabel options={STUDY_OPTIONS} value={activeStudy.id} />
-              <Icon icon={ArrowUp01Icon} />
-            </DockMenu>
-
-            <div className="dock-pill">
-              <button
-                type="button"
-                className="dock-btn dock-color pressable tabular"
-                onClick={(e) => {
-                  showNextColor(e.detail === 0);
-                  // Otherwise Space would change the color again instead of playing the demo
-                  if (e.detail > 0) e.currentTarget.blur();
-                }}
-                aria-label={`Color: ${autoPalette ? 'Auto' : activePalette.label}. Show the next one`}
-                title="Next color (P)"
-                tabIndex={dockTabIndex}
-              >
-                <SwapLabel options={COLOR_OPTIONS} value={autoPalette ? 'auto' : paletteId} />
-                <Icon icon={UnfoldMoreIcon} />
-              </button>
-            </div>
+              <SwapLabel options={COLOR_OPTIONS} value={autoPalette ? 'auto' : paletteId} />
+              <Icon icon={UnfoldMoreIcon} />
+            </button>
           </div>
 
-          <div className="dock-cluster">
-            {/* Audio sources: demo, mic */}
-            <div className="dock-pill dock-sources" role="group" aria-label="Audio source">
-              {SOURCE_OPTIONS.map((opt) => {
-                const active = audioState.source === opt.id;
-                const canMute = opt.id === 'demo' && active && audioState.demoAudible;
-                const paused = opt.id !== 'demo' && active && !audioState.playing;
-                const action = !active
-                  ? opt.hint
-                  : opt.id === 'demo'
-                    ? `${canMute ? 'Mute' : 'Play'} demo track (Space)`
-                    : `${paused ? 'Resume' : 'Pause'} live audio (Space)`;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={`dock-btn pressable tabular${active ? ' is-active' : ''}`}
-                    onClick={() => handleSourcePress(opt.id)}
-                    aria-pressed={active}
-                    title={action}
-                    tabIndex={dockTabIndex}
-                  >
-                    <Icon icon={canMute ? VolumeMute02Icon : paused ? PauseIcon : opt.icon} />
-                    <span>{canMute ? 'MUTE DEMO' : opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+          <div className="dock-pill dock-tuning">
+            <button
+              ref={popoverTriggerRef}
+              type="button"
+              className={`dock-btn is-icon dock-tuning-btn pressable${popoverOpen ? ' is-open' : ''}`}
+              onClick={() => {
+                onMarkInstant(false);
+                setPopoverOpen((v) => !v);
+              }}
+              aria-expanded={popoverOpen}
+              aria-controls="sonic-tuning-popover"
+              aria-label="Open visual feel and audio controls"
+              title="Controls"
+              tabIndex={dockTabIndex}
+            >
+              <Icon icon={SlidersHorizontalIcon} />
+            </button>
+          </div>
 
-            <div className="dock-pill dock-tuning">
+          {CAN_FULLSCREEN && (
+            <div className="dock-pill dock-fullscreen">
               <button
-                ref={popoverTriggerRef}
                 type="button"
-                className={`dock-btn is-icon dock-tuning-btn pressable${popoverOpen ? ' is-open' : ''}`}
-                onClick={() => {
-                  onMarkInstant(false);
-                  setPopoverOpen((v) => !v);
-                }}
-                aria-expanded={popoverOpen}
-                aria-controls="sonic-tuning-popover"
-                aria-label="Open visual feel and audio controls"
-                title="Controls"
+                className={`dock-btn is-icon pressable${isFullscreen ? ' is-open' : ''}`}
+                onClick={() => void toggleFullscreen()}
+                aria-label={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
+                title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
                 tabIndex={dockTabIndex}
               >
-                <Icon icon={SlidersHorizontalIcon} />
+                <Icon icon={isFullscreen ? ArrowShrink01Icon : ArrowExpand01Icon} />
               </button>
             </div>
-          </div>
+          )}
         </nav>
       </div>
     </>
