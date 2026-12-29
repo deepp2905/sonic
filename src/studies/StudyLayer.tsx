@@ -30,8 +30,6 @@ const warmed = new Set<StudyId>();
 interface StudyLayerProps {
   layerKey: number;
   id: StudyId;
-  /** Show at once instead of fading in */
-  instant: boolean;
   /** Another study was picked, so this one is on its way out */
   leaving: boolean;
   /** Nothing else is on the stage any more */
@@ -54,7 +52,6 @@ interface StudyLayerProps {
 export function StudyLayer({
   layerKey,
   id,
-  instant,
   leaving,
   alone,
   onGone,
@@ -70,9 +67,9 @@ export function StudyLayer({
   const loaded = phase !== 'loading';
   const [hasLoader] = useState(!ready);
   const [loaderGone, setLoaderGone] = useState(false);
-  const [mounted, setMounted] = useState(instant);
-  const [warm, setWarm] = useState(instant && ready);
-  const [settled, setSettled] = useState(warm);
+  const [mounted, setMounted] = useState(false);
+  const [warm, setWarm] = useState(false);
+  const [settled, setSettled] = useState(false);
   const shown = warm && alone && !leaving && (!hasLoader || loaderGone);
   const [stalled, setStalled] = useState(false);
   const loading = hasLoader && !shown && !leaving && !stalled;

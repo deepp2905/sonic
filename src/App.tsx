@@ -78,8 +78,8 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const handleSelectStudy = useCallback((index: number, viaKeyboard: boolean) => {
-    setInstantSwitch(viaKeyboard);
+  const handleSelectStudy = useCallback((index: number) => {
+    setInstantSwitch(false);
     setStudyIndex(index);
   }, []);
 
@@ -128,7 +128,6 @@ export function App() {
         paletteId={paletteId}
         fadePalette={autoPalette}
         reducedMotion={reducedMotion}
-        instantSwitch={instantSwitch}
         onLoadingChange={setLoading}
       />
 

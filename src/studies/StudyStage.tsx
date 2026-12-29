@@ -9,7 +9,6 @@ import { StudyLayer } from './StudyLayer';
 interface Layer {
   key: number;
   id: StudyId;
-  instant: boolean;
 }
 
 interface StudyStageProps {
@@ -21,7 +20,6 @@ interface StudyStageProps {
   /** Let a palette change flow in instead of switching at once */
   fadePalette: boolean;
   reducedMotion: boolean;
-  instantSwitch: boolean;
   onLoadingChange: (loading: boolean) => void;
 }
 
@@ -33,18 +31,16 @@ export function StudyStage({
   paletteId,
   fadePalette,
   reducedMotion,
-  instantSwitch,
   onLoadingChange,
 }: StudyStageProps) {
   const study = getStudyByIndex(studyIndex);
   const colors = usePaletteColors(paletteId, fadePalette);
-  const [layers, setLayers] = useState<Layer[]>(() => [{ key: 0, id: study.id, instant: false }]);
+  const [layers, setLayers] = useState<Layer[]>(() => [{ key: 0, id: study.id }]);
 
   const top = layers[layers.length - 1];
   if (top.id !== study.id) {
-    const next = { key: top.key + 1, id: study.id, instant: instantSwitch };
-    // Number keys switch at once. Otherwise the old study stays on the stage until it has left.
-    setLayers(instantSwitch ? [next] : [...layers, next]);
+    // The old study stays on the stage until it has left
+    setLayers([...layers, { key: top.key + 1, id: study.id }]);
   }
 
   const handleGone = useCallback((key: number) => {
@@ -55,7 +51,6 @@ export function StudyStage({
     <main
       className="sonic-stage"
       aria-label={`Active visualizer study: ${study.title}`}
-      data-instant={instantSwitch ? 'true' : undefined}
     >
       <div className="sonic-stage-surface">
         {layers.map((layer, index) => (
@@ -63,7 +58,6 @@ export function StudyStage({
             key={layer.key}
             layerKey={layer.key}
             id={layer.id}
-            instant={layer.instant}
             leaving={index < layers.length - 1}
             alone={layers.length === 1}
             onGone={handleGone}

@@ -45,7 +45,7 @@ interface LabShellProps {
   engine: AudioEngine;
   audioState: AudioEngineState;
   studyIndex: number;
-  onSelectStudy: (index: number, viaKeyboard: boolean) => void;
+  onSelectStudy: (index: number) => void;
   membraneVariant: MembraneVariant;
   onMembraneVariantChange: (variant: MembraneVariant) => void;
   studyTweaks: AllStudyTweaks;
@@ -234,7 +234,7 @@ export function LabShell({
     [autoPalette, paletteId, onAutoPaletteToggle, onPaletteChange, onMarkInstant]
   );
 
-  // Global keyboard shortcuts — zero animation (0ms instant switch)
+  // Global keyboard shortcuts: the controls change at once, while studies switch as they do from the menu
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -256,7 +256,7 @@ export function LabShell({
 
       if (e.key >= '1' && e.key <= '7') {
         e.preventDefault();
-        onSelectStudy(Number(e.key), true);
+        onSelectStudy(Number(e.key));
         return;
       }
 
@@ -362,7 +362,7 @@ export function LabShell({
     label: study.title,
     icon: STUDY_ICONS[study.id],
     active: study.index === studyIndex,
-    onSelect: () => onSelectStudy(study.index, false),
+    onSelect: () => onSelectStudy(study.index),
   }));
 
   return (

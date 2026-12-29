@@ -2,7 +2,7 @@
 
 > A restrained, experimental audio visualizer lab for deep minimal house, techno, and rave music — exploring **Pure CSS**, **Motion springs**, **GLSL shaders**, **Three.js**, and **architectural wireframes** as five focused studies.
 
-Built with a design-engineering bias toward **negative space, physical timing, and tactile UI**: asymmetric audio envelopes instead of raw FFT jitter, one motion engine per layer, zero animation on keyboard shortcuts, and a borderless frosted floating dock that disappears when idle.
+Built with a design-engineering bias toward **negative space, physical timing, and tactile UI**: asymmetric audio envelopes instead of raw FFT jitter, one motion engine per layer, no animation when the keyboard drives the controls, and a borderless frosted floating dock that disappears when idle.
 
 ---
 
@@ -84,7 +84,7 @@ Opens full-screen on `Corridor`, already playing, with `Auto` on: it starts at *
 
 - **Borderless frosted floating dock** (`backdrop-filter: blur(20px) saturate(140%)`, zero border) centered at the bottom edge.
 - **Auto-hides after 2.5s of mouse idle** (stays open while hovered or when a dock menu or the Tuning Popover is open). The projection canvas itself is hands-off — mouse movement only wakes the dock.
-- **Zero animation on keyboard shortcuts** (`data-instant`).
+- **Zero animation on keyboard shortcuts** (`data-instant`), except switching studies, which matches the menu.
 - **Compositor-only transitions** (`transform`, `opacity`, `clip-path`), custom easing (`cubic-bezier(0.23, 1, 0.32, 1)`), origin-aware popover scaling from `scale(0.95)`, `scale(0.97)` button press feedback, and `prefers-reduced-motion` support.
 - **Tabular numbers** (`font-variant-numeric: tabular-nums`) on all live audio and BPM readouts.
 
@@ -92,7 +92,7 @@ Opens full-screen on `Corridor`, already playing, with `Auto` on: it starts at *
 
 | Key | Action |
 | --- | --- |
-| `1` – `7` | Switch between Corridor, Ribbon, Sculpture, Shutter, Membrane, Cylinder and Horizon *(instant)* |
+| `1` – `7` | Switch between Corridor, Ribbon, Sculpture, Shutter, Membrane, Cylinder and Horizon, with the same transition as the menu |
 | `Space` | Play / pause the demo track, or mute / unmute live input |
 | `P` | Next palette, then `Auto` *(instant)* |
 | `F` | Toggle Fullscreen |
