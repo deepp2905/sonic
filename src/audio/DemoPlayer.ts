@@ -33,6 +33,9 @@ export class DemoPlayer {
   private running = false;
   /** Bumped on every start, stop and track change, so a slow download cannot play a stale track */
   private request = 0;
+  /** Where the track is, in seconds of the file, as of `markedAt` on the audio clock */
+  private position = LOOP_PAD_SEC;
+  private markedAt = 0;
 
   constructor(
     private readonly ctx: AudioContext,
@@ -48,7 +51,9 @@ export class DemoPlayer {
     void this.playCurrent();
   }
 
+  /** Pauses: the next start picks up from here */
   public stop(): void {
+    this.markPosition();
     this.running = false;
     this.request++;
     this.fadeOutVoice();
@@ -57,11 +62,14 @@ export class DemoPlayer {
   public setPreset(preset: GenrePreset): void {
     if (preset === this.preset) return;
     this.preset = preset;
+    this.fadeOutVoice();
+    this.position = LOOP_PAD_SEC;
     if (this.running) void this.playCurrent();
   }
 
   /** Speeds the recording up or down like a turntable, so the pitch moves with it */
   public setBpm(bpm: number): void {
+    this.markPosition();
     this.bpm = clampBpm(bpm);
     this.voice?.source.playbackRate.setTargetAtTime(this.playbackRate(), this.ctx.currentTime, 0.03);
   }
@@ -80,9 +88,22 @@ export class DemoPlayer {
     return this.bpm / DEMO_TRACKS[this.preset].bpm;
   }
 
+  private loopLength(): number {
+    const { bpm, bars } = DEMO_TRACKS[this.preset];
+    return (bars * 4 * 60) / bpm;
+  }
+
+  /** Call before anything that stops the track or changes its speed */
+  private markPosition(): void {
+    if (!this.voice) return;
+    const now = this.ctx.currentTime;
+    const played = this.position - LOOP_PAD_SEC + (now - this.markedAt) * this.playbackRate();
+    this.position = LOOP_PAD_SEC + (played % this.loopLength());
+    this.markedAt = now;
+  }
+
   private async playCurrent(): Promise<void> {
     const request = ++this.request;
-    const { bpm, bars } = DEMO_TRACKS[this.preset];
     this.fadeOutVoice();
 
     let buffer: AudioBuffer;
@@ -100,12 +121,18 @@ export class DemoPlayer {
     source.buffer = buffer;
     source.loop = true;
     source.loopStart = LOOP_PAD_SEC;
-    source.loopEnd = LOOP_PAD_SEC + (bars * 4 * 60) / bpm;
+    source.loopEnd = LOOP_PAD_SEC + this.loopLength();
     source.playbackRate.value = this.playbackRate();
 
     const gain = this.ctx.createGain();
     source.connect(gain).connect(this.destination);
-    source.start(0, LOOP_PAD_SEC);
+    if (this.position > LOOP_PAD_SEC) {
+      // Starting mid-track would click
+      gain.gain.setValueAtTime(0, this.ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(1, this.ctx.currentTime + FADE_SEC);
+    }
+    source.start(0, this.position);
+    this.markedAt = this.ctx.currentTime;
     this.voice = { source, gain };
   }
 

@@ -452,7 +452,7 @@ export class AudioEngine {
       if (this.spectrumAnalyser) this.demoDest.connect(this.spectrumAnalyser);
       this.demoDest.connect(ctx.destination);
       this.demoPlayer = new DemoPlayer(ctx, this.demoDest, this.tuning.bpm, this.preset, () => {
-        this.error = 'Could not load the demo track. Press Space to try again.';
+        this.error = 'Could not load the audio. Press Play Audio to try again.';
         this.demoAudible = false;
         this.demoStartMs = performance.now();
         this.emitState();
