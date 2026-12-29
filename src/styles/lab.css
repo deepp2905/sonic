@@ -64,18 +64,35 @@
   background-color: var(--bg);
 }
 
-.sonic-stage-surface {
+.sonic-stage-surface,
+.study-layer,
+.study-scene {
   position: absolute;
   inset: 0;
-  opacity: 1;
-  filter: blur(0px);
-  transition: opacity var(--dur-crossfade) var(--ease-out),
-    filter var(--dur-crossfade) var(--ease-out);
 }
 
-.sonic-stage-surface.is-transitioning {
-  opacity: 0.72;
-  filter: blur(2px);
+.study-layer {
+  isolation: isolate;
+}
+
+/* A new study dissolves in over the running one and settles from slightly larger */
+.study-scene {
+  overflow: hidden;
+  background-color: var(--bg);
+  /* Not quite 0, or the browser skips drawing it and the first heavy draw lands mid-dissolve */
+  opacity: 0.001;
+  transform: scale(1.04);
+  will-change: opacity, transform;
+  transition: opacity var(--dur-study) ease, transform var(--dur-study) var(--ease-out);
+}
+
+.study-scene.is-shown {
+  opacity: 1;
+  transform: none;
+}
+
+.study-scene.is-settled {
+  will-change: auto;
 }
 
 /* ==========================================================================

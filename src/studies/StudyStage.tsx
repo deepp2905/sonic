@@ -1,14 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { AudioEngine } from '../audio/AudioEngine';
-import { StageLoader } from '../components/StageLoader';
 import type { PaletteId } from '../theme/palettes';
 import { usePaletteColors } from '../theme/usePaletteColors';
-import { getStudyByIndex, type MembraneVariant } from './studies';
+import { getStudyByIndex, type MembraneVariant, type StudyId } from './studies';
 import type { AllStudyTweaks } from './studyTweaks';
-import { Study01Shutter } from './Study01Shutter';
-import { Study02Membrane } from './Study02Membrane';
-import { corridorChunk, horizonChunk, ribbonChunk, sculptureChunk } from './studyChunks';
-import { useStudyLoader } from './useStudyLoader';
+import { isStudyLoaded } from './studyChunks';
+import { StudyLayer } from './StudyLayer';
+
+/** Quick switching can stack dissolves. Browsers limit live WebGL canvases, so keep the pile small. */
+const MAX_LAYERS = 3;
+
+interface Layer {
+  key: number;
+  id: StudyId;
+  instant: boolean;
+}
 
 interface StudyStageProps {
   engine: AudioEngine;
@@ -34,25 +40,22 @@ export function StudyStage({
 }: StudyStageProps) {
   const study = getStudyByIndex(studyIndex);
   const colors = usePaletteColors(paletteId, fadePalette);
-  const phase = useStudyLoader(study.id);
-  const Corridor = corridorChunk.Component;
-  const Horizon = horizonChunk.Component;
-  const Ribbon = ribbonChunk.Component;
-  const Sculpture = sculptureChunk.Component;
-  const [transitioning, setTransitioning] = useState(false);
-  const prevStudyRef = useRef(studyIndex);
+  const [layers, setLayers] = useState<Layer[]>(() => [{ key: 0, id: study.id, instant: false }]);
 
-  useEffect(() => {
-    if (prevStudyRef.current === studyIndex) return;
-    prevStudyRef.current = studyIndex;
-    if (instantSwitch || reducedMotion) {
-      setTransitioning(false);
-      return;
-    }
-    setTransitioning(true);
-    const id = window.setTimeout(() => setTransitioning(false), 200);
-    return () => window.clearTimeout(id);
-  }, [studyIndex, instantSwitch, reducedMotion]);
+  const top = layers[layers.length - 1];
+  if (top.id !== study.id) {
+    // Number keys switch at once, and so does a study that opens on its loading bar
+    const cut = instantSwitch || !isStudyLoaded(study.id);
+    const next = { key: top.key + 1, id: study.id, instant: instantSwitch };
+    setLayers(cut ? [next] : [...layers.slice(1 - MAX_LAYERS), next]);
+  }
+
+  const handleSettled = useCallback((key: number) => {
+    setLayers((current) => {
+      const index = current.findIndex((layer) => layer.key === key);
+      return index > 0 ? current.slice(index) : current;
+    });
+  }, []);
 
   return (
     <main
@@ -60,74 +63,22 @@ export function StudyStage({
       aria-label={`Active visualizer study: ${study.title}`}
       data-instant={instantSwitch ? 'true' : undefined}
     >
-      <div
-        className={`sonic-stage-surface${transitioning && phase === 'ready' ? ' is-transitioning' : ''}`}
-      >
-        {phase !== 'ready' ? (
-          <StageLoader finishing={phase === 'finishing'} />
-        ) : (
-          <>
-            {study.id === 'shutter' && (
-              <Study01Shutter
-                engine={engine}
-                colors={colors}
-                reducedMotion={reducedMotion}
-                tweaks={studyTweaks.shutter}
-              />
-            )}
-            {study.id === 'membrane' && (
-              <Study02Membrane
-                engine={engine}
-                colors={colors}
-                reducedMotion={reducedMotion}
-                variant={membraneVariant}
-                tweaks={studyTweaks.membrane}
-              />
-            )}
-            {study.id === 'horizon' && Horizon && (
-              <Horizon
-                engine={engine}
-                colors={colors}
-                reducedMotion={reducedMotion}
-                tweaks={studyTweaks.horizon}
-              />
-            )}
-            {study.id === 'sculpture' && Sculpture && (
-              <Sculpture
-                engine={engine}
-                colors={colors}
-                reducedMotion={reducedMotion}
-                tweaks={studyTweaks.sculpture}
-              />
-            )}
-            {study.id === 'corridor' && Corridor && (
-              <Corridor
-                engine={engine}
-                colors={colors}
-                reducedMotion={reducedMotion}
-                corridorShape="cube"
-                tweaks={studyTweaks.corridor}
-              />
-            )}
-            {study.id === 'ribbon' && Ribbon && (
-              <Ribbon
-                engine={engine}
-                colors={colors}
-                reducedMotion={reducedMotion}
-                tweaks={studyTweaks.ribbon}
-              />
-            )}
-            {study.id === 'cylinder' && Corridor && (
-              <Corridor
-                engine={engine}
-                colors={colors}
-                reducedMotion={reducedMotion}
-                corridorShape="cylinder"
-                tweaks={studyTweaks.cylinder}
-              />
-            )}
-          </>
-        )}
+      <div className="sonic-stage-surface">
+        {layers.map((layer, index) => (
+          <StudyLayer
+            key={layer.key}
+            layerKey={layer.key}
+            id={layer.id}
+            instant={layer.instant}
+            covered={index < layers.length - 1}
+            onSettled={handleSettled}
+            engine={engine}
+            colors={colors}
+            reducedMotion={reducedMotion}
+            membraneVariant={membraneVariant}
+            studyTweaks={studyTweaks}
+          />
+        ))}
       </div>
     </main>
   );

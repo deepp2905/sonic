@@ -20,7 +20,7 @@
   --dur-hover: 160ms;
   --dur-popover-in: 180ms;
   --dur-popover-out: 140ms;
-  --dur-crossfade: 200ms;
+  --dur-study: 500ms;
   --dur-hud: 220ms;
 
   /* Radii & Spacing */
@@ -340,12 +340,11 @@ input:focus-visible {
   :root {
     --dur-press: 0ms;
     --dur-hover: 0ms;
-    --dur-crossfade: 120ms;
+    --dur-study: 200ms;
   }
 
-  .sonic-stage-surface {
+  .study-scene {
     transform: none !important;
-    filter: none !important;
   }
 }
 
@@ -353,10 +352,9 @@ input:focus-visible {
 :root[data-reduced-motion='true'] {
   --dur-press: 0ms;
   --dur-hover: 0ms;
-  --dur-crossfade: 120ms;
+  --dur-study: 200ms;
 }
 
-:root[data-reduced-motion='true'] .sonic-stage-surface {
+:root[data-reduced-motion='true'] .study-scene {
   transform: none !important;
-  filter: none !important;
 }
