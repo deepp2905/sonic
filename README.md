@@ -71,7 +71,7 @@ Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weig
 
 ## Palette & Mode System
 
-8 dark palettes (`src/theme/palettes.ts` + `src/styles/tokens.css`), using native CSS `oklch()` with sRGB fallbacks. Every study draws with the same five palette colours (`getVisualStops`); pick a palette from the dock circles or with `P`. The colour wheel on the far left shuffles through all of them, holding each for 2 seconds and easing into the next over 2.
+8 dark palettes (`src/theme/palettes.ts` + `src/styles/tokens.css`), using native CSS `oklch()` with sRGB fallbacks. Every study draws with the same five palette colours (`getVisualStops`); pick a palette from the dock's color menu or with `P`. `Auto`, at the top of that menu, shuffles through all of them, holding each for 2 seconds and easing into the next over 2.
 
 - **Brutalist Monochrome:** `Raw Void`, `Mineral Slate`, `Infrared`, `Phosphor Acid`
 - **OKLCH Spectral Gradients:** `Sunrise`, `Thermal`, `Afterglow`, `Glacial Cobalt`
@@ -83,7 +83,7 @@ Opens full-screen in **OKLCH Sunrise** (`01 / Shutter`), already playing.
 ## UI & Motion Craft
 
 - **Borderless frosted floating dock** (`backdrop-filter: blur(20px) saturate(140%)`, zero border) centered at the bottom edge.
-- **Auto-hides after 2.5s of mouse idle** (stays open while hovered or when the Tuning Popover is open). The projection canvas itself is hands-off — mouse movement only wakes the dock.
+- **Auto-hides after 2.5s of mouse idle** (stays open while hovered or when a dock menu or the Tuning Popover is open). The projection canvas itself is hands-off — mouse movement only wakes the dock.
 - **Zero animation on keyboard shortcuts** (`data-instant`).
 - **Compositor-only transitions** (`transform`, `opacity`, `clip-path`), custom easing (`cubic-bezier(0.23, 1, 0.32, 1)`), origin-aware popover scaling from `scale(0.95)`, `scale(0.97)` button press feedback, and `prefers-reduced-motion` support.
 - **Tabular numbers** (`font-variant-numeric: tabular-nums`) on all live audio and BPM readouts.
@@ -135,6 +135,7 @@ src/
     lab.css             # Borderless frosted floating dock, tuning popover, study styles
   components/
     LabShell.tsx        # Full-screen stage, floating dock, fullscreen, idle auto-hide, hotkeys
+    DockMenu.tsx        # Dock pill that opens a menu above it (studies, palettes)
     TuningPopover.tsx   # Study sliders, genre feel, audio response, beat sync
     TelemetryMeters.tsx # Tabular-nums SUB/KCK/MID/AIR bars mutated via direct DOM refs
   studies/
@@ -150,7 +151,7 @@ src/
 
 - **React 19** + **TypeScript** + **Vite 6**
 - **Web Audio API** (`AnalyserNode`, `getDisplayMedia`, `getUserMedia`, looped `AudioBufferSourceNode`)
-- **Three.js** + **Motion (`motion/react`)** + **Lucide Icons**
+- **Three.js** + **Motion (`motion/react`)** + **Hugeicons** (Stroke Rounded)
 - **Geist** & **Geist Mono** typography
 
 ---

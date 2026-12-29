@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Maximize2,
-  Minimize2,
-  Pause,
-  Play,
-  SlidersHorizontal,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+import ArrowExpand01Icon from '@hugeicons/core-free-icons/ArrowExpand01Icon';
+import ArrowShrink01Icon from '@hugeicons/core-free-icons/ArrowShrink01Icon';
+import ArrowUp01Icon from '@hugeicons/core-free-icons/ArrowUp01Icon';
+import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
+import Mic01Icon from '@hugeicons/core-free-icons/Mic01Icon';
+import PauseIcon from '@hugeicons/core-free-icons/PauseIcon';
+import PlayIcon from '@hugeicons/core-free-icons/PlayIcon';
+import SlidersHorizontalIcon from '@hugeicons/core-free-icons/SlidersHorizontalIcon';
+import UnfoldMoreIcon from '@hugeicons/core-free-icons/UnfoldMoreIcon';
+import VolumeMute02Icon from '@hugeicons/core-free-icons/VolumeMute02Icon';
 import type {
   AudioEngine,
   AudioEngineState,
@@ -20,6 +21,7 @@ import {
   getNextPaletteId,
   getPalette,
   getPalettesByFamily,
+  type PaletteDefinition,
   type PaletteId,
 } from '../theme/palettes';
 import {
@@ -29,6 +31,8 @@ import {
   type StudyId,
 } from '../studies/studies';
 import type { AllStudyTweaks, TweakValue } from '../studies/studyTweaks';
+import { DockMenu, type DockMenuItem } from './DockMenu';
+import { Icon } from './Icon';
 import { TuningPopover } from './TuningPopover';
 
 interface LabShellProps {
@@ -57,11 +61,21 @@ interface LabShellProps {
   onMarkInstant: (instant: boolean) => void;
 }
 
-const SOURCE_OPTIONS: readonly { id: AudioSourceType; label: string; hint: string }[] = [
-  { id: 'demo', label: 'DEMO', hint: 'Built-in house, techno and rave tracks' },
-  { id: 'device', label: 'DEVICE', hint: 'Capture system / tab audio (Spotify, YouTube)' },
-  { id: 'mic', label: 'MIC', hint: 'Raw microphone input (no browser DSP)' },
-];
+const SOURCE_OPTIONS = [
+  { id: 'demo', label: 'PLAY DEMO', icon: PlayIcon, hint: 'Built-in house, techno and rave tracks' },
+  { id: 'device', label: 'DEVICE', icon: ComputerIcon, hint: 'Capture system / tab audio (Spotify, YouTube)' },
+  { id: 'mic', label: 'MIC', icon: Mic01Icon, hint: 'Raw microphone input (no browser DSP)' },
+] as const;
+
+/** Auto shows a colour wheel, so it reads as "all of them" beside the single palettes */
+const AUTO_SWATCH = 'conic-gradient(#ff3b30, #ffb000, #c8ff00, #2fd6c3, #2f6bff, #b14bff, #ff3b30)';
+
+function paletteSwatch(palette: PaletteDefinition): string {
+  const { bg, accent } = palette.tokens;
+  return palette.family === 'oklch'
+    ? buildPaletteGradient(palette.tokens, 135)
+    : `linear-gradient(135deg, ${bg} 0%, ${bg} 50%, ${accent} 50%, ${accent} 100%)`;
+}
 
 // Phones and tablets cannot share the sound they are playing, so only DEMO and MIC make sense there
 const CAN_SHARE_DEVICE_AUDIO =
@@ -96,6 +110,7 @@ export function LabShell({
   onMarkInstant,
 }: LabShellProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'study' | 'color' | null>(null);
   const [dockIdle, setDockIdle] = useState(false);
   const [dockHovered, setDockHovered] = useState(false);
   const [dockFocused, setDockFocused] = useState(false);
@@ -137,7 +152,7 @@ export function LabShell({
 
   // Auto-hide dock after ~2.5s of no pointer movement (stays visible while hovered, keyboard-focused or panel open)
   useEffect(() => {
-    if (popoverOpen || dockHovered || dockFocused) {
+    if (popoverOpen || openMenu || dockHovered || dockFocused) {
       setDockIdle(false);
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
@@ -181,7 +196,7 @@ export function LabShell({
         idleTimerRef.current = null;
       }
     };
-  }, [popoverOpen, dockHovered, dockFocused, onMarkInstant]);
+  }, [popoverOpen, openMenu, dockHovered, dockFocused, onMarkInstant]);
 
   // Global keyboard shortcuts — zero animation (0ms instant switch)
   useEffect(() => {
@@ -210,8 +225,10 @@ export function LabShell({
       }
 
       if (e.code === 'Space' || e.key === ' ') {
-        // Let Space open and close a focused panel section instead of muting
-        if (target?.closest('.panel-section-toggle')) return;
+        // Let Space press a focused panel section, or a dock menu reached by keyboard, instead of muting
+        if (target?.closest('.panel-section-toggle') || target?.matches('.dock-menu :focus-visible')) {
+          return;
+        }
         e.preventDefault();
         void engine.togglePlayOrMute();
         return;
@@ -243,10 +260,11 @@ export function LabShell({
         return;
       }
 
-      if (e.key === 'Escape' && popoverOpen) {
+      if (e.key === 'Escape' && (popoverOpen || openMenu)) {
         e.preventDefault();
         onMarkInstant(true);
         setPopoverOpen(false);
+        setOpenMenu(null);
       }
     };
 
@@ -256,6 +274,7 @@ export function LabShell({
     engine,
     paletteId,
     popoverOpen,
+    openMenu,
     onSelectStudy,
     onPaletteChange,
     onMarkInstant,
@@ -277,16 +296,61 @@ export function LabShell({
     [engine]
   );
 
+  const handleStudyMenu = useCallback(
+    (open: boolean, viaKeyboard: boolean) => {
+      onMarkInstant(viaKeyboard);
+      setOpenMenu((current) => (open ? 'study' : current === 'study' ? null : current));
+    },
+    [onMarkInstant]
+  );
+
+  const handleColorMenu = useCallback(
+    (open: boolean, viaKeyboard: boolean) => {
+      onMarkInstant(viaKeyboard);
+      setOpenMenu((current) => (open ? 'color' : current === 'color' ? null : current));
+    },
+    [onMarkInstant]
+  );
+
+  /** Pressing the source in use plays / mutes the demo, or pauses / resumes live input */
+  const handleSourcePress = (id: AudioSourceType) => {
+    if (id === audioState.source) {
+      void engine.togglePlayOrMute();
+      return;
+    }
+    void engine.setSource(id);
+    if (id === 'demo' && !engine.getState().demoAudible) void engine.togglePlayOrMute();
+  };
+
   const isDockHidden = dockIdle;
-  const isDemoSource = audioState.source === 'demo';
-  const playMuteActive = isDemoSource ? audioState.demoAudible : audioState.playing;
-  const playMuteLabel = isDemoSource
-    ? audioState.demoAudible
-      ? 'Mute Demo Track (Space)'
-      : 'Play Demo Track (Space)'
-    : audioState.playing
-      ? 'Pause Live Audio Analysis (Space)'
-      : 'Resume Live Audio Analysis (Space)';
+  const dockTabIndex = isDockHidden ? -1 : 0;
+
+  const studyItems: DockMenuItem[] = STUDIES.map((study) => ({
+    id: study.id,
+    label: `STUDY ${study.index}`,
+    detail: study.id.toUpperCase(),
+    active: study.index === studyIndex,
+    onSelect: () => onSelectStudy(study.index, false),
+  }));
+
+  const colorItems: DockMenuItem[] = [
+    {
+      id: 'auto',
+      label: 'AUTO',
+      swatch: AUTO_SWATCH,
+      active: autoPalette,
+      onSelect: () => {
+        if (!autoPalette) onAutoPaletteToggle();
+      },
+    },
+    ...dockPalettes.map((palette) => ({
+      id: palette.id,
+      label: palette.label.toUpperCase(),
+      swatch: paletteSwatch(palette),
+      active: !autoPalette && palette.id === paletteId,
+      onSelect: () => onPaletteChange(palette.id, false),
+    })),
+  ];
 
   return (
     <>
@@ -309,7 +373,7 @@ export function LabShell({
             href="https://deeepatel.com"
             target="_blank"
             rel="noopener"
-            tabIndex={isDockHidden ? -1 : 0}
+            tabIndex={dockTabIndex}
             onClick={(e) => {
               // The tap that wakes a hidden bar should not also open the link
               if (wakeTapRef.current && e.detail > 0) e.preventDefault();
@@ -390,149 +454,99 @@ export function LabShell({
         onBlur={() => setDockFocused(false)}
       >
         <nav className="floating-dock" aria-label="SONIC Visualizer Controls">
-          {/* Study Switcher 01–07 */}
-          <div className="dock-group dock-studies" role="tablist" aria-label="Studies 01 to 07">
-            {STUDIES.map((study) => {
-              const active = study.index === studyIndex;
-              return (
-                <button
-                  key={study.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  className={`dock-study-btn pressable tabular${active ? ' is-active' : ''}`}
-                  onClick={() => onSelectStudy(study.index, false)}
-                  title={`${study.title} (${study.stack}) · Key ${study.index}`}
-                  tabIndex={isDockHidden ? -1 : 0}
-                >
-                  {active && (
-                    <span
-                      className="dock-study-dot"
-                      style={{ backgroundColor: 'var(--accent)' }}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span>{study.code}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <span className="dock-divider" aria-hidden="true" />
-
-          {/* Audio Sources: DEMO | DEVICE | MIC (no DEVICE on phones and tablets) */}
-          <div className="dock-group dock-sources" role="group" aria-label="Audio source">
-            {AVAILABLE_SOURCES.map((opt) => {
-              const active = audioState.source === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`dock-source-btn pressable tabular${active ? ' is-active' : ''}`}
-                  onClick={() => void engine.setSource(opt.id)}
-                  title={opt.hint}
-                  tabIndex={isDockHidden ? -1 : 0}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <span className="dock-divider" aria-hidden="true" />
-
-          {/* Palette Circles */}
-          <div className="dock-palette-group" role="group" aria-label="Color palettes">
-            <button
-              type="button"
-              className={`dock-color-circle dock-color-auto pressable${autoPalette ? ' is-active' : ''}`}
-              onClick={onAutoPaletteToggle}
-              aria-label="Auto palette"
-              aria-pressed={autoPalette}
-              title="Auto · shuffles through every palette"
-              tabIndex={isDockHidden ? -1 : 0}
-            />
-            {dockPalettes.map((palette) => {
-              const active = !autoPalette && palette.id === paletteId;
-              const tokens = palette.tokens;
-              const fill =
-                palette.family === 'oklch'
-                  ? buildPaletteGradient(tokens, 135)
-                  : `linear-gradient(135deg, ${tokens.bg} 0%, ${tokens.bg} 50%, ${tokens.accent} 50%, ${tokens.accent} 100%)`;
-              return (
-                <button
-                  key={palette.id}
-                  type="button"
-                  className={`dock-color-circle pressable${active ? ' is-active' : ''}`}
-                  style={{ background: fill }}
-                  onClick={() => onPaletteChange(palette.id, false)}
-                  aria-label={palette.label}
-                  aria-pressed={active}
-                  title={palette.label}
-                  tabIndex={isDockHidden ? -1 : 0}
-                />
-              );
-            })}
-          </div>
-
-          <span className="dock-divider" aria-hidden="true" />
-
-          {/* Utility Icon Actions: Play/Mute, Tuning Inspector, Fullscreen */}
-          <div className="dock-group dock-actions">
-            <button
-              type="button"
-              className={`dock-icon-btn pressable${playMuteActive ? ' is-active' : ''}`}
-              onClick={() => void engine.togglePlayOrMute()}
-              aria-label={playMuteLabel}
-              title={playMuteLabel}
-              tabIndex={isDockHidden ? -1 : 0}
+          <div className="dock-cluster">
+            <DockMenu
+              id="sonic-study-menu"
+              label={`Study: ${activeStudy.title}`}
+              items={studyItems}
+              open={openMenu === 'study'}
+              onOpenChange={handleStudyMenu}
+              tabIndex={dockTabIndex}
             >
-              {isDemoSource ? (
-                audioState.demoAudible ? (
-                  <Volume2 size={14} strokeWidth={1.5} />
-                ) : (
-                  <VolumeX size={14} strokeWidth={1.5} />
-                )
-              ) : audioState.playing ? (
-                <Pause size={14} strokeWidth={1.5} />
-              ) : (
-                <Play size={14} strokeWidth={1.5} />
-              )}
-            </button>
+              <span>STUDY {studyIndex}</span>
+              <Icon icon={ArrowUp01Icon} />
+            </DockMenu>
 
-            <button
-              ref={popoverTriggerRef}
-              type="button"
-              className={`dock-icon-btn dock-tuning-btn pressable${popoverOpen ? ' is-active' : ''}`}
-              onClick={() => {
-                onMarkInstant(false);
-                setPopoverOpen((v) => !v);
-              }}
-              aria-expanded={popoverOpen}
-              aria-controls="sonic-tuning-popover"
-              aria-label="Open visual feel and audio controls"
-              title={`Controls · ${activePalette.label}`}
-              tabIndex={isDockHidden ? -1 : 0}
+            <DockMenu
+              id="sonic-color-menu"
+              label={`Color palette: ${autoPalette ? 'Auto' : activePalette.label}`}
+              items={colorItems}
+              open={openMenu === 'color'}
+              onOpenChange={handleColorMenu}
+              tabIndex={dockTabIndex}
             >
-              <SlidersHorizontal size={14} strokeWidth={1.5} />
-            </button>
+              <span
+                className="dock-swatch"
+                style={{ background: autoPalette ? AUTO_SWATCH : paletteSwatch(activePalette) }}
+                aria-hidden="true"
+              />
+              <span>{autoPalette ? 'AUTO' : activePalette.label.toUpperCase()}</span>
+              <Icon icon={UnfoldMoreIcon} />
+            </DockMenu>
 
             {CAN_FULLSCREEN && (
-              <button
-                type="button"
-                className={`dock-icon-btn pressable${isFullscreen ? ' is-active' : ''}`}
-                onClick={() => void toggleFullscreen()}
-                aria-label={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
-                title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
-                tabIndex={isDockHidden ? -1 : 0}
-              >
-                {isFullscreen ? (
-                  <Minimize2 size={14} strokeWidth={1.5} />
-                ) : (
-                  <Maximize2 size={14} strokeWidth={1.5} />
-                )}
-              </button>
+              <div className="dock-pill dock-fullscreen">
+                <button
+                  type="button"
+                  className={`dock-btn is-icon pressable${isFullscreen ? ' is-open' : ''}`}
+                  onClick={() => void toggleFullscreen()}
+                  aria-label={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
+                  title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
+                  tabIndex={dockTabIndex}
+                >
+                  <Icon icon={isFullscreen ? ArrowShrink01Icon : ArrowExpand01Icon} />
+                </button>
+              </div>
             )}
+          </div>
+
+          <div className="dock-cluster">
+            {/* Audio sources: demo, device, mic (no device on phones and tablets) */}
+            <div className="dock-pill dock-sources" role="group" aria-label="Audio source">
+              {AVAILABLE_SOURCES.map((opt) => {
+                const active = audioState.source === opt.id;
+                const canMute = opt.id === 'demo' && active && audioState.demoAudible;
+                const paused = opt.id !== 'demo' && active && !audioState.playing;
+                const action = !active
+                  ? opt.hint
+                  : opt.id === 'demo'
+                    ? `${canMute ? 'Mute' : 'Play'} demo track (Space)`
+                    : `${paused ? 'Resume' : 'Pause'} live audio (Space)`;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`dock-btn pressable tabular${active ? ' is-active' : ''}`}
+                    onClick={() => handleSourcePress(opt.id)}
+                    aria-pressed={active}
+                    title={action}
+                    tabIndex={dockTabIndex}
+                  >
+                    <Icon icon={canMute ? VolumeMute02Icon : paused ? PauseIcon : opt.icon} />
+                    <span>{canMute ? 'MUTE DEMO' : opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="dock-pill">
+              <button
+                ref={popoverTriggerRef}
+                type="button"
+                className={`dock-btn is-icon dock-tuning-btn pressable${popoverOpen ? ' is-open' : ''}`}
+                onClick={() => {
+                  onMarkInstant(false);
+                  setPopoverOpen((v) => !v);
+                }}
+                aria-expanded={popoverOpen}
+                aria-controls="sonic-tuning-popover"
+                aria-label="Open visual feel and audio controls"
+                title="Controls"
+                tabIndex={dockTabIndex}
+              >
+                <Icon icon={SlidersHorizontalIcon} />
+              </button>
+            </div>
           </div>
         </nav>
       </div>

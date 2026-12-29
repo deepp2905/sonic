@@ -7,7 +7,12 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { Check, ChevronDown, Copy, RotateCcw, X } from 'lucide-react';
+import ArrowDown01Icon from '@hugeicons/core-free-icons/ArrowDown01Icon';
+import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
+import Copy01Icon from '@hugeicons/core-free-icons/Copy01Icon';
+import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
+import Undo02Icon from '@hugeicons/core-free-icons/Undo02Icon';
+import { Icon } from './Icon';
 import {
   GENRE_PRESETS,
   type AudioEngine,
@@ -261,7 +266,7 @@ function PanelSection({ label, open, onToggle, tabIndex, children }: PanelSectio
           tabIndex={tabIndex}
         >
           <span className="section-label">{label}</span>
-          <ChevronDown className="panel-section-chevron" size={14} strokeWidth={1.5} aria-hidden="true" />
+          <Icon icon={ArrowDown01Icon} size={14} className="panel-section-chevron" />
         </button>
       </h3>
       <div id={contentId} className="panel-section-clip" inert={!open}>
@@ -393,7 +398,7 @@ export function TuningPopover({
             title="Close"
             tabIndex={tabIndex}
           >
-            <X size={14} strokeWidth={1.5} />
+            <Icon icon={Cancel01Icon} size={14} />
           </button>
         </div>
 
@@ -606,7 +611,7 @@ export function TuningPopover({
             onClick={() => void handleCopyValues()}
             tabIndex={tabIndex}
           >
-            {copied ? <Check size={12} strokeWidth={1.75} /> : <Copy size={12} strokeWidth={1.5} />}
+            <Icon icon={copied ? Tick02Icon : Copy01Icon} size={12} />
             <span>{copied ? 'Copied' : 'Copy Values'}</span>
           </button>
           <button
@@ -618,7 +623,7 @@ export function TuningPopover({
             }}
             tabIndex={tabIndex}
           >
-            <RotateCcw size={12} strokeWidth={1.5} />
+            <Icon icon={Undo02Icon} size={12} />
             <span>Reset</span>
           </button>
         </div>
