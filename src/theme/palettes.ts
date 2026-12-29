@@ -343,6 +343,16 @@ export function buildPaletteGradient(
   return `linear-gradient(${angleDeg}deg, ${stops.join(', ')})`;
 }
 
+/** Every palette's gradient end to end, each blending into the next */
+export function buildAllPalettesGradient(): string {
+  const stops = PALETTES.flatMap((palette) => getVisualStops(palette.id));
+  // Mixing in OKLab keeps the blends between palettes from turning grey
+  const direction = CSS.supports('background', 'linear-gradient(to right in oklab, red, blue)')
+    ? 'to right in oklab'
+    : 'to right';
+  return `linear-gradient(${direction}, ${stops.join(', ')})`;
+}
+
 export function applyThemeToDocument(paletteId: PaletteId): void {
   document.documentElement.setAttribute('data-palette', paletteId);
 }

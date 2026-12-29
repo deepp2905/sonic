@@ -1,3 +1,7 @@
+import { buildAllPalettesGradient } from '../theme/palettes';
+
+const GRADIENT = { backgroundImage: buildAllPalettesGradient() };
+
 interface StageLoaderProps {
   finishing: boolean;
   leaving: boolean;
@@ -12,7 +16,9 @@ export function StageLoader({ finishing, leaving }: StageLoaderProps) {
       aria-label="Loading"
     >
       <div className="stage-loader-track">
-        <div className="stage-loader-fill" />
+        <div className="stage-loader-fill">
+          <div className="stage-loader-colors" style={GRADIENT} />
+        </div>
       </div>
     </div>
   );
