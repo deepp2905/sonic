@@ -740,20 +740,6 @@
   grid-template-columns: repeat(3, 1fr);
 }
 
-.tweak-bool.is-genre {
-  grid-template-columns: repeat(4, auto);
-}
-
-.tweak-bool.is-genre .tweak-bool-btn {
-  padding: 0 6px;
-}
-
-/* The genre AUTO is using right now */
-.tweak-bool-btn.is-heard {
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--dock-active-pill);
-}
-
 .tweak-bool.compact {
   display: inline-grid;
   grid-template-columns: auto auto;

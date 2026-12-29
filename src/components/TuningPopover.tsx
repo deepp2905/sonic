@@ -55,7 +55,7 @@ interface TuningPopoverProps {
   ) => void;
   onResetStudyTweaks: (studyId: StudyId) => void;
   paletteId: PaletteId;
-  onGenrePresetChange: (preset: GenrePreset | 'auto') => void;
+  onGenrePresetChange: (preset: GenrePreset) => void;
   onTuningChange: (partial: Partial<AudioTuning>) => void;
 }
 
@@ -358,7 +358,7 @@ export function TuningPopover({
     string,
     TweakValue
   >;
-  const { tuning, preset, autoGenre } = audioState;
+  const { tuning, preset } = audioState;
   // The demo has a set tempo; live input shows the tempo being heard
   const isDemo = audioState.source === 'demo';
   const tempo = Math.round(isDemo ? tuning.bpm : audioState.detectedBpm);
@@ -370,7 +370,7 @@ export function TuningPopover({
       palette: paletteId,
       ...(activeStudy.id === 'membrane' ? { variant: membraneVariant } : {}),
       tweaks: studyTweaks[activeStudy.id],
-      audio: { preset, autoGenre, ...tuning, bpm: tempo },
+      audio: { preset, ...tuning, bpm: tempo },
     };
     const text = JSON.stringify(payload, null, 2);
     try {
@@ -529,43 +529,32 @@ export function TuningPopover({
           })}
 
           <PanelSection label="Audio Response" {...sectionProps('response')}>
-            <div className="tweak-bool is-genre" role="group" aria-label="Genre feel">
-              <button
-                type="button"
-                className={`tweak-bool-btn pressable${autoGenre ? ' is-active' : ''}`}
-                aria-pressed={autoGenre}
-                onClick={() => {
-                  playChoice(autoGenre, 0, PRESET_LIST.length + 1);
-                  onGenrePresetChange('auto');
-                }}
-                aria-description="Picks the feel from what the mic hears"
-                data-tip="Picks the feel from what the mic hears"
-                tabIndex={tabIndex}
-              >
-                AUTO
-              </button>
-              {PRESET_LIST.map((id, index) => {
-                const cfg = GENRE_PRESETS[id];
-                const active = !autoGenre && preset === id;
-                const heard = autoGenre && preset === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`tweak-bool-btn pressable${active ? ' is-active' : ''}${heard ? ' is-heard' : ''}`}
-                    aria-pressed={active}
-                    aria-label={heard ? `${cfg.label}, chosen by Auto` : undefined}
-                    onClick={() => {
-                      playChoice(active, index + 1, PRESET_LIST.length + 1);
-                      onGenrePresetChange(id);
-                    }}
-                    tabIndex={tabIndex}
-                  >
-                    {cfg.label}
-                  </button>
-                );
-              })}
-            </div>
+            {/* Live input always picks its own genre feel, so there is nothing to choose there */}
+            {audioState.source === 'demo' && (
+              <div className="tweak-field">
+                <span className="tweak-label">Demo Track</span>
+                <div className="tweak-bool is-three" role="group" aria-label="Demo Track">
+                  {PRESET_LIST.map((id, index) => {
+                    const active = preset === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          playChoice(active, index, PRESET_LIST.length);
+                          onGenrePresetChange(id);
+                        }}
+                        tabIndex={tabIndex}
+                      >
+                        {GENRE_PRESETS[id].label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <PillSlider
               label="Gain"

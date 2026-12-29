@@ -140,10 +140,8 @@ export interface AudioEngineState {
   playing: boolean;
   /** In 'demo' mode: false = silent-safe deterministic pulse, true = the genre's track plays aloud */
   demoAudible: boolean;
-  /** Genre feel in use: the user's pick, or what AUTO last heard */
+  /** Genre feel in use: the demo track's own, or what live input last sounded like */
   preset: GenrePreset;
-  /** True when the feel follows the music on live input */
-  autoGenre: boolean;
   tuning: AudioTuning;
   /** Live BeatClock estimated BPM */
   detectedBpm: number;
@@ -234,7 +232,6 @@ export class AudioEngine {
   private source: AudioSourceType = 'demo';
   private playing = true;
   private demoAudible = false;
-  private autoGenre = true;
   private readonly bandAverages = new Float32Array(4);
   private readonly spectrumAverages = new Float32Array(SPECTRUM_BINS);
   private error: string | null = null;
@@ -361,7 +358,6 @@ export class AudioEngine {
       playing: this.playing,
       demoAudible: this.demoAudible,
       preset: this.preset,
-      autoGenre: this.autoGenre,
       tuning: { ...this.tuning },
       detectedBpm: bc.bpm,
       beatConfidence: bc.confidence,
@@ -775,20 +771,12 @@ export class AudioEngine {
     this.emitState();
   }
 
+  /** Pick the demo track, and with it the genre feel. Live input picks its own feel. */
   public setGenrePreset(preset: GenrePreset): void {
-    this.autoGenre = false;
-    this.applyGenre(preset);
+    if (this.source === 'demo') this.applyGenre(preset);
   }
 
-  /** Let live input pick the genre feel. The demo keeps the genre it is playing. */
-  public enableAutoGenre(): void {
-    if (this.autoGenre) return;
-    this.autoGenre = true;
-    this.genreDetector.reset();
-    this.emitState();
-  }
-
-  /** Move to the genre AUTO heard, keeping any slider the user has changed */
+  /** Move to the genre just heard on live input, keeping any slider the user has changed */
   private followGenre(preset: GenrePreset): void {
     const from = GENRE_PRESETS[this.preset].tuning;
     const to = GENRE_PRESETS[preset].tuning;
@@ -1203,7 +1191,7 @@ export class AudioEngine {
       this.frame.tension = ss.tension;
       this.frame.dropTrigger = ss.dropTrigger;
 
-      if (this.autoGenre && this.source !== 'demo') {
+      if (this.source !== 'demo') {
         const heard = this.genreDetector.update(dtMs, feats, bc, ss, this.source, this.preset);
         if (heard !== this.preset) this.followGenre(heard);
       }

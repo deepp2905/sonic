@@ -45,18 +45,18 @@ All three are [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (public 
 ### How Motion Follows Sound
 Hits follow the live loudness of the bass, mids and highs (`src/audio/LiveLevels.ts`), so they land with the sound and their size follows how loud it is. A detected drum only adds a small accent. The tempo tracker sets the slow things: travel speed, the BPM readout, genre and song structure.
 
-### Genre Feel (`AUTO` / `HOUSE` / `TECHNO` / `RAVE`)
+### Genre Feel (`HOUSE` / `TECHNO` / `RAVE`)
 Each genre moves every study differently. House rolls in long, rounded waves; techno locks into blocks and rings that trade sides on the beat; rave is faster, spikier and mirrored.
 
-**`AUTO`** *(default)* listens on `DEVICE` and `MIC` and picks the genre from tempo, how busy the mids are, and brightness (`src/audio/GenreDetector.ts`). It decides after about 8 seconds, needs clear evidence to change, and blends over about 2 seconds. In `DEMO` it keeps the genre the demo is playing. Pressing a genre pins it.
+On `DEVICE` and `MIC` the genre is always picked automatically, from tempo, how busy the mids are, and brightness (`src/audio/GenreDetector.ts`). It decides after about 8 seconds, needs clear evidence to change, and blends over about 2 seconds. In `DEMO` the genre is the track's own; pick the track in the Tweak panel.
 
 Each genre also sets its own response:
 
 | Preset | Tempo | Attack | Release | Gain | Character |
 | --- | --- | --- | --- | --- | --- |
-| **`HOUSE`** | `128 BPM` | `20 ms` | `260 ms` | `0.95×` | Liquid, warm, restrained |
-| **`TECHNO`** | `130 BPM` | `10 ms` | `140 ms` | `1.15×` | Sharp, stark, architectural snap |
-| **`RAVE`** | `140 BPM` | `12 ms` | `210 ms` | `1.35×` | Dynamic headroom & drop contrast |
+| **`HOUSE`** | `128 BPM` | `20 ms` | `260 ms` | `1.15×` | Liquid, warm, restrained |
+| **`TECHNO`** | `130 BPM` | `10 ms` | `140 ms` | `1.3×` | Sharp, stark, architectural snap |
+| **`RAVE`** | `140 BPM` | `12 ms` | `210 ms` | `1.45×` | Dynamic headroom & drop contrast |
 
 ### Curated Signals
 Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weighted signals:
@@ -140,7 +140,7 @@ src/
     LabShell.tsx        # Full-screen stage, floating dock, fullscreen, idle auto-hide, hotkeys
     DockMenu.tsx        # Dock pill that opens the study menu above it
     SwapLabel.tsx       # Study and palette names that change in place
-    TuningPopover.tsx   # Study sliders, genre feel, audio response, beat sync
+    TuningPopover.tsx   # Study sliders, demo track, audio response, beat sync
     StatusBanner.tsx    # Toasts at the top of the stage
     Tooltips.tsx        # One tip for every control with data-tip
     TelemetryMeters.tsx # Tabular-nums SUB/KCK/MID/AIR bars mutated via direct DOM refs

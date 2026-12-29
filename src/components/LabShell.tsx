@@ -316,10 +316,7 @@ export function LabShell({
   ]);
 
   const handleGenrePresetChange = useCallback(
-    (preset: GenrePreset | 'auto') => {
-      if (preset === 'auto') engine.enableAutoGenre();
-      else engine.setGenrePreset(preset);
-    },
+    (preset: GenrePreset) => engine.setGenrePreset(preset),
     [engine]
   );
 
