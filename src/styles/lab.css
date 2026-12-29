@@ -144,13 +144,27 @@
   animation: stage-loader-finish 300ms var(--ease-out) forwards;
 }
 
-/* All the palettes side by side. The strip starts at the bar's tip, so every one of them is seen,
-   and slides past once while the bar fills. If loading takes longer it drifts back and forth. */
+/* Moves exactly against the fill, so the colors stay still while the bar uncovers them */
 .stage-loader-colors {
-  width: 500%;
+  position: relative;
+  width: 100%;
   height: 100%;
-  animation: stage-loader-colors 2500ms linear,
-    stage-loader-colors-drift 2500ms linear 2500ms infinite alternate;
+  transform: translateX(94%);
+  animation: stage-loader-hold 2200ms linear forwards;
+}
+
+.stage-loader.is-finishing .stage-loader-colors {
+  animation: stage-loader-hold-finish 300ms var(--ease-out) forwards;
+}
+
+.stage-loader-colors > * {
+  position: absolute;
+  inset: 0;
+}
+
+/* The gradients fade in one over the other */
+.stage-loader-colors > * + * {
+  opacity: 0;
 }
 
 @keyframes stage-loader-progress {
@@ -174,18 +188,21 @@
   }
 }
 
-@keyframes stage-loader-colors {
-  from {
-    transform: translateX(18.8%);
+@keyframes stage-loader-hold {
+  0% {
+    transform: translateX(94%);
   }
-  to {
-    transform: translateX(-80%);
+  55% {
+    transform: translateX(38%);
+  }
+  100% {
+    transform: translateX(8%);
   }
 }
 
-@keyframes stage-loader-colors-drift {
+@keyframes stage-loader-hold-finish {
   from {
-    transform: translateX(-80%);
+    transform: translateX(8%);
   }
   to {
     transform: translateX(0);
@@ -999,9 +1016,10 @@
     transform: translateX(-35%);
   }
 
-  .stage-loader-colors {
+  .stage-loader-colors,
+  .stage-loader.is-finishing .stage-loader-colors {
     animation: none;
-    width: 100%;
+    transform: translateX(35%);
   }
 }
 
@@ -1032,9 +1050,9 @@
   transform: translateX(-35%);
 }
 
-:root[data-reduced-motion='true'] .stage-loader-colors {
+:root[data-reduced-motion='true'] .stage-loader .stage-loader-colors {
   animation: none;
-  width: 100%;
+  transform: translateX(35%);
 }
 
 /* ==========================================================================

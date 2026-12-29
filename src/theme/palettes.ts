@@ -343,14 +343,15 @@ export function buildPaletteGradient(
   return `linear-gradient(${angleDeg}deg, ${stops.join(', ')})`;
 }
 
-/** Every palette's gradient end to end, each blending into the next */
-export function buildAllPalettesGradient(): string {
-  const stops = PALETTES.flatMap((palette) => getVisualStops(palette.id));
-  // Mixing in OKLab keeps the blends between palettes from turning grey
+/** The gradient of every palette, in order, for a bar filled from left to right */
+export function buildBarGradients(): string[] {
+  // Mixing in OKLab keeps the blends between colours from turning grey
   const direction = CSS.supports('background', 'linear-gradient(to right in oklab, red, blue)')
     ? 'to right in oklab'
     : 'to right';
-  return `linear-gradient(${direction}, ${stops.join(', ')})`;
+  return PALETTES.map(
+    (palette) => `linear-gradient(${direction}, ${getVisualStops(palette.id).join(', ')})`
+  );
 }
 
 export function applyThemeToDocument(paletteId: PaletteId): void {
