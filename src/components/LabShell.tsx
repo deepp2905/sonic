@@ -440,6 +440,21 @@ export function LabShell({
       >
         <nav className="floating-dock" aria-label="SONIC Visualizer Controls">
           <div className="dock-cluster">
+            {CAN_FULLSCREEN && (
+              <div className="dock-pill dock-fullscreen">
+                <button
+                  type="button"
+                  className={`dock-btn is-icon pressable${isFullscreen ? ' is-open' : ''}`}
+                  onClick={() => void toggleFullscreen()}
+                  aria-label={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
+                  title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
+                  tabIndex={dockTabIndex}
+                >
+                  <Icon icon={isFullscreen ? ArrowShrink01Icon : ArrowExpand01Icon} />
+                </button>
+              </div>
+            )}
+
             <DockMenu
               id="sonic-study-menu"
               label={`Study: ${activeStudy.title}`}
@@ -469,21 +484,6 @@ export function LabShell({
                 <Icon icon={UnfoldMoreIcon} />
               </button>
             </div>
-
-            {CAN_FULLSCREEN && (
-              <div className="dock-pill dock-fullscreen">
-                <button
-                  type="button"
-                  className={`dock-btn is-icon pressable${isFullscreen ? ' is-open' : ''}`}
-                  onClick={() => void toggleFullscreen()}
-                  aria-label={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
-                  title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
-                  tabIndex={dockTabIndex}
-                >
-                  <Icon icon={isFullscreen ? ArrowShrink01Icon : ArrowExpand01Icon} />
-                </button>
-              </div>
-            )}
           </div>
 
           <div className="dock-cluster">
