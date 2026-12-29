@@ -29,7 +29,7 @@ See [PLAN.md](./PLAN.md) for the full design system, motion rules, reference syn
 `src/audio/AudioEngine.ts` runs a decoupled `requestAnimationFrame` loop with **zero per-frame React re-renders**. Components subscribe directly and mutate DOM refs or `<canvas>` buffers in place.
 
 ### Sources
-- **`DEMO` (default, active on load)** — Silent pulse at the genre's tempo, so the full-screen canvas breathes immediately. Press `Space` to hear the genre's track, and the visuals follow the recording (`src/audio/DemoPlayer.ts`). A track downloads the first time you play it.
+- **`DEMO` (default, active on load)** — Silent pulse at the genre's tempo, so the full-screen canvas breathes immediately. Each page load picks a genre at random, never the same one twice in a row. Press `Space` to hear the genre's track, and the visuals follow the recording (`src/audio/DemoPlayer.ts`). A track downloads the first time you play it.
 - **`DEVICE`** — Captures live audio from **Spotify, YouTube, or any app on the same machine** via `getDisplayMedia({ video: true, audio: { ... }, systemAudio: 'include' })`. Pick a browser tab or **Entire Screen + check "Share system audio"**. The unused video track stays disabled (so Chromium keeps the audio stream alive), and audio routes strictly to `AnalyserNode` (no feedback echo). Not shown in the menu for now; the engine still supports it through `engine.setSource('device')`.
 - **`MIC`** — Raw `getUserMedia` microphone input with `echoCancellation`, `noiseSuppression`, and `autoGainControl` disabled so browser DSP never crushes sub-bass or kick transients.
 
@@ -54,7 +54,7 @@ Each genre also sets its own response:
 
 | Preset | Tempo | Attack | Release | Gain | Character |
 | --- | --- | --- | --- | --- | --- |
-| **`HOUSE`** *(default)* | `128 BPM` | `20 ms` | `260 ms` | `0.95×` | Liquid, warm, restrained |
+| **`HOUSE`** | `128 BPM` | `20 ms` | `260 ms` | `0.95×` | Liquid, warm, restrained |
 | **`TECHNO`** | `130 BPM` | `10 ms` | `140 ms` | `1.15×` | Sharp, stark, architectural snap |
 | **`RAVE`** | `140 BPM` | `12 ms` | `210 ms` | `1.35×` | Dynamic headroom & drop contrast |
 

@@ -64,6 +64,27 @@ export const GENRE_PRESETS: Record<GenrePreset, GenrePresetConfig> = {
   },
 };
 
+const LAST_PRESET_KEY = 'sonic:last-preset';
+
+/** Any preset but the one the last page load opened on, so reloading always changes the track */
+function randomPreset(): GenrePreset {
+  const ids = Object.keys(GENRE_PRESETS) as GenrePreset[];
+  // Storage can be blocked, for example in private windows. Then any preset will do.
+  let last: string | null = null;
+  try {
+    last = localStorage.getItem(LAST_PRESET_KEY);
+  } catch {}
+  const choices = ids.filter((id) => id !== last);
+  const pick = choices[Math.floor(Math.random() * choices.length)];
+  try {
+    localStorage.setItem(LAST_PRESET_KEY, pick);
+  } catch {}
+  return pick;
+}
+
+/** Picked once per page load, because React may build the engine twice in development */
+const OPENING_PRESET = randomPreset();
+
 interface SystemDisplayMediaOptions extends DisplayMediaStreamOptions {
   systemAudio?: 'include' | 'exclude';
 }
@@ -198,20 +219,21 @@ export class AudioEngine {
   private spectrumBins: Uint8Array<ArrayBuffer> | null = null;
   private kickWindow: Float32Array<ArrayBuffer> | null = null;
 
+  private preset: GenrePreset = OPENING_PRESET;
+
   // Pure-TS DSP & Motion modules (zero DOM/Web Audio globals)
   private readonly signalAnalyzer = new SignalAnalyzer();
   private readonly liveLevels = new LiveLevels();
-  private readonly beatClock = new BeatClock(GENRE_PRESETS.house.tuning.bpm);
+  private readonly beatClock = new BeatClock(GENRE_PRESETS[this.preset].tuning.bpm);
   private readonly songStructure = new SongStructure();
   private readonly genreDetector = new GenreDetector();
   private readonly motionLayer = new MotionLayer();
   private readonly motionInput: MotionLayerInput;
 
-  // State & tuning (Default: DEMO, already playing as a silent house pulse)
+  // State & tuning (Default: DEMO, already playing as a silent pulse)
   private source: AudioSourceType = 'demo';
   private playing = true;
   private demoAudible = false;
-  private preset: GenrePreset = 'house';
   private autoGenre = true;
   private readonly bandAverages = new Float32Array(4);
   private readonly spectrumAverages = new Float32Array(SPECTRUM_BINS);
@@ -224,7 +246,7 @@ export class AudioEngine {
   private micSoundMs = 0;
   /** Bumped on every source change so a late permission answer cannot override a newer choice */
   private sourceRequest = 0;
-  private tuning: AudioTuning = { ...GENRE_PRESETS.house.tuning };
+  private tuning: AudioTuning = { ...GENRE_PRESETS[this.preset].tuning };
 
   // Smoothing & telemetry state
   private demoStartMs = performance.now();
