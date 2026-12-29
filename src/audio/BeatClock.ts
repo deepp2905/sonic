@@ -338,7 +338,7 @@ export class BeatClock {
     s.assistedBeat = 0;
 
     // ------------------------------------------------------------------
-    // Silent Demo Mode: lock cleanly to deterministic demo synth grid
+    // Silent Demo Mode: lock cleanly to deterministic demo pulse
     // ------------------------------------------------------------------
     if (isDemoSilent) {
       const targetDemoBpm = clamp(demoBpm, MIN_BPM, MAX_BPM);
@@ -370,7 +370,7 @@ export class BeatClock {
     }
 
     // ------------------------------------------------------------------
-    // Live DSP Mode (Demo Audible Synth / Device / Mic)
+    // Live DSP Mode (Demo Track / Device / Mic)
     // ------------------------------------------------------------------
     const beatPeriodMs = 60000 / Math.max(RHYTHM_MIN_BPM, this.bpm);
 

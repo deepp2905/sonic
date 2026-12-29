@@ -1,4 +1,4 @@
-import { TechnoSynth, clampBpm, type GenrePreset } from './TechnoSynth';
+import { DEMO_TRACKS, DemoPlayer, clampBpm, type GenrePreset } from './DemoPlayer';
 import { SignalAnalyzer } from './SignalAnalyzer';
 import { BeatClock } from './BeatClock';
 import { SongStructure, type MusicalState } from './SongStructure';
@@ -29,9 +29,9 @@ export const GENRE_PRESETS: Record<GenrePreset, GenrePresetConfig> = {
   house: {
     id: 'house',
     label: 'HOUSE',
-    caption: 'Deep Minimal',
+    caption: 'Funky House',
     tuning: {
-      bpm: 125,
+      bpm: DEMO_TRACKS.house.bpm,
       sensitivity: 1.15,
       attackMs: 20,
       releaseMs: 260,
@@ -41,9 +41,9 @@ export const GENRE_PRESETS: Record<GenrePreset, GenrePresetConfig> = {
   techno: {
     id: 'techno',
     label: 'TECHNO',
-    caption: 'Warehouse',
+    caption: 'Robotic City',
     tuning: {
-      bpm: 134,
+      bpm: DEMO_TRACKS.techno.bpm,
       sensitivity: 1.3,
       attackMs: 10,
       releaseMs: 140,
@@ -53,9 +53,9 @@ export const GENRE_PRESETS: Record<GenrePreset, GenrePresetConfig> = {
   rave: {
     id: 'rave',
     label: 'RAVE',
-    caption: 'Peak Energy',
+    caption: 'Sky Trance',
     tuning: {
-      bpm: 142,
+      bpm: DEMO_TRACKS.rave.bpm,
       sensitivity: 1.45,
       attackMs: 12,
       releaseMs: 210,
@@ -117,7 +117,7 @@ export interface AudioEngineState {
   source: AudioSourceType;
   /** Whether visual/audio engine is actively running */
   playing: boolean;
-  /** In 'demo' mode: false = silent-safe deterministic pulse, true = live audible synth */
+  /** In 'demo' mode: false = silent-safe deterministic pulse, true = the genre's track plays aloud */
   demoAudible: boolean;
   /** Genre feel in use: the user's pick, or what AUTO last heard */
   preset: GenrePreset;
@@ -184,8 +184,8 @@ export class AudioEngine {
   private kickAnalyser: AnalyserNode | null = null;
   /** Shorter window for the visible spectrum, so it moves with the sound instead of trailing it */
   private spectrumAnalyser: AnalyserNode | null = null;
-  private synth: TechnoSynth | null = null;
-  private synthDest: GainNode | null = null;
+  private demoPlayer: DemoPlayer | null = null;
+  private demoDest: GainNode | null = null;
 
   // Live capture stream (used by 'device' and 'mic')
   private captureStream: MediaStream | null = null;
@@ -207,7 +207,7 @@ export class AudioEngine {
   private readonly motionLayer = new MotionLayer();
   private readonly motionInput: MotionLayerInput;
 
-  // State & tuning (Default: DEMO, already playing silent-safe 125 BPM Deep Minimal House)
+  // State & tuning (Default: DEMO, already playing as a silent house pulse)
   private source: AudioSourceType = 'demo';
   private playing = true;
   private demoAudible = false;
@@ -417,21 +417,26 @@ export class AudioEngine {
     ctx?.setSinkId?.(silent ? { type: 'none' } : '').catch(() => {});
   }
 
-  private ensureSynth(): TechnoSynth {
+  private ensureDemoPlayer(): DemoPlayer {
     const ctx = this.ensureAudioContext();
     this.setSilentOutput(false);
-    if (!this.synth && this.analyser) {
-      this.synthDest = ctx.createGain();
-      this.synthDest.gain.value = 1.0;
-      this.synthDest.connect(this.analyser);
+    if (!this.demoPlayer && this.analyser) {
+      this.demoDest = ctx.createGain();
+      this.demoDest.gain.value = 1.0;
+      this.demoDest.connect(this.analyser);
       if (this.kickAnalyser) {
-        this.synthDest.connect(this.kickAnalyser);
+        this.demoDest.connect(this.kickAnalyser);
       }
-      if (this.spectrumAnalyser) this.synthDest.connect(this.spectrumAnalyser);
-      this.synthDest.connect(ctx.destination);
-      this.synth = new TechnoSynth(ctx, this.synthDest, this.tuning.bpm, this.preset);
+      if (this.spectrumAnalyser) this.demoDest.connect(this.spectrumAnalyser);
+      this.demoDest.connect(ctx.destination);
+      this.demoPlayer = new DemoPlayer(ctx, this.demoDest, this.tuning.bpm, this.preset, () => {
+        this.error = 'Could not load the demo track. Press Space to try again.';
+        this.demoAudible = false;
+        this.demoStartMs = performance.now();
+        this.emitState();
+      });
     }
-    return this.synth!;
+    return this.demoPlayer!;
   }
 
   private stopCaptureStream(): void {
@@ -483,8 +488,8 @@ export class AudioEngine {
   }
 
   private stopActiveInputs(): void {
-    if (this.synth) {
-      this.synth.stop();
+    if (this.demoPlayer) {
+      this.demoPlayer.stop();
     }
     this.stopCaptureStream();
   }
@@ -533,10 +538,10 @@ export class AudioEngine {
       this.playing = true;
       this.demoStartMs = performance.now();
       if (this.demoAudible) {
-        const synth = this.ensureSynth();
-        synth.setPreset(this.preset);
-        synth.setBpm(this.tuning.bpm);
-        synth.start();
+        const player = this.ensureDemoPlayer();
+        player.setPreset(this.preset);
+        player.setBpm(this.tuning.bpm);
+        player.start();
       }
       this.emitState();
       return;
@@ -703,7 +708,7 @@ export class AudioEngine {
 
   /**
    * Primary Play/Mute action (Spacebar & dock control):
-   * - In 'demo' mode: toggles live audible procedural House/Techno synth vs silent-safe pulse.
+   * - In 'demo' mode: plays the genre's track aloud, or goes back to the silent pulse.
    * - In 'device' / 'mic' mode: pauses/resumes live audio analysis.
    */
   public async togglePlayOrMute(): Promise<void> {
@@ -713,13 +718,13 @@ export class AudioEngine {
         this.playing = true;
       }
       if (!this.demoAudible) {
-        const synth = this.ensureSynth();
-        synth.setPreset(this.preset);
-        synth.setBpm(this.tuning.bpm);
-        synth.start();
+        const player = this.ensureDemoPlayer();
+        player.setPreset(this.preset);
+        player.setBpm(this.tuning.bpm);
+        player.start();
         this.demoAudible = true;
       } else {
-        this.synth?.stop();
+        this.demoPlayer?.stop();
         this.demoAudible = false;
         this.demoStartMs = performance.now();
       }
@@ -738,12 +743,12 @@ export class AudioEngine {
   public setPlaying(nextPlaying: boolean): void {
     this.playing = nextPlaying;
     if (!nextPlaying) {
-      this.synth?.stop();
+      this.demoPlayer?.stop();
     } else if (this.source === 'demo' && this.demoAudible) {
-      const synth = this.ensureSynth();
-      synth.setPreset(this.preset);
-      synth.setBpm(this.tuning.bpm);
-      synth.start();
+      const player = this.ensureDemoPlayer();
+      player.setPreset(this.preset);
+      player.setBpm(this.tuning.bpm);
+      player.start();
     }
     this.emitState();
   }
@@ -771,8 +776,8 @@ export class AudioEngine {
     if (t.attackMs === from.attackMs) t.attackMs = to.attackMs;
     if (t.releaseMs === from.releaseMs) t.releaseMs = to.releaseMs;
     if (t.bpm === from.bpm) t.bpm = to.bpm;
-    this.synth?.setPreset(preset);
-    this.synth?.setBpm(t.bpm);
+    this.demoPlayer?.setPreset(preset);
+    this.demoPlayer?.setBpm(t.bpm);
     this.emitState();
   }
 
@@ -785,8 +790,8 @@ export class AudioEngine {
     // On live input the beat clock follows the music, not the genre
     if (this.source === 'demo') this.beatClock.setManualBpm(this.tuning.bpm);
     this.frame.bpm = this.beatClock.state.bpm;
-    this.synth?.setPreset(preset);
-    this.synth?.setBpm(this.tuning.bpm);
+    this.demoPlayer?.setPreset(preset);
+    this.demoPlayer?.setBpm(this.tuning.bpm);
     this.emitState();
   }
 
@@ -795,7 +800,7 @@ export class AudioEngine {
       if (this.source === 'demo') {
         this.tuning.bpm = clampBpm(partial.bpm);
         this.beatClock.setManualBpm(this.tuning.bpm);
-        this.synth?.setBpm(this.tuning.bpm);
+        this.demoPlayer?.setBpm(this.tuning.bpm);
       } else {
         // Live input: a hint for the detector. The demo keeps its own tempo.
         this.beatClock.setManualBpm(partial.bpm);
@@ -831,7 +836,7 @@ export class AudioEngine {
     const clamped = clampBpm(bpm);
     if (this.source === 'demo') {
       this.tuning.bpm = clamped;
-      this.synth?.setBpm(clamped);
+      this.demoPlayer?.setBpm(clamped);
     }
     this.frame.bpm = this.beatClock.state.bpm;
     this.frame.beatPhase = this.beatClock.state.beatPhase;
@@ -874,9 +879,9 @@ export class AudioEngine {
       document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     }
     this.stopActiveInputs();
-    if (this.synth) {
-      this.synth.dispose();
-      this.synth = null;
+    if (this.demoPlayer) {
+      this.demoPlayer.dispose();
+      this.demoPlayer = null;
     }
     if (this.ctx) {
       void this.ctx.close();
@@ -976,14 +981,14 @@ export class AudioEngine {
     const useLiveAnalyser =
       (this.source === 'device' ||
         this.source === 'mic' ||
-        (this.source === 'demo' && this.demoAudible)) &&
+        (this.source === 'demo' && this.demoAudible && this.demoPlayer?.isSounding())) &&
       this.analyser &&
       this.freqBins &&
       this.timeBins &&
       this.ctx;
 
     if (!useLiveAnalyser) {
-      // Silent-safe deterministic 125 BPM Deep Minimal House pulse (adapts to preset)
+      // Silent deterministic pulse at the genre's tempo, also shown while its track downloads
       const elapsedSec = (now - this.demoStartMs) / 1000;
       const beatsPerSec = bpm / 60;
       const totalBeats = elapsedSec * beatsPerSec;
@@ -1142,7 +1147,9 @@ export class AudioEngine {
       // Detect hard cuts / track changes cleanly without mistaking a drop for a cut
       const novAlpha = 1 - Math.exp(-dtMs / 1600);
       this.avgNovelty += (feats.spectralNovelty - this.avgNovelty) * novAlpha;
+      // The demo changes track only when the genre is switched, so any cut heard in it is false
       const isHardTrackCut =
+        this.source !== 'demo' &&
         now - this.lastCutNotifyMs > 2800 &&
         feats.spectralNovelty > Math.max(1.05, this.avgNovelty * 3.2, this.usualNovelty * CUT_OVER_USUAL) &&
         feats.centroidJump > 0.14 &&
@@ -1162,7 +1169,7 @@ export class AudioEngine {
         feats,
         false,
         bpm,
-        this.source === 'demo' && this.synth ? this.synth.getBeatPhase() : beatPhase,
+        beatPhase,
         this.source
       );
 
@@ -1214,7 +1221,7 @@ export class AudioEngine {
         this.frame.onset *= Math.exp(-dtMs / 115);
         if (this.frame.onset < 0.002) this.frame.onset = 0;
       } else {
-        if (this.source === 'demo' && this.synth) {
+        if (this.source === 'demo' && this.demoPlayer) {
           scaledSub = clamp(rawSub * sensitivity, 0, 1);
           scaledKick = clamp(rawKick * sensitivity, 0, 1);
           scaledMid = clamp(rawMid * sensitivity, 0, 1);

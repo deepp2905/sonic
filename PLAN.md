@@ -63,7 +63,7 @@ Every palette supports both **Dark** and **Light** modes using native CSS `oklch
 - **HUD Chrome:** Minimal borderless **floating horizontal dock** with soft frosted blur (`backdrop-filter: blur(20px) saturate(140%)`, zero border) centered at the bottom edge (Study `01–05`, Audio `DEMO` / `DEVICE` / `MIC`, Play/Mute, Dark/Light, Tuning/Palette popover, **Fullscreen toggle `F`**). Auto-hides on mouse idle (~2.5s) and stays visible when hovered or while Tuning Popover is open. Zero animation on keyboard shortcuts.
 - **Hands-Off Projection:** No pointer bending or drag distortion on the visualizer stage itself — mouse movement only wakes the floating dock.
 - **Audio Sources (Zero File-Drop Clutter):**
-  - `DEMO` (default): Silent-safe deterministic **125 BPM Deep Minimal House** pulse on load + optional audible procedural synth (warm round sub, tight kick, swung offbeat hat, filtered minor-9th dub chord stabs).
+  - `DEMO` (default): Silent deterministic pulse on load + optional CC0 house, techno and rave tracks.
   - `DEVICE`: System / Tab audio capture (Spotify Web, YouTube, Spotify Desktop, etc.) via `getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include' })` with the video track disabled (kept alive for Chromium audio) and routed only to `AnalyserNode` (never to speakers).
   - `MIC`: Raw `getUserMedia` audio with `echoCancellation`, `noiseSuppression`, and `autoGainControl` disabled so browser DSP never crushes sub-bass or kick transients.
 - **Genre Motion Envelope Presets (`HOUSE` / `TECHNO` / `RAVE`):**
@@ -82,7 +82,7 @@ Every palette supports both **Dark** and **Light** modes using native CSS `oklch
 src/
   audio/
     AudioEngine.ts      # Decoupled RAF-friendly engine: DEMO / SYNTH / DEVICE / MIC + genre envelopes
-    TechnoSynth.ts      # Procedural 125 BPM Deep Minimal House synth (kick, warm sub, swung hat, dub chord)
+    DemoPlayer.ts       # Loops the CC0 demo tracks in public/audio
   theme/
     palettes.ts         # 8 palettes × dark/light OKLCH tokens + helpers
   styles/

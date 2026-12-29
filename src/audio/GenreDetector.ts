@@ -13,7 +13,7 @@
 import type { SignalFeatures, SignalSourceType } from './SignalAnalyzer';
 import type { BeatClockState } from './BeatClock';
 import type { SongStructureState } from './SongStructure';
-import type { GenrePreset } from './TechnoSynth';
+import type { GenrePreset } from './DemoPlayer';
 import { expAlpha } from '../motion/SpringPrimitives';
 
 const GENRES: readonly GenrePreset[] = ['house', 'techno', 'rave'];
