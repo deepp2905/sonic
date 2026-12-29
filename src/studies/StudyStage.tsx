@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AudioEngine } from '../audio/AudioEngine';
 import { StageLoader } from '../components/StageLoader';
 import type { PaletteId } from '../theme/palettes';
@@ -7,19 +7,8 @@ import { getStudyByIndex, type MembraneVariant } from './studies';
 import type { AllStudyTweaks } from './studyTweaks';
 import { Study01Shutter } from './Study01Shutter';
 import { Study02Membrane } from './Study02Membrane';
-
-const Study03Horizon = lazy(() =>
-  import('./Study03Horizon').then((mod) => ({ default: mod.Study03Horizon }))
-);
-const Study04Sculpture = lazy(() =>
-  import('./Study04Sculpture').then((mod) => ({ default: mod.Study04Sculpture }))
-);
-const Study05Corridor = lazy(() =>
-  import('./Study05Corridor').then((mod) => ({ default: mod.Study05Corridor }))
-);
-const Study06Ribbon = lazy(() =>
-  import('./Study06Ribbon').then((mod) => ({ default: mod.Study06Ribbon }))
-);
+import { corridorChunk, horizonChunk, ribbonChunk, sculptureChunk } from './studyChunks';
+import { useStudyLoader } from './useStudyLoader';
 
 interface StudyStageProps {
   engine: AudioEngine;
@@ -45,6 +34,11 @@ export function StudyStage({
 }: StudyStageProps) {
   const study = getStudyByIndex(studyIndex);
   const colors = usePaletteColors(paletteId, fadePalette);
+  const phase = useStudyLoader(study.id);
+  const Corridor = corridorChunk.Component;
+  const Horizon = horizonChunk.Component;
+  const Ribbon = ribbonChunk.Component;
+  const Sculpture = sculptureChunk.Component;
   const [transitioning, setTransitioning] = useState(false);
   const prevStudyRef = useRef(studyIndex);
 
@@ -67,69 +61,73 @@ export function StudyStage({
       data-instant={instantSwitch ? 'true' : undefined}
     >
       <div
-        className={`sonic-stage-surface${transitioning ? ' is-transitioning' : ''}`}
+        className={`sonic-stage-surface${transitioning && phase === 'ready' ? ' is-transitioning' : ''}`}
       >
-        <Suspense fallback={<StageLoader />}>
-          {study.id === 'shutter' && (
-            <Study01Shutter
-              engine={engine}
-              colors={colors}
-              reducedMotion={reducedMotion}
-              tweaks={studyTweaks.shutter}
-            />
-          )}
-          {study.id === 'membrane' && (
-            <Study02Membrane
-              engine={engine}
-              colors={colors}
-              reducedMotion={reducedMotion}
-              variant={membraneVariant}
-              tweaks={studyTweaks.membrane}
-            />
-          )}
-          {study.id === 'horizon' && (
-            <Study03Horizon
-              engine={engine}
-              colors={colors}
-              reducedMotion={reducedMotion}
-              tweaks={studyTweaks.horizon}
-            />
-          )}
-          {study.id === 'sculpture' && (
-            <Study04Sculpture
-              engine={engine}
-              colors={colors}
-              reducedMotion={reducedMotion}
-              tweaks={studyTweaks.sculpture}
-            />
-          )}
-          {study.id === 'corridor' && (
-            <Study05Corridor
-              engine={engine}
-              colors={colors}
-              reducedMotion={reducedMotion}
-              corridorShape="cube"
-              tweaks={studyTweaks.corridor}
-            />
-          )}
-          {study.id === 'ribbon' && (
-            <Study06Ribbon
-              engine={engine}
-              colors={colors}
-              reducedMotion={reducedMotion}
-              tweaks={studyTweaks.ribbon}
-            />
-          )}
-          {study.id === 'cylinder' && (
-            <Study05Corridor
-              engine={engine}
-              colors={colors}
-              reducedMotion={reducedMotion}
-              corridorShape="cylinder"
-              tweaks={studyTweaks.cylinder}
-            />
-          )}
-        </Suspense>
+        {phase !== 'ready' ? (
+          <StageLoader finishing={phase === 'finishing'} />
+        ) : (
+          <>
+            {study.id === 'shutter' && (
+              <Study01Shutter
+                engine={engine}
+                colors={colors}
+                reducedMotion={reducedMotion}
+                tweaks={studyTweaks.shutter}
+              />
+            )}
+            {study.id === 'membrane' && (
+              <Study02Membrane
+                engine={engine}
+                colors={colors}
+                reducedMotion={reducedMotion}
+                variant={membraneVariant}
+                tweaks={studyTweaks.membrane}
+              />
+            )}
+            {study.id === 'horizon' && Horizon && (
+              <Horizon
+                engine={engine}
+                colors={colors}
+                reducedMotion={reducedMotion}
+                tweaks={studyTweaks.horizon}
+              />
+            )}
+            {study.id === 'sculpture' && Sculpture && (
+              <Sculpture
+                engine={engine}
+                colors={colors}
+                reducedMotion={reducedMotion}
+                tweaks={studyTweaks.sculpture}
+              />
+            )}
+            {study.id === 'corridor' && Corridor && (
+              <Corridor
+                engine={engine}
+                colors={colors}
+                reducedMotion={reducedMotion}
+                corridorShape="cube"
+                tweaks={studyTweaks.corridor}
+              />
+            )}
+            {study.id === 'ribbon' && Ribbon && (
+              <Ribbon
+                engine={engine}
+                colors={colors}
+                reducedMotion={reducedMotion}
+                tweaks={studyTweaks.ribbon}
+              />
+            )}
+            {study.id === 'cylinder' && Corridor && (
+              <Corridor
+                engine={engine}
+                colors={colors}
+                reducedMotion={reducedMotion}
+                corridorShape="cylinder"
+                tweaks={studyTweaks.cylinder}
+              />
+            )}
+          </>
+        )}
       </div>
     </main>
   );

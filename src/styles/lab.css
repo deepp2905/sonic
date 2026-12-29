@@ -101,7 +101,11 @@
   background-color: var(--accent);
   transform-origin: left center;
   transform: scaleX(0.06);
-  animation: stage-loader-progress 900ms var(--ease-out) forwards;
+  animation: stage-loader-progress 2200ms linear forwards;
+}
+
+.stage-loader.is-finishing .stage-loader-fill {
+  animation: stage-loader-finish 300ms var(--ease-out) forwards;
 }
 
 @keyframes stage-loader-progress {
@@ -109,10 +113,19 @@
     transform: scaleX(0.06);
   }
   55% {
-    transform: scaleX(0.68);
+    transform: scaleX(0.62);
   }
   100% {
     transform: scaleX(0.92);
+  }
+}
+
+@keyframes stage-loader-finish {
+  from {
+    transform: scaleX(0.92);
+  }
+  to {
+    transform: scaleX(1);
   }
 }
 
@@ -917,7 +930,8 @@
     transition: none !important;
   }
 
-  .stage-loader-fill {
+  .stage-loader-fill,
+  .stage-loader.is-finishing .stage-loader-fill {
     animation: none;
     transform: scaleX(0.65);
   }
@@ -945,7 +959,7 @@
   transform: translate3d(0, 0, 0) scale(1) !important;
 }
 
-:root[data-reduced-motion='true'] .stage-loader-fill {
+:root[data-reduced-motion='true'] .stage-loader .stage-loader-fill {
   animation: none;
   transform: scaleX(0.65);
 }
