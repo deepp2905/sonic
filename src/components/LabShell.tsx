@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import ArrowExpand01Icon from '@hugeicons/core-free-icons/ArrowExpand01Icon';
 import ArrowShrink01Icon from '@hugeicons/core-free-icons/ArrowShrink01Icon';
 import ArrowUp01Icon from '@hugeicons/core-free-icons/ArrowUp01Icon';
 import ArrowUpRight01Icon from '@hugeicons/core-free-icons/ArrowUpRight01Icon';
+import FullScreenIcon from '@hugeicons/core-free-icons/FullScreenIcon';
 import Mic01Icon from '@hugeicons/core-free-icons/Mic01Icon';
 import PauseIcon from '@hugeicons/core-free-icons/PauseIcon';
 import PlayIcon from '@hugeicons/core-free-icons/PlayIcon';
@@ -529,7 +529,7 @@ export function LabShell({
                 title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
                 tabIndex={dockTabIndex}
               >
-                <Icon icon={isFullscreen ? ArrowShrink01Icon : ArrowExpand01Icon} />
+                <Icon icon={isFullscreen ? ArrowShrink01Icon : FullScreenIcon} />
               </button>
             </div>
           )}
