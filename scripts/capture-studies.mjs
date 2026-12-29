@@ -246,7 +246,7 @@ async function waitForStudyTitle(cdp, expectedPrefix, timeoutMs = 15000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const s = await cdp.evaluate(`(() => ({
-      title: document.querySelector('.hud-study-title')?.textContent?.trim() || '',
+      title: document.querySelector('.hud-text')?.textContent?.trim() || '',
       hasLoader: Boolean(document.querySelector('.stage-loader')),
     }))()`);
     if (s.title.startsWith(expectedPrefix) && !s.hasLoader) {
@@ -279,20 +279,20 @@ async function saveScreenshot(cdp, fileName) {
 }
 
 const CAPTURES = [
-  { name: '01_shutter', key: '1', code: 'Digit1', keyCode: 49, title: '01 / SHUTTER', waitMs: 850 },
-  { name: '02_dot-matrix', key: '2', code: 'Digit2', keyCode: 50, title: '02 / MEMBRANE', variant: 'Dot', waitMs: 850 },
-  { name: '02_segmented-bars', key: '2', code: 'Digit2', keyCode: 50, title: '02 / MEMBRANE', variant: 'Bars', waitMs: 850 },
-  { name: '02_halftone-grid', key: '2', code: 'Digit2', keyCode: 50, title: '02 / MEMBRANE', variant: 'Halftone', waitMs: 850 },
-  { name: '03_horizon', key: '3', code: 'Digit3', keyCode: 51, title: '03 / HORIZON', waitMs: 950 },
-  { name: '04_sculpture', key: '4', code: 'Digit4', keyCode: 52, title: '04 / SCULPTURE', waitMs: 1000 },
-  { name: '05_corridor', key: '5', code: 'Digit5', keyCode: 53, title: '05 / CORRIDOR', waitMs: 1600 },
-  { name: '06_ribbon', key: '6', code: 'Digit6', keyCode: 54, title: '06 / RIBBON', waitMs: 900 },
-  { name: '07_cylinder', key: '7', code: 'Digit7', keyCode: 55, title: '07 / CYLINDER', waitMs: 1600 },
+  { name: '04_shutter', key: '4', code: 'Digit4', keyCode: 52, title: 'SHUTTER', waitMs: 850 },
+  { name: '05_dot-matrix', key: '5', code: 'Digit5', keyCode: 53, title: 'MEMBRANE', variant: 'Dot', waitMs: 850 },
+  { name: '05_segmented-bars', key: '5', code: 'Digit5', keyCode: 53, title: 'MEMBRANE', variant: 'Bars', waitMs: 850 },
+  { name: '05_halftone-grid', key: '5', code: 'Digit5', keyCode: 53, title: 'MEMBRANE', variant: 'Halftone', waitMs: 850 },
+  { name: '07_horizon', key: '7', code: 'Digit7', keyCode: 55, title: 'HORIZON', waitMs: 950 },
+  { name: '03_sculpture', key: '3', code: 'Digit3', keyCode: 51, title: 'SCULPTURE', waitMs: 1000 },
+  { name: '01_corridor', key: '1', code: 'Digit1', keyCode: 49, title: 'CORRIDOR', waitMs: 1600 },
+  { name: '02_ribbon', key: '2', code: 'Digit2', keyCode: 50, title: 'RIBBON', waitMs: 900 },
+  { name: '06_cylinder', key: '6', code: 'Digit6', keyCode: 54, title: 'CYLINDER', waitMs: 1600 },
 ];
 
 const PANEL_CAPTURES = [
-  { name: 'panel_03_horizon', key: '3', code: 'Digit3', keyCode: 51, title: '03 / HORIZON', waitMs: 750 },
-  { name: 'panel_05_corridor', key: '5', code: 'Digit5', keyCode: 53, title: '05 / CORRIDOR', waitMs: 1200 },
+  { name: 'panel_07_horizon', key: '7', code: 'Digit7', keyCode: 55, title: 'HORIZON', waitMs: 750 },
+  { name: 'panel_01_corridor', key: '1', code: 'Digit1', keyCode: 49, title: 'CORRIDOR', waitMs: 1200 },
 ];
 
 async function main() {

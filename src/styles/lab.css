@@ -360,12 +360,6 @@
   outline-offset: -2px;
 }
 
-.dock-menu-detail {
-  margin-left: auto;
-  font-weight: 400;
-  color: var(--ink-muted);
-}
-
 /* ==========================================================================
    RIGHT-EDGE GLASS INSPECTOR PANEL (transform-origin: right center)
    Concentric radii: outer 18px = inner 9px/7px + padding/border

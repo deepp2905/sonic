@@ -317,8 +317,7 @@ export function LabShell({
 
   const studyItems: DockMenuItem[] = STUDIES.map((study) => ({
     id: study.id,
-    label: `STUDY ${study.index}`,
-    detail: study.id.toUpperCase(),
+    label: study.title,
     active: study.index === studyIndex,
     onSelect: () => onSelectStudy(study.index, false),
   }));
@@ -454,7 +453,7 @@ export function LabShell({
               onOpenChange={handleStudyMenu}
               tabIndex={dockTabIndex}
             >
-              <span>STUDY {studyIndex}</span>
+              <span>{activeStudy.title}</span>
               <Icon icon={ArrowUp01Icon} />
             </DockMenu>
 

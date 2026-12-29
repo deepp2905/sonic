@@ -15,51 +15,51 @@ const WINDOW_MS = 500;
 
 const STUDIES = [
   {
-    name: 'Study 01 Shutter',
-    key: '1',
-    expectedTitle: '01 / SHUTTER',
+    name: 'Shutter',
+    key: '4',
+    expectedTitle: 'SHUTTER',
     expectedMedium: 'FLUTED GLASS REFRACTION',
     requiresCanvas: false,
   },
   {
-    name: 'Study 02 Membrane (dot-matrix)',
-    key: '2',
-    expectedTitle: '02 / MEMBRANE',
+    name: 'Membrane (dot-matrix)',
+    key: '5',
+    expectedTitle: 'MEMBRANE',
     expectedMedium: 'DOT-MATRIX LED SPECTRUM',
     requiresCanvas: false,
   },
   {
-    name: 'Study 03 Horizon',
-    key: '3',
-    expectedTitle: '03 / HORIZON',
+    name: 'Horizon',
+    key: '7',
+    expectedTitle: 'HORIZON',
     expectedMedium: 'BI-POLAR CATHEDRAL SPIRES',
     requiresCanvas: true,
   },
   {
-    name: 'Study 04 Sculpture',
-    key: '4',
-    expectedTitle: '04 / SCULPTURE',
+    name: 'Sculpture',
+    key: '3',
+    expectedTitle: 'SCULPTURE',
     expectedMedium: 'CURL-NOISE STIPPLE CLOUD',
     requiresCanvas: true,
   },
   {
-    name: 'Study 05 Corridor (cube)',
-    key: '5',
-    expectedTitle: '05 / CORRIDOR',
+    name: 'Corridor (cube)',
+    key: '1',
+    expectedTitle: 'CORRIDOR',
     expectedMedium: 'NULL SIGNAL WIREFRAME PORTAL',
     requiresCanvas: true,
   },
   {
-    name: 'Study 06 Ribbon',
-    key: '6',
-    expectedTitle: '06 / RIBBON',
+    name: 'Ribbon',
+    key: '2',
+    expectedTitle: 'RIBBON',
     expectedMedium: 'PHASE-TWISTED SINE RIBBON',
     requiresCanvas: false,
   },
   {
-    name: 'Study 07 Cylinder',
-    key: '7',
-    expectedTitle: '07 / CYLINDER',
+    name: 'Cylinder',
+    key: '6',
+    expectedTitle: 'CYLINDER',
     expectedMedium: 'CYLINDRICAL WIREFRAME PORTAL',
     requiresCanvas: true,
   },
@@ -310,7 +310,7 @@ async function waitForStudyReady(cdp, study, timeoutMs = 12000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const state = await cdp.evaluate(`(() => {
-      const title = document.querySelector('.hud-study-title')?.textContent?.trim() || '';
+      const title = document.querySelector('.hud-text')?.textContent?.trim() || '';
       const loader = document.querySelector('.stage-loader');
       const canvas = document.querySelector('canvas');
       return {
@@ -329,7 +329,7 @@ async function waitForStudyReady(cdp, study, timeoutMs = 12000) {
     await sleep(100);
   }
   const finalState = await cdp.evaluate(`(() => ({
-    title: document.querySelector('.hud-study-title')?.textContent?.trim() || '',
+    title: document.querySelector('.hud-text')?.textContent?.trim() || '',
     hasLoader: Boolean(document.querySelector('.stage-loader')),
     hasCanvas: Boolean(document.querySelector('canvas')),
   }))()`);
@@ -569,7 +569,7 @@ async function runSession(modeLabel, extraArgs) {
       await dispatchDigitKey(cdp, study.key);
       await waitForStudyReady(cdp, study);
       const activeState = await cdp.evaluate(`({
-        title: document.querySelector('.hud-study-title')?.textContent?.trim() || '',
+        title: document.querySelector('.hud-text')?.textContent?.trim() || '',
         popoverOpen: Boolean(document.getElementById('sonic-tuning-popover')?.classList.contains('is-open')),
         canvasCount: document.querySelectorAll('canvas').length,
         shape: window.__SONIC_STUDY05__?.shape || null,

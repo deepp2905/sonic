@@ -12,13 +12,13 @@ Each study stays pure in its primary medium — no forced mashups of competing e
 
 | # | Study | Medium | Visual Direction | Status |
 | --- | --- | --- | --- | --- |
-| `01` | **Shutter** | Pure CSS (`transform`, `opacity`) | Horizontal fluted-glass louvers refracting a soft spectral orb | Stage preview |
-| `02` | **Membrane** | Motion (`useMotionValue`, `useSpring`) | Segmented LED matrix with damped spring inertia | Stage preview |
-| `03` | **Horizon** | GLSL Fragment Shader | Bi-polar cathedral waveform spires over a short, fading reflection | Stage preview |
-| `04` | **Sculpture** | Three.js | Monochrome curl-noise stipple/particle-cloud folded sphere | Stage preview |
-| `05` | **Ribbon** | Motion SVG | Phase-twisted sine ribbon | Stage preview |
-| `06` | **Corridor** | Three.js | One-point hairline perspective corridor with frameless glowing slabs | Stage preview |
-| `07` | **Cylinder** | Three.js | The corridor as a round tunnel | Stage preview |
+| `1` | **Corridor** | Three.js | One-point hairline perspective corridor with frameless glowing slabs | Stage preview |
+| `2` | **Ribbon** | Motion SVG | Phase-twisted sine ribbon | Stage preview |
+| `3` | **Sculpture** | Three.js | Monochrome curl-noise stipple/particle-cloud folded sphere | Stage preview |
+| `4` | **Shutter** | Pure CSS (`transform`, `opacity`) | Horizontal fluted-glass louvers refracting a soft spectral orb | Stage preview |
+| `5` | **Membrane** | Motion (`useMotionValue`, `useSpring`) | Segmented LED matrix with damped spring inertia | Stage preview |
+| `6` | **Cylinder** | Three.js | The corridor as a round tunnel | Stage preview |
+| `7` | **Horizon** | GLSL Fragment Shader | Bi-polar cathedral waveform spires over a short, fading reflection | Stage preview |
 
 See [PLAN.md](./PLAN.md) for the full design system, motion rules, reference synthesis, and roadmap.
 
@@ -76,7 +76,7 @@ Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weig
 - **Brutalist Monochrome:** `Raw Void`, `Mineral Slate`, `Infrared`, `Phosphor Acid`
 - **OKLCH Spectral Gradients:** `Sunrise`, `Thermal`, `Afterglow`, `Glacial Cobalt`
 
-Opens full-screen in **OKLCH Sunrise** (`01 / Shutter`), already playing.
+Opens full-screen in **OKLCH Sunrise** (`Corridor`), already playing.
 
 ---
 
@@ -92,7 +92,7 @@ Opens full-screen in **OKLCH Sunrise** (`01 / Shutter`), already playing.
 
 | Key | Action |
 | --- | --- |
-| `1` – `7` | Switch between Studies `01`–`07` *(instant)* |
+| `1` – `7` | Switch between Corridor, Ribbon, Sculpture, Shutter, Membrane, Cylinder and Horizon *(instant)* |
 | `Space` | Play / mute the demo track, or pause / resume live input |
 | `P` | Cycle through all 8 palettes *(instant)* |
 | `F` | Toggle Fullscreen |
@@ -139,8 +139,8 @@ src/
     TuningPopover.tsx   # Study sliders, genre feel, audio response, beat sync
     TelemetryMeters.tsx # Tabular-nums SUB/KCK/MID/AIR bars mutated via direct DOM refs
   studies/
-    studies.ts          # Study metadata & definitions (01–05)
-    StudyStage.tsx      # Live audio-reactive stage previews for Studies 01–05
+    studies.ts          # Study metadata & definitions, in dock order
+    StudyStage.tsx      # Live audio-reactive stage previews
   App.tsx
   main.tsx
 ```

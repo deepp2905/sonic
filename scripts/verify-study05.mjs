@@ -246,7 +246,7 @@ async function waitForCorridorStudy(cdp, expectedTitle, timeoutMs = 15000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const s = await cdp.evaluate(`(() => ({
-      title: document.querySelector('.hud-study-title')?.textContent?.trim() || '',
+      title: document.querySelector('.hud-text')?.textContent?.trim() || '',
       hasLoader: Boolean(document.querySelector('.stage-loader')),
       hasCanvas: Boolean(document.querySelector('canvas')),
       hasTelemetry: Boolean(window.__SONIC_STUDY05__),
@@ -267,10 +267,10 @@ async function waitForCorridorStudy(cdp, expectedTitle, timeoutMs = 15000) {
 }
 
 async function selectVariant(cdp, variant) {
-  const key = variant === 'cube' ? '5' : '7';
-  const code = variant === 'cube' ? 'Digit5' : 'Digit7';
-  const keyCode = variant === 'cube' ? 53 : 55;
-  const expectedTitle = variant === 'cube' ? '05 / CORRIDOR' : '07 / CYLINDER';
+  const key = variant === 'cube' ? '1' : '6';
+  const code = variant === 'cube' ? 'Digit1' : 'Digit6';
+  const keyCode = variant === 'cube' ? 49 : 54;
+  const expectedTitle = variant === 'cube' ? 'CORRIDOR' : 'CYLINDER';
   await dispatchKey(cdp, key, code, keyCode);
   await waitForCorridorStudy(cdp, expectedTitle);
 
@@ -585,8 +585,8 @@ async function main() {
     console.log(`WebGL: ${glInfo.contextType} | ${glInfo.unmaskedRenderer || glInfo.renderer} | glError=${glInfo.glError}`);
 
     // Switch to Study 05
-    await dispatchKey(cdp, '5', 'Digit5', 53);
-    await waitForCorridorStudy(cdp, '05 / CORRIDOR');
+    await dispatchKey(cdp, '1', 'Digit1', 49);
+    await waitForCorridorStudy(cdp, 'CORRIDOR');
     await sleep(800);
 
     const results = {};

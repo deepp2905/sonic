@@ -3,8 +3,6 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 export interface DockMenuItem {
   id: string;
   label: string;
-  /** Quiet second label on the right */
-  detail?: string;
   /** CSS background for the colour dot */
   swatch?: string;
   active: boolean;
@@ -13,7 +11,7 @@ export interface DockMenuItem {
 
 interface DockMenuProps {
   id: string;
-  /** Read out by screen readers, e.g. "Study: 1, Shutter" */
+  /** Read out by screen readers, e.g. "Study: Corridor" */
   label: string;
   items: readonly DockMenuItem[];
   open: boolean;
@@ -110,7 +108,6 @@ export function DockMenu({ id, label, items, open, onOpenChange, tabIndex, child
           >
             {item.swatch && <span className="dock-swatch" style={{ background: item.swatch }} aria-hidden="true" />}
             <span>{item.label}</span>
-            {item.detail && <span className="dock-menu-detail">{item.detail}</span>}
           </button>
         ))}
       </div>
