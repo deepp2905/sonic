@@ -24,8 +24,11 @@
 .lab-root {
   --dock-pad: 4px;
   --dock-gap: 4px;
-  --dock-control: 36px;
-  --dock-menu-row: 32px;
+  /* With the padding around it, every dock pill is 48px tall */
+  --dock-control: 40px;
+  --dock-menu-row: 48px;
+  --panel-row: 32px;
+  --panel-action: 36px;
   --panel-control: 28px;
   --dock-rows: 1;
   --dock-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
@@ -530,12 +533,12 @@
 
 .panel-section-toggle {
   width: 100%;
-  height: var(--dock-menu-row);
+  height: var(--panel-row);
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding-inline: 12px;
-  border-radius: calc(var(--dock-menu-row) / 2);
+  border-radius: calc(var(--panel-row) / 2);
   letter-spacing: inherit;
   text-transform: inherit;
   color: var(--ink-muted);
@@ -744,9 +747,9 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: var(--dock-control);
+  height: var(--panel-action);
   padding: 0 12px;
-  border-radius: calc(var(--dock-control) / 2);
+  border-radius: calc(var(--panel-action) / 2);
   background-color: var(--control-pill);
   font-weight: 500;
   letter-spacing: inherit;
@@ -1033,6 +1036,8 @@
 /* Landscape phones: the panel stays on the right, over the study */
 @media (max-height: 500px) {
   .lab-root {
+    /* Lets the whole study list fit on a phone held sideways */
+    --dock-menu-row: 40px;
     --dock-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   }
 
@@ -1115,7 +1120,7 @@
   }
 
   .lab-root {
-    --dock-menu-row: 40px;
+    --panel-row: 40px;
     --panel-control: 40px;
   }
 
