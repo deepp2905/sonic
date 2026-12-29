@@ -29,6 +29,8 @@ export function App() {
   const [studyTweaks, setStudyTweaks] = useState<AllStudyTweaks>(createDefaultStudyTweaks);
   const [paletteId, setPaletteId] = useState<PaletteId>('oklch-sunrise');
   const [autoPalette, setAutoPalette] = useState<boolean>(true);
+  /** While a study loads, its progress bar is the only thing on screen */
+  const [loading, setLoading] = useState<boolean>(false);
   const [instantSwitch, setInstantSwitch] = useState<boolean>(false);
   const [osReducedMotion, setOsReducedMotion] = useState<boolean>(readOsReducedMotion);
   const [reducedMotionOverride, setReducedMotionOverride] = useState<boolean>(false);
@@ -117,7 +119,7 @@ export function App() {
   }, []);
 
   return (
-    <div className="lab-root">
+    <div className="lab-root" data-loading={loading || undefined}>
       <StudyStage
         engine={engine}
         studyIndex={studyIndex}
@@ -127,9 +129,11 @@ export function App() {
         fadePalette={autoPalette}
         reducedMotion={reducedMotion}
         instantSwitch={instantSwitch}
+        onLoadingChange={setLoading}
       />
 
       <LabShell
+        loading={loading}
         engine={engine}
         audioState={audioState}
         studyIndex={studyIndex}

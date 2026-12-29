@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AudioEngine } from '../audio/AudioEngine';
 import { StageLoader } from '../components/StageLoader';
 import type { StageColors } from '../theme/usePaletteColors';
@@ -19,6 +19,9 @@ const SLOW_FRAME_MS = 34;
 /** Slow devices may never get there, so the study enters by now regardless */
 const MAX_WARMUP_MS = 400;
 
+/** A download stuck this long gives the controls back, so another study can be picked */
+const STALLED_MS = 12000;
+
 /** Studies that have been on screen. Their heavy first draws are done, so they need no warm-up. */
 const warmed = new Set<StudyId>();
 
@@ -33,6 +36,8 @@ interface StudyLayerProps {
   alone: boolean;
   /** This study has fully left the screen */
   onGone: (layerKey: number) => void;
+  /** True while only the loading bar should be on screen */
+  onLoadingChange: (loading: boolean) => void;
   engine: AudioEngine;
   colors: StageColors;
   reducedMotion: boolean;
@@ -51,6 +56,7 @@ export function StudyLayer({
   leaving,
   alone,
   onGone,
+  onLoadingChange,
   engine,
   colors,
   reducedMotion,
@@ -65,11 +71,23 @@ export function StudyLayer({
   const [warm, setWarm] = useState(instant && ready);
   const [settled, setSettled] = useState(warm);
   const shown = warm && alone && !leaving && (!hasLoader || loaderGone);
+  const [stalled, setStalled] = useState(false);
+  const loading = hasLoader && !shown && !leaving && !stalled;
   const seenRef = useRef(false);
   const Corridor = corridorChunk.Component;
   const Horizon = horizonChunk.Component;
   const Ribbon = ribbonChunk.Component;
   const Sculpture = sculptureChunk.Component;
+
+  useLayoutEffect(() => {
+    if (!loading) return;
+    onLoadingChange(true);
+    const timer = window.setTimeout(() => setStalled(true), STALLED_MS);
+    return () => {
+      window.clearTimeout(timer);
+      onLoadingChange(false);
+    };
+  }, [loading, onLoadingChange]);
 
   useEffect(() => {
     if (shown || hasLoader) seenRef.current = true;

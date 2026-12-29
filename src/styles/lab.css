@@ -101,6 +101,12 @@
   transition-duration: var(--dur-study-out);
 }
 
+/* Only the progress bar shows while a study loads. The rest fades in with the study. */
+.lab-root[data-loading] > :is(.hud-top-bar, .dock-anchor, .tuning-popover, .status-banner) {
+  opacity: 0;
+  visibility: hidden;
+}
+
 /* ==========================================================================
    MINIMAL THEME-COLORED STAGE LOADER (Blank screen + progress bar only)
    ========================================================================== */

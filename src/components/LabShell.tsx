@@ -60,6 +60,8 @@ interface LabShellProps {
   onReducedMotionToggle: () => void;
   instantSwitch: boolean;
   onMarkInstant: (instant: boolean) => void;
+  /** Everything here stays out of sight while a study loads */
+  loading: boolean;
 }
 
 // The engine also supports 'device' (system / tab audio); it is left out of the menu on purpose
@@ -110,6 +112,7 @@ export function LabShell({
   onAutoPaletteToggle,
   instantSwitch,
   onMarkInstant,
+  loading,
 }: LabShellProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [studyMenuOpen, setStudyMenuOpen] = useState(false);
@@ -151,9 +154,10 @@ export function LabShell({
     }
   }, []);
 
-  // Auto-hide dock after ~2.5s of no pointer movement (stays visible while hovered, keyboard-focused or panel open)
+  // Auto-hide dock after ~2.5s of no pointer movement (stays visible while hovered, keyboard-focused or panel open).
+  // The countdown waits for loading to end, so the dock is always there when a study first appears.
   useEffect(() => {
-    if (popoverOpen || studyMenuOpen || dockHovered || dockFocused) {
+    if (loading || popoverOpen || studyMenuOpen || dockHovered || dockFocused) {
       setDockIdle(false);
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
@@ -197,7 +201,7 @@ export function LabShell({
         idleTimerRef.current = null;
       }
     };
-  }, [popoverOpen, studyMenuOpen, dockHovered, dockFocused, onMarkInstant]);
+  }, [loading, popoverOpen, studyMenuOpen, dockHovered, dockFocused, onMarkInstant]);
 
   /** Steps through every palette, then Auto, then around again */
   const showNextColor = useCallback(

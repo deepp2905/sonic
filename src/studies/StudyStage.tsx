@@ -22,6 +22,7 @@ interface StudyStageProps {
   fadePalette: boolean;
   reducedMotion: boolean;
   instantSwitch: boolean;
+  onLoadingChange: (loading: boolean) => void;
 }
 
 export function StudyStage({
@@ -33,6 +34,7 @@ export function StudyStage({
   fadePalette,
   reducedMotion,
   instantSwitch,
+  onLoadingChange,
 }: StudyStageProps) {
   const study = getStudyByIndex(studyIndex);
   const colors = usePaletteColors(paletteId, fadePalette);
@@ -65,6 +67,7 @@ export function StudyStage({
             leaving={index < layers.length - 1}
             alone={layers.length === 1}
             onGone={handleGone}
+            onLoadingChange={onLoadingChange}
             engine={engine}
             colors={colors}
             reducedMotion={reducedMotion}
