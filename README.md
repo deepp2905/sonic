@@ -141,6 +141,7 @@ src/
     TelemetryMeters.tsx # Tabular-nums SUB/KCK/MID/AIR bars mutated via direct DOM refs
   studies/
     studies.ts          # Study metadata & definitions, in dock order
+    studyIcons.ts       # Study menu icons, drawn to match Hugeicons
     StudyStage.tsx      # Live audio-reactive stage previews
   App.tsx
   main.tsx

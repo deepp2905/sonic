@@ -1,8 +1,11 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import type { IconSvgElement } from '@hugeicons/react';
+import { Icon } from './Icon';
 
 export interface DockMenuItem {
   id: string;
   label: string;
+  icon: IconSvgElement;
   active: boolean;
   onSelect: () => void;
 }
@@ -104,6 +107,7 @@ export function DockMenu({ id, label, items, open, onOpenChange, tabIndex, child
               setOpen(false, e.detail === 0);
             }}
           >
+            <Icon icon={item.icon} />
             {item.label}
           </button>
         ))}

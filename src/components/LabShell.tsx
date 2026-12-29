@@ -30,6 +30,7 @@ import {
   type MembraneVariant,
   type StudyId,
 } from '../studies/studies';
+import { STUDY_ICONS } from '../studies/studyIcons';
 import type { AllStudyTweaks, TweakValue } from '../studies/studyTweaks';
 import { DockMenu, type DockMenuItem } from './DockMenu';
 import { Icon } from './Icon';
@@ -88,7 +89,11 @@ const COLOR_OPTIONS: readonly SwapOption[] = [
   { id: 'auto', label: 'AUTO', swatch: AUTO_SWATCH },
 ];
 
-const STUDY_OPTIONS: readonly SwapOption[] = STUDIES.map(({ id, title }) => ({ id, label: title }));
+const STUDY_OPTIONS: readonly SwapOption[] = STUDIES.map(({ id, title }) => ({
+  id,
+  label: title,
+  icon: STUDY_ICONS[id],
+}));
 
 const IDLE_HIDE_MS = 2500;
 
@@ -335,6 +340,7 @@ export function LabShell({
   const studyItems: DockMenuItem[] = STUDIES.map((study) => ({
     id: study.id,
     label: study.title,
+    icon: STUDY_ICONS[study.id],
     active: study.index === studyIndex,
     onSelect: () => onSelectStudy(study.index, false),
   }));

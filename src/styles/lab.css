@@ -27,6 +27,7 @@
   /* With the padding around it, every dock pill is 48px tall */
   --dock-control: 40px;
   --dock-menu-row: 48px;
+  --dock-inset: 16px;
   --panel-row: 32px;
   --panel-action: 36px;
   --panel-control: 28px;
@@ -340,7 +341,7 @@
   justify-content: center;
   gap: 8px;
   height: var(--dock-control);
-  padding: 0 16px;
+  padding: 0 var(--dock-inset);
   border-radius: calc(var(--dock-control) / 2);
   font-size: 10px;
   font-weight: 500;
@@ -426,6 +427,11 @@
     filter var(--dur-popover-out) var(--ease-out);
 }
 
+/* No text line around the icon, so it centers on its own height */
+.swap-icon > * {
+  display: flex;
+}
+
 /* The old color stays underneath until the new one covers it, so the dot never dims */
 .swap-swatch > [data-state='current'] {
   z-index: 1;
@@ -484,7 +490,8 @@
   flex-shrink: 0;
   gap: 8px;
   height: var(--dock-menu-row);
-  padding: 0 12px;
+  /* Lines the icons up with the one in the button below */
+  padding: 0 var(--dock-inset);
   border-radius: calc(var(--dock-menu-row) / 2);
   font-size: 10px;
   letter-spacing: 0.09em;
@@ -1109,6 +1116,13 @@
   .dock-palette .dock-btn > :last-child,
   .dock-menu > .dock-btn > :last-child {
     margin-left: auto;
+  }
+}
+
+/* The smallest phones: tighter buttons keep the first row on screen */
+@media (max-width: 339px) {
+  .lab-root {
+    --dock-inset: 12px;
   }
 }
 
