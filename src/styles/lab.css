@@ -1048,9 +1048,24 @@
 
 /* No room for both: the open panel replaces the dock */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) {
-  /* On phones the tweak button sits left of Play Demo */
+  /* On phones the rows read: color, study / tweak, Mic, Play Demo */
+  .dock-menu {
+    order: 1;
+  }
+
+  /* The study pill is on the right now, so its list lines up with its right edge */
+  .dock-menu-list {
+    right: 0;
+    left: auto;
+    transform-origin: bottom right;
+  }
+
   .dock-tuning {
     order: -1;
+  }
+
+  .dock-sources {
+    flex-direction: row-reverse;
   }
 
   .panel-backdrop {
