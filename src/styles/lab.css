@@ -26,6 +26,7 @@
   --dock-gap: 4px;
   --dock-control: 36px;
   --dock-menu-row: 32px;
+  --panel-control: 28px;
   --dock-rows: 1;
   --dock-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   --dock-height: calc(
@@ -406,7 +407,7 @@
 
 /* ==========================================================================
    RIGHT-EDGE GLASS INSPECTOR PANEL (transform-origin: right center)
-   Concentric radii: outer 18px = inner 9px/7px + padding/border
+   Same surface, type and corners as the dock: outer radius = control radius + padding
    ========================================================================== */
 .tuning-popover {
   position: fixed;
@@ -419,12 +420,15 @@
   display: flex;
   flex-direction: column;
   border: none;
-  border-radius: 18px;
-  background-color: var(--surface-popover);
+  border-radius: calc(var(--dock-control) / 2 + var(--dock-pad));
+  background-color: var(--surface-dock);
   backdrop-filter: blur(22px) saturate(140%);
   -webkit-backdrop-filter: blur(22px) saturate(140%);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--shadow-dock);
   overflow: hidden;
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
 
   transform-origin: right center;
   opacity: 0;
@@ -439,12 +443,14 @@
 .popover-body {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--dock-gap);
+  padding: 0 var(--dock-pad);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* No scrollbar gutter: controls never shift sideways */
+  scrollbar-width: none;
 }
 
 .popover-body::-webkit-scrollbar {
@@ -467,35 +473,21 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 14px 10px;
-  margin: 0;
-  border-bottom: 1px solid var(--hairline);
+  padding: var(--dock-pad);
 }
 
 .popover-footer {
   flex-shrink: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  padding: 12px 14px;
-  border-top: 1px solid var(--hairline);
+  gap: var(--dock-gap);
+  padding: var(--dock-pad);
 }
 
 .popover-title {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  padding-left: 12px;
+  font-weight: 500;
   color: var(--ink);
-}
-
-.icon-btn {
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 7px;
-  color: var(--ink-muted);
 }
 
 .popover-section {
@@ -508,21 +500,9 @@
 }
 
 /* Collapsible Panel Sections */
-.popover-body {
-  gap: 0;
-  padding: 0;
-  /* No scrollbar gutter: dividers reach both edges and controls never shift sideways */
-  scrollbar-width: none;
-}
 
 .panel-section {
   flex-shrink: 0;
-  border-bottom: 1px solid var(--hairline);
-}
-
-/* Tuck the last divider under the footer's own when scrolled to the end */
-.panel-section:last-child {
-  margin-bottom: -1px;
 }
 
 .panel-section-heading {
@@ -532,16 +512,23 @@
 
 .panel-section-toggle {
   width: 100%;
-  height: 40px;
+  height: var(--dock-menu-row);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-inline: 14px;
+  padding-inline: 12px;
+  border-radius: calc(var(--dock-menu-row) / 2);
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: var(--ink-muted);
+}
+
+.panel-section.is-open .panel-section-toggle {
   color: var(--ink);
 }
 
 .panel-section-toggle:focus-visible {
-  outline-offset: -3px;
+  outline-offset: -2px;
 }
 
 .panel-section-chevron {
@@ -570,11 +557,11 @@
 .panel-section-inner {
   min-height: 0;
   overflow: hidden;
-  padding-inline: 14px;
+  padding-inline: 12px;
 }
 
 .panel-section-inner > .popover-section {
-  padding-block: 2px 16px;
+  padding-block: 8px 16px;
 }
 
 .popover-row-between {
@@ -585,10 +572,7 @@
 }
 
 .section-label {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--ink);
+  font-weight: 500;
 }
 
 /* Reference-style Tweak Sliders & Segmented Booleans */
@@ -599,11 +583,7 @@
 }
 
 .tweak-label {
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  color: var(--ink);
-  opacity: 0.9;
+  color: var(--ink-muted);
 }
 
 .tweak-slider-wrap {
@@ -669,7 +649,7 @@
   height: 24px;
   padding: 0 6px;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--radius-pill);
   background-color: var(--control-pill);
   font-size: 11px;
   font-weight: 500;
@@ -687,10 +667,9 @@
 .tweak-bool {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 2px;
-  padding: 2px;
-  border: none;
-  border-radius: 9px;
+  gap: var(--dock-gap);
+  padding: var(--dock-pad);
+  border-radius: calc(var(--panel-control) / 2 + var(--dock-pad));
   background-color: var(--control-pill);
 }
 
@@ -709,7 +688,7 @@
 /* The genre AUTO is using right now */
 .tweak-bool-btn.is-heard {
   color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--control-active-bg);
+  box-shadow: inset 0 0 0 1px var(--dock-active-pill);
 }
 
 .tweak-bool.compact {
@@ -721,40 +700,39 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 7px;
-  font-size: 11px;
-  font-weight: 500;
+  height: var(--panel-control);
+  padding: 0 8px;
+  border-radius: calc(var(--panel-control) / 2);
+  letter-spacing: inherit;
+  text-transform: inherit;
   color: var(--ink-muted);
   white-space: nowrap;
 }
 
 .tweak-bool-btn.is-active {
-  background-color: var(--control-active-bg);
-  color: var(--control-active-ink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  background-color: var(--dock-active-pill);
+  color: var(--ink);
+  font-weight: 500;
 }
 
 .action-pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: var(--dock-gap);
 }
 
 .action-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 8px;
+  gap: 8px;
+  height: var(--dock-control);
+  padding: 0 12px;
+  border-radius: calc(var(--dock-control) / 2);
   background-color: var(--control-pill);
-  font-size: 11px;
   font-weight: 500;
+  letter-spacing: inherit;
+  text-transform: inherit;
   color: var(--ink);
 }
 
@@ -776,8 +754,6 @@
   grid-template-columns: 26px 1fr 18px;
   align-items: center;
   gap: 6px;
-  font-size: 10px;
-  letter-spacing: 0.06em;
 }
 
 .telemetry-label {
@@ -901,7 +877,7 @@
   .dock-btn:not(.is-active):hover,
   .dock-menu-item:not(.is-active):hover,
   .tweak-bool-btn:not(.is-active):hover,
-  .icon-btn:hover {
+  .panel-section-toggle:hover {
     color: var(--ink);
     background-color: var(--surface-hover);
   }
@@ -1111,6 +1087,7 @@
 
   .lab-root {
     --dock-menu-row: 40px;
+    --panel-control: 40px;
   }
 
   .banner-dismiss::after {
@@ -1128,20 +1105,6 @@
 
   .status-banner {
     overflow: visible;
-  }
-
-  .popover-header {
-    padding-block: 4px;
-    padding-right: 6px;
-  }
-
-  .icon-btn {
-    width: 40px;
-    height: 40px;
-  }
-
-  .panel-section-toggle {
-    height: 44px;
   }
 
   .tweak-field {
@@ -1174,11 +1137,5 @@
     width: 60px;
     height: 40px;
     font-size: 16px;
-  }
-
-  .tweak-bool-btn,
-  .action-pill,
-  .palette-swatch {
-    height: 40px;
   }
 }

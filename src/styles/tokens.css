@@ -34,7 +34,6 @@
   --bg: #000000;
   --surface: rgba(10, 10, 10, 0.86);
   --surface-dock: rgba(196, 200, 208, 0.13);
-  --surface-popover: rgba(182, 188, 198, 0.16);
   --panel-border: rgba(255, 255, 255, 0.14);
   --control-track: rgba(255, 255, 255, 0.16);
   --control-track-fill: rgba(255, 255, 255, 0.36);
@@ -42,7 +41,6 @@
   --control-pill-border: rgba(255, 255, 255, 0.12);
   --control-thumb: #ffffff;
   --control-active-bg: rgba(255, 255, 255, 0.18);
-  --control-active-ink: #ffffff;
   --surface-hover: rgba(255, 255, 255, 0.10);
   --dock-active-pill: rgba(255, 255, 255, 0.16);
   --ink: #ffffff;
@@ -59,7 +57,6 @@
   --stop-4: #262626;
   --stop-5: #262626;
   --shadow-dock: 0 12px 32px rgba(0, 0, 0, 0.32);
-  --shadow-popover: 0 20px 52px rgba(0, 0, 0, 0.38);
 }
 
 /* ==========================================================================

@@ -259,14 +259,14 @@ function PanelSection({ label, open, onToggle, tabIndex, children }: PanelSectio
       <h3 className="panel-section-heading">
         <button
           type="button"
-          className="panel-section-toggle"
+          className="panel-section-toggle pressable"
           aria-expanded={open}
           aria-controls={contentId}
           onClick={onToggle}
           tabIndex={tabIndex}
         >
           <span className="section-label">{label}</span>
-          <Icon icon={ArrowDown01Icon} size={14} className="panel-section-chevron" />
+          <Icon icon={ArrowDown01Icon} className="panel-section-chevron" />
         </button>
       </h3>
       <div id={contentId} className="panel-section-clip" inert={!open}>
@@ -386,19 +386,19 @@ export function TuningPopover({
         role="dialog"
         aria-label="Study tuning and audio controls"
         aria-hidden={!open}
-        className={`tuning-popover${open ? ' is-open' : ''}`}
+        className={`tuning-popover tabular${open ? ' is-open' : ''}`}
       >
         <div className="popover-header">
           <span className="popover-title tabular">{activeStudy.title}</span>
           <button
             type="button"
-            className="icon-btn pressable"
+            className="dock-btn is-icon pressable"
             onClick={onClose}
             aria-label="Close panel"
             title="Close"
             tabIndex={tabIndex}
           >
-            <Icon icon={Cancel01Icon} size={14} />
+            <Icon icon={Cancel01Icon} />
           </button>
         </div>
 
@@ -611,7 +611,7 @@ export function TuningPopover({
             onClick={() => void handleCopyValues()}
             tabIndex={tabIndex}
           >
-            <Icon icon={copied ? Tick02Icon : Copy01Icon} size={12} />
+            <Icon icon={copied ? Tick02Icon : Copy01Icon} />
             <span>{copied ? 'Copied' : 'Copy Values'}</span>
           </button>
           <button
@@ -623,7 +623,7 @@ export function TuningPopover({
             }}
             tabIndex={tabIndex}
           >
-            <Icon icon={Undo02Icon} size={12} />
+            <Icon icon={Undo02Icon} />
             <span>Reset</span>
           </button>
         </div>
