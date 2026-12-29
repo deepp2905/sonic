@@ -293,8 +293,52 @@
   flex-shrink: 0;
 }
 
+/* Names and swatches that change in place: the old one leaves upward as the next rises in */
+.swap {
+  display: grid;
+  text-align: left;
+}
+
+.swap > * {
+  grid-area: 1 / 1;
+  opacity: 0;
+}
+
+.swap > [data-state='current'] {
+  opacity: 1;
+  transition: opacity var(--dur-popover-in) var(--ease-out),
+    transform var(--dur-popover-in) var(--ease-out),
+    filter var(--dur-popover-in) var(--ease-out);
+}
+
+.swap-name > * {
+  transform: translate3d(0, 8px, 0);
+  filter: blur(2px);
+}
+
+.swap-name > [data-state='current'] {
+  transform: translate3d(0, 0, 0);
+  filter: blur(0);
+}
+
+.swap-name > [data-state='leaving'] {
+  transform: translate3d(0, -8px, 0);
+  transition: opacity var(--dur-popover-out) var(--ease-out),
+    transform var(--dur-popover-out) var(--ease-out),
+    filter var(--dur-popover-out) var(--ease-out);
+}
+
+/* The old color stays underneath until the new one covers it, so the dot never dims */
+.swap-swatch > [data-state='current'] {
+  z-index: 1;
+}
+
+.swap-swatch > [data-state='leaving'] {
+  transition: opacity 0ms linear var(--dur-popover-in);
+}
+
 /* ==========================================================================
-   DOCK MENUS (open upward from their pill)
+   DOCK MENU (opens upward from its pill)
    ========================================================================== */
 .dock-menu {
   position: relative;
@@ -306,7 +350,7 @@
   left: 0;
   display: flex;
   flex-direction: column;
-  width: 184px;
+  min-width: 100%;
   max-height: calc(100dvh - var(--dock-bottom) - var(--dock-height) - 16px);
   padding: var(--dock-pad);
   overflow-y: auto;
@@ -880,6 +924,7 @@
     transform: translate3d(0, 0, 0) !important;
   }
 
+  .swap-name > *,
   .dock-menu-list,
   .tuning-popover,
   .tuning-popover.is-open {
@@ -912,6 +957,7 @@
   transform: translate3d(0, 0, 0) !important;
 }
 
+:root[data-reduced-motion='true'] .swap-name > *,
 :root[data-reduced-motion='true'] .dock-menu-list,
 :root[data-reduced-motion='true'] .tuning-popover,
 :root[data-reduced-motion='true'] .tuning-popover.is-open {
@@ -954,24 +1000,18 @@
     max-width: calc(100vw - 24px);
   }
 
-  .dock-menu,
+  .dock-cluster:first-child > *,
   .dock-sources,
   .dock-sources .dock-btn {
     flex: 1 1 auto;
   }
 
-  .dock-menu .dock-btn {
+  .dock-cluster:first-child .dock-btn {
     width: 100%;
   }
 
-  .dock-menu .dock-btn > :last-child {
+  .dock-cluster:first-child .dock-btn > :last-child {
     margin-left: auto;
-  }
-
-  #sonic-color-menu {
-    left: auto;
-    right: 0;
-    transform-origin: bottom right;
   }
 }
 

@@ -71,10 +71,10 @@ Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weig
 
 ## Palette & Mode System
 
-8 dark palettes (`src/theme/palettes.ts` + `src/styles/tokens.css`), using native CSS `oklch()` with sRGB fallbacks. Every study draws with the same five palette colours (`getVisualStops`); pick a palette from the dock's color menu or with `P`. `Auto`, at the top of that menu, shuffles through all of them, holding each for 2 seconds and easing into the next over 2.
+8 dark palettes (`src/theme/palettes.ts` + `src/styles/tokens.css`), using native CSS `oklch()` with sRGB fallbacks. Every study draws with the same five palette colours (`getVisualStops`); press the dock's color pill or `P` for the next one. `Auto`, after the last palette, shuffles through all of them, holding each for 2 seconds and easing into the next over 2.
 
-- **Brutalist Monochrome:** `Raw Void`, `Mineral Slate`, `Infrared`, `Phosphor Acid`
-- **OKLCH Spectral Gradients:** `Sunrise`, `Thermal`, `Afterglow`, `Glacial Cobalt`
+- **Brutalist Monochrome:** `Void`, `Slate`, `Infrared`, `Acid`
+- **OKLCH Spectral Gradients:** `Sunrise`, `Thermal`, `Afterglow`, `Cobalt`
 
 Opens full-screen in **OKLCH Sunrise** (`Corridor`), already playing.
 
@@ -94,7 +94,7 @@ Opens full-screen in **OKLCH Sunrise** (`Corridor`), already playing.
 | --- | --- |
 | `1` – `7` | Switch between Corridor, Ribbon, Sculpture, Shutter, Membrane, Cylinder and Horizon *(instant)* |
 | `Space` | Play / mute the demo track, or pause / resume live input |
-| `P` | Cycle through all 8 palettes *(instant)* |
+| `P` | Next palette, then `Auto` *(instant)* |
 | `F` | Toggle Fullscreen |
 | `H` | Hide / show the floating dock *(instant)* |
 | `Esc` | Close the Tuning Popover |
@@ -135,7 +135,8 @@ src/
     lab.css             # Borderless frosted floating dock, tuning popover, study styles
   components/
     LabShell.tsx        # Full-screen stage, floating dock, fullscreen, idle auto-hide, hotkeys
-    DockMenu.tsx        # Dock pill that opens a menu above it (studies, palettes)
+    DockMenu.tsx        # Dock pill that opens the study menu above it
+    SwapLabel.tsx       # Study and palette names that change in place
     TuningPopover.tsx   # Study sliders, genre feel, audio response, beat sync
     TelemetryMeters.tsx # Tabular-nums SUB/KCK/MID/AIR bars mutated via direct DOM refs
   studies/

@@ -20,7 +20,7 @@ import {
   buildPaletteGradient,
   getNextPaletteId,
   getPalette,
-  getPalettesByFamily,
+  PALETTES,
   type PaletteDefinition,
   type PaletteId,
 } from '../theme/palettes';
@@ -33,6 +33,7 @@ import {
 import type { AllStudyTweaks, TweakValue } from '../studies/studyTweaks';
 import { DockMenu, type DockMenuItem } from './DockMenu';
 import { Icon } from './Icon';
+import { SwapLabel, type SwapOption } from './SwapLabel';
 import { TuningPopover } from './TuningPopover';
 
 interface LabShellProps {
@@ -77,6 +78,17 @@ function paletteSwatch(palette: PaletteDefinition): string {
     : `linear-gradient(135deg, ${bg} 0%, ${bg} 50%, ${accent} 50%, ${accent} 100%)`;
 }
 
+const COLOR_OPTIONS: readonly SwapOption[] = [
+  ...PALETTES.map((palette) => ({
+    id: palette.id,
+    label: palette.label.toUpperCase(),
+    swatch: paletteSwatch(palette),
+  })),
+  { id: 'auto', label: 'AUTO', swatch: AUTO_SWATCH },
+];
+
+const STUDY_OPTIONS: readonly SwapOption[] = STUDIES.map(({ id, title }) => ({ id, label: title }));
+
 const IDLE_HIDE_MS = 2500;
 
 // iPhone Safari cannot make a page fullscreen
@@ -100,7 +112,7 @@ export function LabShell({
   onMarkInstant,
 }: LabShellProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
-  const [openMenu, setOpenMenu] = useState<'study' | 'color' | null>(null);
+  const [studyMenuOpen, setStudyMenuOpen] = useState(false);
   const [dockIdle, setDockIdle] = useState(false);
   const [dockHovered, setDockHovered] = useState(false);
   const [dockFocused, setDockFocused] = useState(false);
@@ -117,7 +129,6 @@ export function LabShell({
 
   const activeStudy = getStudyByIndex(studyIndex);
   const activePalette = getPalette(paletteId);
-  const dockPalettes = getPalettesByFamily('all');
 
   // Track Fullscreen API state changes
   useEffect(() => {
@@ -142,7 +153,7 @@ export function LabShell({
 
   // Auto-hide dock after ~2.5s of no pointer movement (stays visible while hovered, keyboard-focused or panel open)
   useEffect(() => {
-    if (popoverOpen || openMenu || dockHovered || dockFocused) {
+    if (popoverOpen || studyMenuOpen || dockHovered || dockFocused) {
       setDockIdle(false);
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
@@ -186,7 +197,20 @@ export function LabShell({
         idleTimerRef.current = null;
       }
     };
-  }, [popoverOpen, openMenu, dockHovered, dockFocused, onMarkInstant]);
+  }, [popoverOpen, studyMenuOpen, dockHovered, dockFocused, onMarkInstant]);
+
+  /** Steps through every palette, then Auto, then around again */
+  const showNextColor = useCallback(
+    (viaKeyboard: boolean) => {
+      onMarkInstant(viaKeyboard);
+      const first = PALETTES[0].id;
+      const next = getNextPaletteId(paletteId);
+      if (autoPalette) onPaletteChange(first, viaKeyboard);
+      else if (next === first) onAutoPaletteToggle();
+      else onPaletteChange(next, viaKeyboard);
+    },
+    [autoPalette, paletteId, onAutoPaletteToggle, onPaletteChange, onMarkInstant]
+  );
 
   // Global keyboard shortcuts — zero animation (0ms instant switch)
   useEffect(() => {
@@ -215,8 +239,8 @@ export function LabShell({
       }
 
       if (e.code === 'Space' || e.key === ' ') {
-        // Let Space press a focused panel section, or a dock menu reached by keyboard, instead of muting
-        if (target?.closest('.panel-section-toggle') || target?.matches('.dock-menu :focus-visible')) {
+        // Let Space press a focused panel section, or a dock pill reached by keyboard, instead of muting
+        if (target?.closest('.panel-section-toggle') || target?.matches('.dock-menu :focus-visible, .dock-color:focus-visible')) {
           return;
         }
         e.preventDefault();
@@ -227,8 +251,7 @@ export function LabShell({
       const lower = e.key.toLowerCase();
       if (lower === 'p') {
         e.preventDefault();
-        const nextId = getNextPaletteId(paletteId, 'all');
-        onPaletteChange(nextId, true);
+        showNextColor(true);
         return;
       }
 
@@ -250,11 +273,11 @@ export function LabShell({
         return;
       }
 
-      if (e.key === 'Escape' && (popoverOpen || openMenu)) {
+      if (e.key === 'Escape' && (popoverOpen || studyMenuOpen)) {
         e.preventDefault();
         onMarkInstant(true);
         setPopoverOpen(false);
-        setOpenMenu(null);
+        setStudyMenuOpen(false);
       }
     };
 
@@ -262,11 +285,10 @@ export function LabShell({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     engine,
-    paletteId,
     popoverOpen,
-    openMenu,
+    studyMenuOpen,
     onSelectStudy,
-    onPaletteChange,
+    showNextColor,
     onMarkInstant,
     toggleFullscreen,
   ]);
@@ -289,15 +311,7 @@ export function LabShell({
   const handleStudyMenu = useCallback(
     (open: boolean, viaKeyboard: boolean) => {
       onMarkInstant(viaKeyboard);
-      setOpenMenu((current) => (open ? 'study' : current === 'study' ? null : current));
-    },
-    [onMarkInstant]
-  );
-
-  const handleColorMenu = useCallback(
-    (open: boolean, viaKeyboard: boolean) => {
-      onMarkInstant(viaKeyboard);
-      setOpenMenu((current) => (open ? 'color' : current === 'color' ? null : current));
+      setStudyMenuOpen(open);
     },
     [onMarkInstant]
   );
@@ -321,25 +335,6 @@ export function LabShell({
     active: study.index === studyIndex,
     onSelect: () => onSelectStudy(study.index, false),
   }));
-
-  const colorItems: DockMenuItem[] = [
-    {
-      id: 'auto',
-      label: 'AUTO',
-      swatch: AUTO_SWATCH,
-      active: autoPalette,
-      onSelect: () => {
-        if (!autoPalette) onAutoPaletteToggle();
-      },
-    },
-    ...dockPalettes.map((palette) => ({
-      id: palette.id,
-      label: palette.label.toUpperCase(),
-      swatch: paletteSwatch(palette),
-      active: !autoPalette && palette.id === paletteId,
-      onSelect: () => onPaletteChange(palette.id, false),
-    })),
-  ];
 
   return (
     <>
@@ -449,30 +444,31 @@ export function LabShell({
               id="sonic-study-menu"
               label={`Study: ${activeStudy.title}`}
               items={studyItems}
-              open={openMenu === 'study'}
+              open={studyMenuOpen}
               onOpenChange={handleStudyMenu}
               tabIndex={dockTabIndex}
             >
-              <span>{activeStudy.title}</span>
+              <SwapLabel options={STUDY_OPTIONS} value={activeStudy.id} />
               <Icon icon={ArrowUp01Icon} />
             </DockMenu>
 
-            <DockMenu
-              id="sonic-color-menu"
-              label={`Color palette: ${autoPalette ? 'Auto' : activePalette.label}`}
-              items={colorItems}
-              open={openMenu === 'color'}
-              onOpenChange={handleColorMenu}
-              tabIndex={dockTabIndex}
-            >
-              <span
-                className="dock-swatch"
-                style={{ background: autoPalette ? AUTO_SWATCH : paletteSwatch(activePalette) }}
-                aria-hidden="true"
-              />
-              <span>{autoPalette ? 'AUTO' : activePalette.label.toUpperCase()}</span>
-              <Icon icon={UnfoldMoreIcon} />
-            </DockMenu>
+            <div className="dock-pill">
+              <button
+                type="button"
+                className="dock-btn dock-color pressable tabular"
+                onClick={(e) => {
+                  showNextColor(e.detail === 0);
+                  // Otherwise Space would change the color again instead of playing the demo
+                  if (e.detail > 0) e.currentTarget.blur();
+                }}
+                aria-label={`Color: ${autoPalette ? 'Auto' : activePalette.label}. Show the next one`}
+                title="Next color (P)"
+                tabIndex={dockTabIndex}
+              >
+                <SwapLabel options={COLOR_OPTIONS} value={autoPalette ? 'auto' : paletteId} />
+                <Icon icon={UnfoldMoreIcon} />
+              </button>
+            </div>
 
             {CAN_FULLSCREEN && (
               <div className="dock-pill dock-fullscreen">

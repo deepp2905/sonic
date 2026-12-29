@@ -3,8 +3,6 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 export interface DockMenuItem {
   id: string;
   label: string;
-  /** CSS background for the colour dot */
-  swatch?: string;
   active: boolean;
   onSelect: () => void;
 }
@@ -106,8 +104,7 @@ export function DockMenu({ id, label, items, open, onOpenChange, tabIndex, child
               setOpen(false, e.detail === 0);
             }}
           >
-            {item.swatch && <span className="dock-swatch" style={{ background: item.swatch }} aria-hidden="true" />}
-            <span>{item.label}</span>
+            {item.label}
           </button>
         ))}
       </div>

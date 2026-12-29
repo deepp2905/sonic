@@ -47,7 +47,7 @@ export interface PaletteDefinition {
 export const PALETTES: readonly PaletteDefinition[] = [
   {
     id: 'mono-raw',
-    label: 'Raw Void',
+    label: 'Void',
     shortLabel: 'RAW',
     family: 'mono',
     tokens: {
@@ -76,7 +76,7 @@ export const PALETTES: readonly PaletteDefinition[] = [
   },
   {
     id: 'mono-mineral',
-    label: 'Mineral Slate',
+    label: 'Slate',
     shortLabel: 'MINERAL',
     family: 'mono',
     tokens: {
@@ -134,7 +134,7 @@ export const PALETTES: readonly PaletteDefinition[] = [
   },
   {
     id: 'mono-acid',
-    label: 'Phosphor Acid',
+    label: 'Acid',
     shortLabel: 'ACID',
     family: 'mono',
     tokens: {
@@ -255,7 +255,7 @@ export const PALETTES: readonly PaletteDefinition[] = [
   },
   {
     id: 'oklch-cobalt',
-    label: 'Glacial Cobalt',
+    label: 'Cobalt',
     shortLabel: 'COBALT',
     family: 'oklch',
     tokens: {
