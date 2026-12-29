@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SONIC // Design Tokens, Motion Curves, 8 Palettes × Dark/Light (OKLCH)
+   SONIC // Design Tokens, Motion Curves, 8 Dark Palettes (OKLCH)
    Strict Emil Kowalski + improve-animations craft tokens
    ========================================================================== */
 
@@ -30,7 +30,7 @@
   --radius-pill: 999px;
   --hud-inset: clamp(14px, 2.2vw, 24px);
 
-  /* Default Fallback Tokens (mono-raw dark) */
+  /* Default Fallback Tokens (mono-raw) */
   --bg: #000000;
   --surface: rgba(10, 10, 10, 0.86);
   --surface-dock: rgba(196, 200, 208, 0.13);
@@ -62,32 +62,12 @@
   --shadow-popover: 0 20px 52px rgba(0, 0, 0, 0.38);
 }
 
-:root[data-mode='light'] {
-  color-scheme: light;
-  --surface-dock: rgba(28, 30, 36, 0.10);
-  --surface-popover: rgba(26, 28, 34, 0.13);
-  --panel-border: rgba(0, 0, 0, 0.12);
-  --control-track: rgba(0, 0, 0, 0.16);
-  --control-track-fill: rgba(0, 0, 0, 0.34);
-  --control-pill: rgba(0, 0, 0, 0.06);
-  --control-pill-border: rgba(0, 0, 0, 0.12);
-  --control-thumb: #141518;
-  --control-active-bg: rgba(0, 0, 0, 0.14);
-  --control-active-ink: #0c0d10;
-  --surface-hover: rgba(0, 0, 0, 0.08);
-  --dock-active-pill: rgba(0, 0, 0, 0.12);
-  --ink-subtle: rgba(0, 0, 0, 0.36);
-  --hairline-strong: rgba(0, 0, 0, 0.24);
-  --shadow-dock: 0 10px 28px rgba(0, 0, 0, 0.10);
-  --shadow-popover: 0 18px 44px rgba(0, 0, 0, 0.14);
-}
-
 /* ==========================================================================
    FAMILY A — BRUTALIST MONOCHROME
    ========================================================================== */
 
 /* 1. Raw Void */
-:root[data-palette='mono-raw'][data-mode='dark'] {
+:root[data-palette='mono-raw'] {
   --bg: #000000;
   --surface: rgba(10, 10, 10, 0.88);
   --ink: #ffffff;
@@ -102,24 +82,9 @@
   --stop-4: #262626;
   --stop-5: #262626;
 }
-:root[data-palette='mono-raw'][data-mode='light'] {
-  --bg: #ffffff;
-  --surface: rgba(255, 255, 255, 0.9);
-  --ink: #000000;
-  --ink-muted: rgba(0, 0, 0, 0.54);
-  --hairline: rgba(0, 0, 0, 0.12);
-  --accent: #000000;
-  --accent-ink: #ffffff;
-  --slat: #f5f5f5;
-  --stop-1: #0a0a0a;
-  --stop-2: #454545;
-  --stop-3: #8c8c8c;
-  --stop-4: #d4d4d4;
-  --stop-5: #d4d4d4;
-}
 
 /* 2. Mineral Slate */
-:root[data-palette='mono-mineral'][data-mode='dark'] {
+:root[data-palette='mono-mineral'] {
   --bg: #111214;
   --surface: rgba(22, 23, 26, 0.88);
   --ink: #c8cacd;
@@ -134,24 +99,9 @@
   --stop-4: #2e3137;
   --stop-5: #2e3137;
 }
-:root[data-palette='mono-mineral'][data-mode='light'] {
-  --bg: #eaeae6;
-  --surface: rgba(238, 238, 234, 0.9);
-  --ink: #1a1b1e;
-  --ink-muted: rgba(26, 27, 30, 0.58);
-  --hairline: rgba(26, 27, 30, 0.14);
-  --accent: #2a2c30;
-  --accent-ink: #eaeae6;
-  --slat: #e0e0db;
-  --stop-1: #1a1b1e;
-  --stop-2: #494c52;
-  --stop-3: #82858b;
-  --stop-4: #c4c5c2;
-  --stop-5: #c4c5c2;
-}
 
 /* 3. Infrared */
-:root[data-palette='mono-infrared'][data-mode='dark'] {
+:root[data-palette='mono-infrared'] {
   --bg: #070708;
   --surface: rgba(14, 14, 16, 0.88);
   --ink: #ededeb;
@@ -166,24 +116,9 @@
   --stop-4: #3b1510;
   --stop-5: #3b1510;
 }
-:root[data-palette='mono-infrared'][data-mode='light'] {
-  --bg: #f8f8f6;
-  --surface: rgba(248, 248, 246, 0.9);
-  --ink: #0a0a0a;
-  --ink-muted: rgba(10, 10, 10, 0.56);
-  --hairline: rgba(10, 10, 10, 0.13);
-  --accent: #e62400;
-  --accent-ink: #f8f8f6;
-  --slat: #efefea;
-  --stop-1: #e62400;
-  --stop-2: #ff5526;
-  --stop-3: #1c1c1c;
-  --stop-4: #d8d6d0;
-  --stop-5: #d8d6d0;
-}
 
 /* 4. Phosphor Acid */
-:root[data-palette='mono-acid'][data-mode='dark'] {
+:root[data-palette='mono-acid'] {
   --bg: #080a08;
   --surface: rgba(13, 17, 13, 0.88);
   --ink: #e8ece6;
@@ -198,28 +133,13 @@
   --stop-4: #212b14;
   --stop-5: #212b14;
 }
-:root[data-palette='mono-acid'][data-mode='light'] {
-  --bg: #f3f4f0;
-  --surface: rgba(243, 244, 240, 0.9);
-  --ink: #0d0f0d;
-  --ink-muted: rgba(13, 15, 13, 0.56);
-  --hairline: rgba(13, 15, 13, 0.13);
-  --accent: #5a7a00;
-  --accent-ink: #f3f4f0;
-  --slat: #eaece5;
-  --stop-1: #5a7a00;
-  --stop-2: #84ad00;
-  --stop-3: #181c18;
-  --stop-4: #d4d9cc;
-  --stop-5: #d4d9cc;
-}
 
 /* ==========================================================================
    FAMILY B — OKLCH COLORFUL GRADIENTS
    ========================================================================== */
 
 /* 5. Sunrise (Pin 1) */
-:root[data-palette='oklch-sunrise'][data-mode='dark'] {
+:root[data-palette='oklch-sunrise'] {
   --bg: #141714;
   --surface: rgba(22, 26, 22, 0.86);
   --ink: #f4f2ec;
@@ -234,24 +154,9 @@
   --stop-4: #ffc857;
   --stop-5: #ffc857;
 }
-:root[data-palette='oklch-sunrise'][data-mode='light'] {
-  --bg: #f4f3ef;
-  --surface: rgba(246, 245, 241, 0.9);
-  --ink: #171916;
-  --ink-muted: rgba(23, 25, 22, 0.56);
-  --hairline: rgba(23, 25, 22, 0.13);
-  --accent: #e05e2a;
-  --accent-ink: #f4f3ef;
-  --slat: #eae8e2;
-  --stop-1: #9d2ee6;
-  --stop-2: #8b88f8;
-  --stop-3: #ff8652;
-  --stop-4: #ffc857;
-  --stop-5: #ffc857;
-}
 
 /* 6. Thermal (Pin 3) */
-:root[data-palette='oklch-thermal'][data-mode='dark'] {
+:root[data-palette='oklch-thermal'] {
   --bg: #030305;
   --surface: rgba(11, 12, 18, 0.86);
   --ink: #f3f5fa;
@@ -266,24 +171,9 @@
   --stop-4: #3ee8ff;
   --stop-5: #2563eb;
 }
-:root[data-palette='oklch-thermal'][data-mode='light'] {
-  --bg: #f6f7fa;
-  --surface: rgba(246, 247, 250, 0.9);
-  --ink: #0b0d14;
-  --ink-muted: rgba(11, 13, 20, 0.56);
-  --hairline: rgba(11, 13, 20, 0.13);
-  --accent: #d94318;
-  --accent-ink: #f6f7fa;
-  --slat: #eceef4;
-  --stop-1: #c41645;
-  --stop-2: #ff6b2b;
-  --stop-3: #f5b82e;
-  --stop-4: #0ea5e9;
-  --stop-5: #2563eb;
-}
 
 /* 7. Afterglow (Pin 5) */
-:root[data-palette='oklch-afterglow'][data-mode='dark'] {
+:root[data-palette='oklch-afterglow'] {
   --bg: #050506;
   --surface: rgba(14, 13, 16, 0.86);
   --ink: #f6f4f2;
@@ -298,24 +188,9 @@
   --stop-4: #5b21b6;
   --stop-5: #5b21b6;
 }
-:root[data-palette='oklch-afterglow'][data-mode='light'] {
-  --bg: #f9f8f6;
-  --surface: rgba(249, 248, 246, 0.9);
-  --ink: #0e0d10;
-  --ink-muted: rgba(14, 13, 16, 0.56);
-  --hairline: rgba(14, 13, 16, 0.13);
-  --accent: #d91e63;
-  --accent-ink: #f9f8f6;
-  --slat: #f0eeea;
-  --stop-1: #f5b731;
-  --stop-2: #ff5e3a;
-  --stop-3: #d91e63;
-  --stop-4: #5b21b6;
-  --stop-5: #5b21b6;
-}
 
 /* 8. Glacial Cobalt */
-:root[data-palette='oklch-cobalt'][data-mode='dark'] {
+:root[data-palette='oklch-cobalt'] {
   --bg: #06070b;
   --surface: rgba(12, 15, 24, 0.86);
   --ink: #eff4fa;
@@ -330,53 +205,25 @@
   --stop-4: #e0f7ff;
   --stop-5: #e0f7ff;
 }
-:root[data-palette='oklch-cobalt'][data-mode='light'] {
-  --bg: #f5f6fa;
-  --surface: rgba(245, 246, 250, 0.9);
-  --ink: #0a0d18;
-  --ink-muted: rgba(10, 13, 24, 0.56);
-  --hairline: rgba(10, 13, 24, 0.13);
-  --accent: #2244ff;
-  --accent-ink: #f5f6fa;
-  --slat: #e9ecf5;
-  --stop-1: #2244ff;
-  --stop-2: #0891b2;
-  --stop-3: #c026d3;
-  --stop-4: #93c5fd;
-  --stop-5: #93c5fd;
-}
 
 /* ==========================================================================
    NATIVE OKLCH ENHANCEMENT
    ========================================================================== */
 @supports (color: oklch(0.5 0.1 180)) {
-  :root[data-palette='mono-raw'][data-mode='dark'] {
+  :root[data-palette='mono-raw'] {
     --bg: oklch(0 0 0);
     --surface: oklch(0.11 0 0 / 0.88);
     --ink: oklch(1 0 0);
     --hairline: oklch(1 0 0 / 0.14);
     --accent: oklch(1 0 0);
   }
-  :root[data-palette='mono-raw'][data-mode='light'] {
-    --bg: oklch(1 0 0);
-    --surface: oklch(0.99 0 0 / 0.9);
-    --ink: oklch(0 0 0);
-    --hairline: oklch(0 0 0 / 0.12);
-    --accent: oklch(0 0 0);
-  }
-  :root[data-palette='mono-mineral'][data-mode='dark'] {
+  :root[data-palette='mono-mineral'] {
     --bg: oklch(0.175 0.005 264);
     --surface: oklch(0.21 0.006 264 / 0.88);
     --ink: oklch(0.835 0.005 260);
     --accent: oklch(0.915 0.005 264);
   }
-  :root[data-palette='mono-mineral'][data-mode='light'] {
-    --bg: oklch(0.935 0.006 100);
-    --surface: oklch(0.95 0.005 100 / 0.9);
-    --ink: oklch(0.22 0.006 264);
-    --accent: oklch(0.29 0.007 264);
-  }
-  :root[data-palette='mono-infrared'][data-mode='dark'] {
+  :root[data-palette='mono-infrared'] {
     --bg: oklch(0.115 0.004 280);
     --surface: oklch(0.165 0.005 280 / 0.88);
     --ink: oklch(0.945 0.004 100);
@@ -384,15 +231,7 @@
     --stop-1: oklch(0.62 0.25 27);
     --stop-2: oklch(0.69 0.21 35);
   }
-  :root[data-palette='mono-infrared'][data-mode='light'] {
-    --bg: oklch(0.978 0.004 100);
-    --surface: oklch(0.985 0.003 100 / 0.9);
-    --ink: oklch(0.14 0 0);
-    --accent: oklch(0.57 0.24 27);
-    --stop-1: oklch(0.57 0.24 27);
-    --stop-2: oklch(0.65 0.22 33);
-  }
-  :root[data-palette='mono-acid'][data-mode='dark'] {
+  :root[data-palette='mono-acid'] {
     --bg: oklch(0.125 0.008 140);
     --surface: oklch(0.175 0.012 140 / 0.88);
     --ink: oklch(0.94 0.01 135);
@@ -400,15 +239,7 @@
     --stop-1: oklch(0.91 0.24 128);
     --stop-2: oklch(0.83 0.21 132);
   }
-  :root[data-palette='mono-acid'][data-mode='light'] {
-    --bg: oklch(0.964 0.007 120);
-    --surface: oklch(0.975 0.006 120 / 0.9);
-    --ink: oklch(0.155 0.008 140);
-    --accent: oklch(0.52 0.16 125);
-    --stop-1: oklch(0.52 0.16 125);
-    --stop-2: oklch(0.68 0.19 127);
-  }
-  :root[data-palette='oklch-sunrise'][data-mode='dark'] {
+  :root[data-palette='oklch-sunrise'] {
     --bg: oklch(0.195 0.012 142);
     --surface: oklch(0.225 0.012 142 / 0.88);
     --accent: oklch(0.74 0.17 44);
@@ -417,16 +248,7 @@
     --stop-3: oklch(0.74 0.17 44);
     --stop-4: oklch(0.86 0.15 84);
   }
-  :root[data-palette='oklch-sunrise'][data-mode='light'] {
-    --bg: oklch(0.962 0.008 94);
-    --surface: oklch(0.972 0.007 94 / 0.9);
-    --accent: oklch(0.62 0.19 38);
-    --stop-1: oklch(0.54 0.25 305);
-    --stop-2: oklch(0.65 0.18 278);
-    --stop-3: oklch(0.71 0.18 44);
-    --stop-4: oklch(0.83 0.16 84);
-  }
-  :root[data-palette='oklch-thermal'][data-mode='dark'] {
+  :root[data-palette='oklch-thermal'] {
     --bg: oklch(0.08 0.01 275);
     --surface: oklch(0.14 0.015 270 / 0.88);
     --accent: oklch(0.69 0.21 40);
@@ -436,17 +258,7 @@
     --stop-4: oklch(0.87 0.15 205);
     --stop-5: oklch(0.55 0.22 262);
   }
-  :root[data-palette='oklch-thermal'][data-mode='light'] {
-    --bg: oklch(0.974 0.006 264);
-    --surface: oklch(0.985 0.005 264 / 0.9);
-    --accent: oklch(0.57 0.21 34);
-    --stop-1: oklch(0.51 0.21 12);
-    --stop-2: oklch(0.66 0.21 40);
-    --stop-3: oklch(0.82 0.16 84);
-    --stop-4: oklch(0.69 0.16 232);
-    --stop-5: oklch(0.55 0.22 262);
-  }
-  :root[data-palette='oklch-afterglow'][data-mode='dark'] {
+  :root[data-palette='oklch-afterglow'] {
     --bg: oklch(0.1 0.005 285);
     --surface: oklch(0.155 0.008 285 / 0.88);
     --accent: oklch(0.68 0.21 34);
@@ -455,16 +267,7 @@
     --stop-3: oklch(0.56 0.22 3);
     --stop-4: oklch(0.45 0.22 292);
   }
-  :root[data-palette='oklch-afterglow'][data-mode='light'] {
-    --bg: oklch(0.98 0.004 80);
-    --surface: oklch(0.988 0.003 80 / 0.9);
-    --accent: oklch(0.55 0.22 3);
-    --stop-1: oklch(0.79 0.16 82);
-    --stop-2: oklch(0.65 0.21 34);
-    --stop-3: oklch(0.55 0.22 3);
-    --stop-4: oklch(0.45 0.22 292);
-  }
-  :root[data-palette='oklch-cobalt'][data-mode='dark'] {
+  :root[data-palette='oklch-cobalt'] {
     --bg: oklch(0.115 0.015 268);
     --surface: oklch(0.165 0.02 268 / 0.88);
     --accent: oklch(0.81 0.15 205);
@@ -472,15 +275,6 @@
     --stop-2: oklch(0.81 0.15 205);
     --stop-3: oklch(0.75 0.22 325);
     --stop-4: oklch(0.96 0.03 215);
-  }
-  :root[data-palette='oklch-cobalt'][data-mode='light'] {
-    --bg: oklch(0.972 0.008 264);
-    --surface: oklch(0.985 0.006 264 / 0.9);
-    --accent: oklch(0.53 0.27 265);
-    --stop-1: oklch(0.53 0.27 265);
-    --stop-2: oklch(0.62 0.14 210);
-    --stop-3: oklch(0.58 0.24 325);
-    --stop-4: oklch(0.81 0.1 250);
   }
 }
 

@@ -71,12 +71,12 @@ Instead of exposing 256 noisy FFT bars, every study reads smooth, musically weig
 
 ## Palette & Mode System
 
-8 palettes × **Dark** and **Light** mode (`src/theme/palettes.ts` + `src/styles/tokens.css`), using native CSS `oklch()` with sRGB fallbacks. Every study draws with the same five palette colours (`getVisualStops`); pick a palette from the dock circles or with `P`. The colour wheel on the far left shuffles through all of them, holding each for 2 seconds and easing into the next over 2.
+8 dark palettes (`src/theme/palettes.ts` + `src/styles/tokens.css`), using native CSS `oklch()` with sRGB fallbacks. Every study draws with the same five palette colours (`getVisualStops`); pick a palette from the dock circles or with `P`. The colour wheel on the far left shuffles through all of them, holding each for 2 seconds and easing into the next over 2.
 
 - **Brutalist Monochrome:** `Raw Void`, `Mineral Slate`, `Infrared`, `Phosphor Acid`
 - **OKLCH Spectral Gradients:** `Sunrise`, `Thermal`, `Afterglow`, `Glacial Cobalt`
 
-Opens full-screen in **Dark · OKLCH Sunrise** (`01 / Shutter`), already playing.
+Opens full-screen in **OKLCH Sunrise** (`01 / Shutter`), already playing.
 
 ---
 
@@ -94,7 +94,6 @@ Opens full-screen in **Dark · OKLCH Sunrise** (`01 / Shutter`), already playing
 | --- | --- |
 | `1` – `7` | Switch between Studies `01`–`07` *(instant)* |
 | `Space` | Play / mute the demo track, or pause / resume live input |
-| `D` | Toggle Dark / Light mode *(instant)* |
 | `P` | Cycle through all 8 palettes *(instant)* |
 | `F` | Toggle Fullscreen |
 | `H` | Hide / show the floating dock *(instant)* |
@@ -130,7 +129,7 @@ src/
     AudioEngine.ts      # Decoupled RAF signal loop (DEMO / DEVICE / MIC + genre envelopes)
     DemoPlayer.ts       # Loops the CC0 house, techno and rave tracks in public/audio
   theme/
-    palettes.ts         # 8 palettes × dark/light metadata & gradient helpers
+    palettes.ts         # 8 dark palettes: metadata & gradient helpers
   styles/
     tokens.css          # Motion curves, durations, OKLCH tokens, reduced-motion rules
     lab.css             # Borderless frosted floating dock, tuning popover, study styles

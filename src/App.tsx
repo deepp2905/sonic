@@ -11,7 +11,6 @@ import {
 } from './studies/studyTweaks';
 import {
   applyThemeToDocument,
-  type ColorMode,
   type PaletteId,
 } from './theme/palettes';
 import { useAutoPalette } from './theme/useAutoPalette';
@@ -28,7 +27,6 @@ export function App() {
   const [studyIndex, setStudyIndex] = useState<number>(1);
   const [membraneVariant, setMembraneVariant] = useState<MembraneVariant>('dot-matrix');
   const [studyTweaks, setStudyTweaks] = useState<AllStudyTweaks>(createDefaultStudyTweaks);
-  const [mode, setMode] = useState<ColorMode>('dark');
   const [paletteId, setPaletteId] = useState<PaletteId>('oklch-sunrise');
   const [autoPalette, setAutoPalette] = useState<boolean>(false);
   const [instantSwitch, setInstantSwitch] = useState<boolean>(false);
@@ -54,10 +52,10 @@ export function App() {
     };
   }, [engine]);
 
-  // Apply data-mode and data-palette to document.documentElement
+  // Apply data-palette to document.documentElement
   useLayoutEffect(() => {
-    applyThemeToDocument(mode, paletteId);
-  }, [mode, paletteId]);
+    applyThemeToDocument(paletteId);
+  }, [paletteId]);
 
   // Reflect manual reduced-motion override onto document root
   useEffect(() => {
@@ -81,11 +79,6 @@ export function App() {
   const handleSelectStudy = useCallback((index: number, viaKeyboard: boolean) => {
     setInstantSwitch(viaKeyboard);
     setStudyIndex(index);
-  }, []);
-
-  const handleModeChange = useCallback((nextMode: ColorMode, viaKeyboard: boolean) => {
-    setInstantSwitch(viaKeyboard);
-    setMode(nextMode);
   }, []);
 
   const handlePaletteChange = useCallback((nextId: PaletteId, viaKeyboard: boolean) => {
@@ -131,7 +124,6 @@ export function App() {
         membraneVariant={membraneVariant}
         studyTweaks={studyTweaks}
         paletteId={paletteId}
-        mode={mode}
         fadePalette={autoPalette}
         reducedMotion={reducedMotion}
         instantSwitch={instantSwitch}
@@ -147,8 +139,6 @@ export function App() {
         studyTweaks={studyTweaks}
         onUpdateStudyTweak={handleUpdateStudyTweak}
         onResetStudyTweaks={handleResetStudyTweaks}
-        mode={mode}
-        onModeChange={handleModeChange}
         paletteId={paletteId}
         onPaletteChange={handlePaletteChange}
         autoPalette={autoPalette}

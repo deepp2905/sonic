@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { AudioEngine } from '../audio/AudioEngine';
 import { StageLoader } from '../components/StageLoader';
-import type { ColorMode, PaletteId } from '../theme/palettes';
+import type { PaletteId } from '../theme/palettes';
 import { usePaletteColors } from '../theme/usePaletteColors';
 import { getStudyByIndex, type MembraneVariant } from './studies';
 import type { AllStudyTweaks } from './studyTweaks';
@@ -27,7 +27,6 @@ interface StudyStageProps {
   membraneVariant: MembraneVariant;
   studyTweaks: AllStudyTweaks;
   paletteId: PaletteId;
-  mode: ColorMode;
   /** Let a palette change flow in instead of switching at once */
   fadePalette: boolean;
   reducedMotion: boolean;
@@ -40,13 +39,12 @@ export function StudyStage({
   membraneVariant,
   studyTweaks,
   paletteId,
-  mode,
   fadePalette,
   reducedMotion,
   instantSwitch,
 }: StudyStageProps) {
   const study = getStudyByIndex(studyIndex);
-  const colors = usePaletteColors(paletteId, mode, fadePalette);
+  const colors = usePaletteColors(paletteId, fadePalette);
   const [transitioning, setTransitioning] = useState(false);
   const prevStudyRef = useRef(studyIndex);
 

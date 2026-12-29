@@ -30,7 +30,6 @@ precision mediump float;
 uniform vec2 u_res;
 uniform float u_time;
 uniform float u_motion;
-uniform float u_isLight;
 
 uniform float u_sub;
 uniform float u_bass;
@@ -214,7 +213,7 @@ void main() {
         vec3 fillCol = mix(baseToMid, tipCol, smoothstep(0.45, 1.0, tH));
 
         // Governed internal luminance lift via u_lumBoost without harsh strobing
-        fillCol *= mix(0.94 + u_lumBoost * 0.06, 1.0, u_isLight);
+        fillCol *= 0.94 + u_lumBoost * 0.06;
 
         spireAccum = mix(spireAccum, fillCol, sMask);
       }
@@ -230,7 +229,7 @@ void main() {
     float distY = abs(uv.y - HORIZON_Y);
     float lineHalf = max(py * 0.5, 0.0004);
     float coreLine = 1.0 - smoothstep(lineHalf * 0.3, lineHalf * 1.15, distY);
-    float lineAlpha = coreLine * edgeFade * mix(0.26, 0.22, u_isLight);
+    float lineAlpha = coreLine * edgeFade * 0.26;
     col = mix(col, u_ink, lineAlpha);
   }
 
@@ -383,7 +382,6 @@ export function Study03Horizon({
     const uRes = gl.getUniformLocation(program, 'u_res');
     const uTime = gl.getUniformLocation(program, 'u_time');
     const uMotion = gl.getUniformLocation(program, 'u_motion');
-    const uIsLight = gl.getUniformLocation(program, 'u_isLight');
     const uSub = gl.getUniformLocation(program, 'u_sub');
     const uBass = gl.getUniformLocation(program, 'u_bass');
     const uKick = gl.getUniformLocation(program, 'u_kick');
@@ -460,7 +458,6 @@ export function Study03Horizon({
       if (uBg) gl.uniform3f(uBg, bg[0], bg[1], bg[2]);
       if (uInk) gl.uniform3f(uInk, ink[0], ink[1], ink[2]);
       if (uStops) gl.uniform3fv(uStops, stopBuffer);
-      if (uIsLight) gl.uniform1f(uIsLight, next.mode === 'light' ? 1.0 : 0.0);
     };
 
     const renderFrame = (frame: Readonly<MotionFrame>) => {

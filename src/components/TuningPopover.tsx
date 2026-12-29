@@ -15,10 +15,7 @@ import {
   type AudioTuning,
   type GenrePreset,
 } from '../audio/AudioEngine';
-import {
-  type ColorMode,
-  type PaletteId,
-} from '../theme/palettes';
+import type { PaletteId } from '../theme/palettes';
 import {
   MEMBRANE_VARIANT_LABELS,
   type MembraneVariant,
@@ -51,7 +48,6 @@ interface TuningPopoverProps {
     value: TweakValue
   ) => void;
   onResetStudyTweaks: (studyId: StudyId) => void;
-  mode: ColorMode;
   paletteId: PaletteId;
   onGenrePresetChange: (preset: GenrePreset | 'auto') => void;
   onTuningChange: (partial: Partial<AudioTuning>) => void;
@@ -289,7 +285,6 @@ export function TuningPopover({
   studyTweaks,
   onUpdateStudyTweak,
   onResetStudyTweaks,
-  mode,
   paletteId,
   onGenrePresetChange,
   onTuningChange,
@@ -342,7 +337,6 @@ export function TuningPopover({
     const payload: Record<string, unknown> = {
       study: activeStudy.id,
       palette: paletteId,
-      mode,
       ...(activeStudy.id === 'membrane' ? { variant: membraneVariant } : {}),
       tweaks: studyTweaks[activeStudy.id],
       audio: { preset, autoGenre, ...tuning, bpm: tempo },

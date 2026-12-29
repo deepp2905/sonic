@@ -635,18 +635,8 @@ async function main() {
       results[variant] = { music: music.stats, silence: silence.stats };
     }
 
-    // Light mode + reduced motion checks on both variants
-    console.log('\n--- LIGHT MODE & REDUCED MOTION CHECKS ---');
-    await dispatchKey(cdp, 'd', 'KeyD', 68); // dark -> light
-    await sleep(600);
-    for (const variant of ['cube', 'cylinder']) {
-      await selectVariant(cdp, variant);
-      await sleep(900);
-      await saveScreenshot(cdp, `${variant}_light.png`);
-      console.log(`  [shot] ${variant}_light.png`);
-    }
-    await dispatchKey(cdp, 'd', 'KeyD', 68); // light -> dark
-
+    // Reduced motion checks on both variants
+    console.log('\n--- REDUCED MOTION CHECKS ---');
     // Toggle reduced motion ON via right-edge inspector On button
     await cdp.send('Input.dispatchMouseEvent', {
       type: 'mouseMoved',

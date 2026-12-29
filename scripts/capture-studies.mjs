@@ -271,14 +271,6 @@ async function selectPopoverVariant(cdp, label) {
   await closePopover(cdp);
 }
 
-async function setColorMode(cdp, targetMode) {
-  const current = await cdp.evaluate(`document.documentElement.getAttribute('data-mode') || 'dark'`);
-  if (current !== targetMode) {
-    await dispatchKey(cdp, 'd', 'KeyD', 68);
-    await sleep(200);
-  }
-}
-
 async function saveScreenshot(cdp, fileName) {
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
   const outPath = path.join(OUT_DIR, fileName);
@@ -299,10 +291,8 @@ const CAPTURES = [
 ];
 
 const PANEL_CAPTURES = [
-  { name: 'panel_02_membrane_light', key: '2', code: 'Digit2', keyCode: 50, title: '02 / MEMBRANE', mode: 'light', waitMs: 700 },
-  { name: 'panel_03_horizon_dark', key: '3', code: 'Digit3', keyCode: 51, title: '03 / HORIZON', mode: 'dark', waitMs: 750 },
-  { name: 'panel_03_horizon_light', key: '3', code: 'Digit3', keyCode: 51, title: '03 / HORIZON', mode: 'light', waitMs: 750 },
-  { name: 'panel_05_corridor_dark', key: '5', code: 'Digit5', keyCode: 53, title: '05 / CORRIDOR', mode: 'dark', waitMs: 1200 },
+  { name: 'panel_03_horizon', key: '3', code: 'Digit3', keyCode: 51, title: '03 / HORIZON', waitMs: 750 },
+  { name: 'panel_05_corridor', key: '5', code: 'Digit5', keyCode: 53, title: '05 / CORRIDOR', waitMs: 1200 },
 ];
 
 async function main() {
@@ -365,22 +355,18 @@ async function main() {
         await closePopover(cdp);
       }
 
-      for (const colorMode of ['dark', 'light']) {
-        await setColorMode(cdp, colorMode);
-        await wakeHud(cdp);
-        await sleep(item.waitMs);
-        await wakeHud(cdp);
-        const fileName = `${item.name}_${colorMode}.png`;
-        await saveScreenshot(cdp, fileName);
-        const stat = fs.statSync(path.join(OUT_DIR, fileName));
-        console.log(`  [saved] ${fileName} (${Math.round(stat.size / 1024)} KB)`);
-      }
+      await wakeHud(cdp);
+      await sleep(item.waitMs);
+      await wakeHud(cdp);
+      const fileName = `${item.name}.png`;
+      await saveScreenshot(cdp, fileName);
+      const stat = fs.statSync(path.join(OUT_DIR, fileName));
+      console.log(`  [saved] ${fileName} (${Math.round(stat.size / 1024)} KB)`);
     }
 
     for (const p of PANEL_CAPTURES) {
       await dispatchKey(cdp, p.key, p.code, p.keyCode);
       await waitForStudyTitle(cdp, p.title);
-      await setColorMode(cdp, p.mode);
       await openPopover(cdp);
       await sleep(p.waitMs);
       const fileName = `${p.name}.png`;

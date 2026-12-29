@@ -186,7 +186,6 @@ const STIPPLE_VERTEX_SHADER = /* glsl */ `
   uniform float u_swell;
   uniform float u_curlGain;
   uniform float u_dpr;
-  uniform float u_isLight;
   uniform vec3 u_keyLight;
   uniform vec3 u_fillLight;
 
@@ -241,10 +240,9 @@ const STIPPLE_VERTEX_SHADER = /* glsl */ `
 
     float ridgeWeight = smoothstep(-0.3, 1.05, foldVal);
     float basePx = mix(1.7, 3.0, aSeed * 0.52 + vDiff * 0.28 + ridgeWeight * 0.20);
-    float lightScale = mix(1.0, 0.96, u_isLight);
     float energyBoost = 1.0 + activeMotion * (u_bass * 0.42 * u_bassPunch + u_air * spark * 0.28 * u_reactivity);
 
-    gl_PointSize = clamp(basePx * lightScale * u_particleSize * energyBoost * perspective * u_dpr, 1.0 * u_dpr, 8.0 * u_dpr);
+    gl_PointSize = clamp(basePx * u_particleSize * energyBoost * perspective * u_dpr, 1.0 * u_dpr, 8.0 * u_dpr);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -256,7 +254,6 @@ const STIPPLE_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 u_s2;
   uniform vec3 u_s3;
   uniform vec3 u_s4;
-  uniform float u_isLight;
   uniform float u_reactivity;
   uniform float u_bassPunch;
   uniform float u_bass;
@@ -434,7 +431,6 @@ function applyPaletteUniforms(
   materials: THREE.ShaderMaterial[],
   colors: StageColors
 ): void {
-  const isLight = colors.mode === 'light' ? 1.0 : 0.0;
   const { bg, stops } = colors;
 
   for (const mat of materials) {
@@ -445,7 +441,6 @@ function applyPaletteUniforms(
     writeSrgbUniform(u.u_s2, stops[2]);
     writeSrgbUniform(u.u_s3, stops[3]);
     writeSrgbUniform(u.u_s4, stops[4]);
-    if (u.u_isLight) u.u_isLight.value = isLight;
   }
 }
 
@@ -550,7 +545,6 @@ export function Study04Sculpture({
       u_buildMix: { value: 0.0 },
       u_dropMix: { value: 0.0 },
       u_dpr: { value: initialDpr },
-      u_isLight: { value: colorsRef.current.mode === 'light' ? 1.0 : 0.0 },
       u_keyLight: { value: KEY_LIGHT_DIR.clone() },
       u_fillLight: { value: FILL_LIGHT_DIR.clone() },
       u_bg: { value: new THREE.Color() },

@@ -225,7 +225,6 @@ uniform vec3 u_s3;
 uniform vec3 u_s4;
 uniform vec3 u_fogColor;
 uniform float u_fogDensity;
-uniform float u_isLight;
 uniform float u_tileOpacity;
 uniform float u_bass;
 uniform float u_kickLight;
@@ -741,7 +740,7 @@ interface CorridorRig {
   ) => void;
 }
 
-function createCellUniforms({ bg, stops, mode }: StageColors) {
+function createCellUniforms({ bg, stops }: StageColors) {
   return {
     u_s0: { value: hexToSrgbVec3(stops[0], new THREE.Vector3()) },
     u_s1: { value: hexToSrgbVec3(stops[1], new THREE.Vector3()) },
@@ -750,7 +749,6 @@ function createCellUniforms({ bg, stops, mode }: StageColors) {
     u_s4: { value: hexToSrgbVec3(stops[4], new THREE.Vector3()) },
     u_fogColor: { value: hexToSrgbVec3(bg, new THREE.Vector3()) },
     u_fogDensity: { value: FOG_DENSITY },
-    u_isLight: { value: mode === 'light' ? 1 : 0 },
     u_tileOpacity: { value: 1.0 },
     u_bass: { value: 0.0 },
     u_kickLight: { value: 1.0 },
@@ -1287,7 +1285,7 @@ function applyPaletteToRig(
   colors: StageColors,
   wireOpacity: number
 ): void {
-  const { bg, stops, mode } = colors;
+  const { bg, stops } = colors;
   rig.primaryLineMat.color.set(colors.ink);
   rig.primaryLineMat.opacity = wireOpacity;
 
@@ -1298,7 +1296,6 @@ function applyPaletteToRig(
   hexToSrgbVec3(stops[3], u.u_s3.value as THREE.Vector3);
   hexToSrgbVec3(stops[4], u.u_s4.value as THREE.Vector3);
   hexToSrgbVec3(bg, u.u_fogColor.value as THREE.Vector3);
-  u.u_isLight.value = mode === 'light' ? 1 : 0;
 }
 
 /* ==========================================================================
@@ -1674,7 +1671,7 @@ export function Study05Corridor({
     rigRef.current = nextRig;
   }, [corridorShape]);
 
-  // 3. Update background, fog, wireframe colors & shader uniforms on palette/mode change
+  // 3. Update background, fog, wireframe colors & shader uniforms on palette change
   useEffect(() => {
     const scene = sceneRef.current;
     const rig = rigRef.current;

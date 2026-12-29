@@ -2,11 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Maximize2,
   Minimize2,
-  Moon,
   Pause,
   Play,
   SlidersHorizontal,
-  Sun,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -22,7 +20,6 @@ import {
   getNextPaletteId,
   getPalette,
   getPalettesByFamily,
-  type ColorMode,
   type PaletteId,
 } from '../theme/palettes';
 import {
@@ -48,8 +45,6 @@ interface LabShellProps {
     value: TweakValue
   ) => void;
   onResetStudyTweaks: (studyId: StudyId) => void;
-  mode: ColorMode;
-  onModeChange: (mode: ColorMode, viaKeyboard: boolean) => void;
   paletteId: PaletteId;
   onPaletteChange: (id: PaletteId, viaKeyboard: boolean) => void;
   autoPalette: boolean;
@@ -93,8 +88,6 @@ export function LabShell({
   studyTweaks,
   onUpdateStudyTweak,
   onResetStudyTweaks,
-  mode,
-  onModeChange,
   paletteId,
   onPaletteChange,
   autoPalette,
@@ -225,12 +218,6 @@ export function LabShell({
       }
 
       const lower = e.key.toLowerCase();
-      if (lower === 'd') {
-        e.preventDefault();
-        onModeChange(mode === 'dark' ? 'light' : 'dark', true);
-        return;
-      }
-
       if (lower === 'p') {
         e.preventDefault();
         const nextId = getNextPaletteId(paletteId, 'all');
@@ -267,11 +254,9 @@ export function LabShell({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     engine,
-    mode,
     paletteId,
     popoverOpen,
     onSelectStudy,
-    onModeChange,
     onPaletteChange,
     onMarkInstant,
     toggleFullscreen,
@@ -381,7 +366,6 @@ export function LabShell({
         studyTweaks={studyTweaks}
         onUpdateStudyTweak={onUpdateStudyTweak}
         onResetStudyTweaks={onResetStudyTweaks}
-        mode={mode}
         paletteId={paletteId}
         onGenrePresetChange={handleGenrePresetChange}
         onTuningChange={handleTuningChange}
@@ -470,7 +454,7 @@ export function LabShell({
             />
             {dockPalettes.map((palette) => {
               const active = !autoPalette && palette.id === paletteId;
-              const tokens = palette.modes[mode];
+              const tokens = palette.tokens;
               const fill =
                 palette.family === 'oklch'
                   ? buildPaletteGradient(tokens, 135)
@@ -493,7 +477,7 @@ export function LabShell({
 
           <span className="dock-divider" aria-hidden="true" />
 
-          {/* Utility Icon Actions: Play/Mute, Dark/Light, Tuning Inspector, Fullscreen */}
+          {/* Utility Icon Actions: Play/Mute, Tuning Inspector, Fullscreen */}
           <div className="dock-group dock-actions">
             <button
               type="button"
@@ -513,21 +497,6 @@ export function LabShell({
                 <Pause size={14} strokeWidth={1.5} />
               ) : (
                 <Play size={14} strokeWidth={1.5} />
-              )}
-            </button>
-
-            <button
-              type="button"
-              className="dock-icon-btn pressable"
-              onClick={() => onModeChange(mode === 'dark' ? 'light' : 'dark', false)}
-              aria-label={`Switch to ${mode === 'dark' ? 'light' : 'dark'} mode (D)`}
-              title="Toggle Dark / Light (D)"
-              tabIndex={isDockHidden ? -1 : 0}
-            >
-              {mode === 'dark' ? (
-                <Moon size={14} strokeWidth={1.5} />
-              ) : (
-                <Sun size={14} strokeWidth={1.5} />
               )}
             </button>
 

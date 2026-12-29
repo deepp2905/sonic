@@ -2,9 +2,8 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   getPaletteTokens,
   getVisualStops,
-  type ColorMode,
   type PaletteId,
-  type PaletteModeTokens,
+  type PaletteTokens,
 } from './palettes';
 
 /** Long enough that the eye follows the colours moving instead of noticing a switch */
@@ -14,7 +13,6 @@ const STEP_MS = 30;
 
 /** The colours a study draws with right now; mid-fade they sit between two palettes. */
 export interface StageColors {
-  mode: ColorMode;
   bg: string;
   ink: string;
   stops: readonly [string, string, string, string, string];
@@ -30,7 +28,7 @@ const PAGE_VARS = {
   '--accent': 'accent',
   '--accent-ink': 'accentInk',
   '--slat': 'slat',
-} as const satisfies Record<string, keyof PaletteModeTokens>;
+} as const satisfies Record<string, keyof PaletteTokens>;
 type PageVar = keyof typeof PAGE_VARS;
 const PAGE_VAR_NAMES = Object.keys(PAGE_VARS) as PageVar[];
 
@@ -38,7 +36,6 @@ const PAGE_VAR_NAMES = Object.keys(PAGE_VARS) as PageVar[];
 type Lab = readonly [number, number, number, number];
 
 interface Look {
-  mode: ColorMode;
   stops: readonly Lab[];
   page: Record<PageVar, Lab>;
 }
@@ -106,18 +103,16 @@ function mapPage(pick: (name: PageVar) => Lab): Record<PageVar, Lab> {
   >;
 }
 
-function createLook(id: PaletteId, mode: ColorMode): Look {
-  const tokens = getPaletteTokens(id, mode);
+function createLook(id: PaletteId): Look {
+  const tokens = getPaletteTokens(id);
   return {
-    mode,
-    stops: getVisualStops(id, mode).map(parseColor),
+    stops: getVisualStops(id).map(parseColor),
     page: mapPage((name) => parseColor(tokens[PAGE_VARS[name]] as string)),
   };
 }
 
 function mixLooks(from: Look, to: Look, t: number): Look {
   return {
-    mode: to.mode,
     stops: from.stops.map((stop, i) => mixLab(stop, to.stops[i], t)),
     page: mapPage((name) => mixLab(from.page[name], to.page[name], t)),
   };
@@ -125,7 +120,6 @@ function mixLooks(from: Look, to: Look, t: number): Look {
 
 function toStageColors(look: Look): StageColors {
   return {
-    mode: look.mode,
     bg: formatColor(look.page['--bg']),
     ink: formatColor(look.page['--ink']),
     stops: look.stops.map(formatColor) as unknown as StageColors['stops'],
@@ -149,8 +143,8 @@ function paintPage(look: Look, fading: boolean): void {
  * Colours for the stage and page. With `fade`, a new palette flows in from whatever is on
  * screen, colour by colour; otherwise it applies at once.
  */
-export function usePaletteColors(id: PaletteId, mode: ColorMode, fade: boolean): StageColors {
-  const target = useMemo(() => createLook(id, mode), [id, mode]);
+export function usePaletteColors(id: PaletteId, fade: boolean): StageColors {
+  const target = useMemo(() => createLook(id), [id]);
   const [colors, setColors] = useState(() => toStageColors(target));
   const shownRef = useRef(target);
   const fadeRef = useRef(fade);
@@ -164,7 +158,7 @@ export function usePaletteColors(id: PaletteId, mode: ColorMode, fade: boolean):
     };
 
     const from = shownRef.current;
-    if (from === target || !fadeRef.current || from.mode !== mode || document.hidden) {
+    if (from === target || !fadeRef.current || document.hidden) {
       show(target, false);
       return;
     }
@@ -187,7 +181,7 @@ export function usePaletteColors(id: PaletteId, mode: ColorMode, fade: boolean):
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [target, mode]);
+  }, [target]);
 
   return colors;
 }

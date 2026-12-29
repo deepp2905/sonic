@@ -81,7 +81,7 @@ export function Study01Shutter({
   const tweaksRef = useRef<ShutterTweaks>(tweaks);
   tweaksRef.current = tweaks;
 
-  // Persistent per-slat smoothing buffers across palette / mode / reducedMotion toggles
+  // Persistent per-slat smoothing buffers across palette / reducedMotion toggles
   const prevDxRef = useRef<Float32Array | null>(null);
   const prevScaleXRef = useRef<Float32Array | null>(null);
   const vpScaleRef = useRef(1);
@@ -95,12 +95,10 @@ export function Study01Shutter({
     prevScaleXRef.current = initScale;
   }
 
-  const isLight = colors.mode === 'light';
-
   const visuals = useMemo(() => {
     const [s0, s1, s2, s3, s4] = colors.stops;
-    const bevelLight = isLight ? 'rgba(255, 255, 255, 0.32)' : 'rgba(255, 255, 255, 0.14)';
-    const bevelDark = isLight ? 'rgba(0, 0, 0, 0.12)' : 'rgba(0, 0, 0, 0.24)';
+    const bevelLight = 'rgba(255, 255, 255, 0.14)';
+    const bevelDark = 'rgba(0, 0, 0, 0.24)';
     const fresnel = `linear-gradient(180deg, ${bevelLight} 0%, rgba(255, 255, 255, 0.03) 24%, rgba(0, 0, 0, 0) 48%, ${bevelDark} 100%)`;
 
     // Single outer ambient glow
@@ -112,12 +110,10 @@ export function Study01Shutter({
     return {
       haloBg,
       continuousOrbBg,
-      bevelShadow: isLight
-        ? `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}, 0 1px 2px rgba(0, 0, 0, 0.06)`
-        : `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}`,
-      haloBaseOpacity: DEFAULT_STUDY_TWEAKS.shutter.glow * (isLight ? 0.55 : 0.9) * 0.5,
+      bevelShadow: `inset 0 1px 0 ${bevelLight}, inset 0 -1px 0 ${bevelDark}`,
+      haloBaseOpacity: DEFAULT_STUDY_TWEAKS.shutter.glow * 0.9 * 0.5,
     };
-  }, [colors.stops, isLight]);
+  }, [colors.stops]);
 
   useEffect(() => {
     const rootEl = rootRef.current;
@@ -212,7 +208,7 @@ export function Study01Shutter({
       const haloEl = haloRef.current;
       if (haloEl) {
         const haloCalm = 1 - breakdownMix * 0.28;
-        const glowBase = glowLevel * (isLight ? 0.55 : 0.9);
+        const glowBase = glowLevel * 0.9;
         const haloOpacity = clamp(
           glowBase * (0.5 + 0.5 * micActive) +
             (bassPunch * 0.12 * bassMul + energy * 0.06 * reactMul + luminanceBoost * 0.06) *
@@ -365,7 +361,7 @@ export function Study01Shutter({
       unsubscribe();
       ro.disconnect();
     };
-  }, [engine, isLight, reducedMotion]);
+  }, [engine, reducedMotion]);
 
   return (
     <div
