@@ -43,6 +43,8 @@ uniform float u_micSilence;
 uniform float u_reactivity;
 uniform float u_bassPunch;
 uniform float u_barWidth;      // share of its slot each bar fills at the base
+uniform float u_barDistance;   // slots from one bar to the next
+uniform float u_minHeight;     // share of the screen every bar keeps
 uniform float u_maxHeight;     // share of the screen a full-level bar reaches
 uniform float u_reflectWidth;  // relative to the bar above
 uniform float u_reflectHeight; // share of the screen, 0 turns the reflection off
@@ -159,10 +161,12 @@ void main() {
   vec3 col = u_bg;
 
   // Geometry constants for 40 Cathedral Spires
-  float startX = 0.5 - SPAN_W * 0.5;
-  float stepX = SPAN_W / NUM_SPIRES;
-  float baseHalfW = stepX * 0.5 * u_barWidth;
-  float tipHalfW = min(stepX * 0.055, baseHalfW * 0.5);
+  float slotX = SPAN_W / NUM_SPIRES;
+  float stepX = slotX * max(u_barDistance, u_barWidth);
+  float halfRow = stepX * NUM_SPIRES * 0.5; // the row grows from the center; bars past the edges are cut off
+  float startX = 0.5 - halfRow;
+  float baseHalfW = slotX * 0.5 * u_barWidth;
+  float tipHalfW = min(slotX * 0.055, baseHalfW * 0.5);
   float fIdx = (uv.x - startX) / stepX - 0.5;
   float nearestIdx = floor(fIdx + 0.5);
 
@@ -187,7 +191,9 @@ void main() {
       float cx = startX + (idx + 0.5) * stepX;
       float amp = spireAmplitude(idx);
       // Soft knee: reaches the chosen height at full level without flattening the peaks before it
-      float h = u_maxHeight * amp * 1.467 / (1.0 + amp * 0.467);
+      float level = amp * 1.467 / (1.0 + amp * 0.467);
+      // Levels move between the two heights, so quiet bars still move instead of sitting flat
+      float h = mix(min(u_minHeight, u_maxHeight), u_maxHeight, level);
 
       // Straight taper that ends in a fine round cap, measured in pixels so the cap stays circular
       float tH = clamp(dy / max(0.0005, h), 0.0, 1.0);
@@ -223,9 +229,9 @@ void main() {
     col = mix(col, spireAccum, mix(1.0, REFLECT_ALPHA * fade, below));
   }
 
-  // Thin, quiet horizon line
+  // Thin, quiet horizon line, reaching just past the outer bars
   {
-    float edgeFade = smoothstep(0.08, 0.20, uv.x) * (1.0 - smoothstep(0.80, 0.92, uv.x));
+    float edgeFade = 1.0 - smoothstep(halfRow - 0.06, halfRow + 0.06, abs(uv.x - 0.5));
     float distY = abs(uv.y - HORIZON_Y);
     float lineHalf = max(py * 0.5, 0.0004);
     float coreLine = 1.0 - smoothstep(lineHalf * 0.3, lineHalf * 1.15, distY);
@@ -393,6 +399,8 @@ export function Study03Horizon({
     const uReactivity = gl.getUniformLocation(program, 'u_reactivity');
     const uBassPunch = gl.getUniformLocation(program, 'u_bassPunch');
     const uBarWidth = gl.getUniformLocation(program, 'u_barWidth');
+    const uBarDistance = gl.getUniformLocation(program, 'u_barDistance');
+    const uMinHeight = gl.getUniformLocation(program, 'u_minHeight');
     const uMaxHeight = gl.getUniformLocation(program, 'u_maxHeight');
     const uReflectWidth = gl.getUniformLocation(program, 'u_reflectWidth');
     const uReflectHeight = gl.getUniformLocation(program, 'u_reflectHeight');
@@ -523,6 +531,8 @@ export function Study03Horizon({
       if (uReactivity) gl.uniform1f(uReactivity, t.reactivity);
       if (uBassPunch) gl.uniform1f(uBassPunch, t.bassPunch);
       if (uBarWidth) gl.uniform1f(uBarWidth, t.barWidth / 100);
+      if (uBarDistance) gl.uniform1f(uBarDistance, t.barDistance / 100);
+      if (uMinHeight) gl.uniform1f(uMinHeight, t.minHeight / 100);
       if (uMaxHeight) gl.uniform1f(uMaxHeight, t.maxHeight / 100);
       if (uReflectWidth) gl.uniform1f(uReflectWidth, t.reflectionWidth / 100);
       if (uReflectHeight) gl.uniform1f(uReflectHeight, t.reflectionHeight / 100);

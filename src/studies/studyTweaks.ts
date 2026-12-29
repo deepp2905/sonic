@@ -22,6 +22,10 @@ export interface HorizonTweaks {
   bassPunch: number;
   /** % of its slot each bar fills */
   barWidth: number;
+  /** % of a slot from one bar to the next. Bars touch rather than overlap below their own width. */
+  barDistance: number;
+  /** % of the screen every bar keeps, however quiet. Never above maxHeight. */
+  minHeight: number;
   /** % of the screen a full-level bar reaches */
   maxHeight: number;
   /** % of the bar's own width */
@@ -144,7 +148,9 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
   horizon: {
     reactivity: 1.0,
     bassPunch: 1.0,
-    barWidth: 24,
+    barWidth: 10,
+    barDistance: 60,
+    minHeight: 0,
     maxHeight: 48,
     reflectionWidth: 100,
     reflectionHeight: 24,
@@ -215,7 +221,7 @@ export const TWEAK_GROUPS: readonly { id: TweakGroup; label: string }[] = [
 
 const SHAPE_KEYS: ReadonlySet<string> = new Set([
   'curveIntensity', 'width', 'height', 'length', 'radius', 'cellGap',
-  'barWidth', 'maxHeight', 'reflectionWidth', 'reflectionHeight', 'amplitude', 'twist',
+  'barWidth', 'barDistance', 'minHeight', 'maxHeight', 'reflectionWidth', 'reflectionHeight', 'amplitude', 'twist',
 ]);
 const LOOK_KEYS: ReadonlySet<string> = new Set([
   'glow', 'unlitOpacity', 'colorFlow', 'blurMode', 'blurAmount', 'blurBelowOnly', 'particleCount', 'particleSize',
@@ -273,6 +279,8 @@ export const STUDY_TWEAK_SCHEMAS: Record<StudyId, readonly TweakControlSpec[]> =
     { kind: 'slider', key: 'reactivity', label: 'Reactivity', min: 0.2, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'bassPunch', label: 'Bass Punch', min: 0, max: 2.5, step: 0.05, decimals: 2 },
     { kind: 'slider', key: 'barWidth', label: 'Bar Width %', min: 10, max: 100, step: 1, decimals: 0 },
+    { kind: 'slider', key: 'barDistance', label: 'Bar Distance %', min: 40, max: 250, step: 5, decimals: 0 },
+    { kind: 'slider', key: 'minHeight', label: 'Bar Min Height %', min: 0, max: 40, step: 1, decimals: 0 },
     { kind: 'slider', key: 'maxHeight', label: 'Bar Max Height %', min: 10, max: 66, step: 1, decimals: 0 },
     { kind: 'slider', key: 'reflectionWidth', label: 'Reflection Width %', min: 20, max: 118, step: 1, decimals: 0 },
     { kind: 'slider', key: 'reflectionHeight', label: 'Reflection Max Height %', min: 0, max: 28, step: 1, decimals: 0 },
