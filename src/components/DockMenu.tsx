@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { IconSvgElement } from '@hugeicons/react';
+import { play, stepAt } from '../sound/engine';
 import { Icon } from './Icon';
 
 export interface DockMenuItem {
@@ -42,7 +43,11 @@ export function DockMenu({ id, label, items, open, onOpenChange, tabIndex, child
     }
 
     const onPointerDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) onOpenChange(false, false);
+      const target = e.target as Element;
+      if (rootRef.current?.contains(target)) return;
+      // Another dock button, or a toast's close button, makes its own sound
+      if (!target.closest('.dock-anchor, .status-banner')) play('fallingTriplet');
+      onOpenChange(false, false);
     };
     window.addEventListener('pointerdown', onPointerDown);
     return () => window.removeEventListener('pointerdown', onPointerDown);
@@ -93,7 +98,7 @@ export function DockMenu({ id, label, items, open, onOpenChange, tabIndex, child
   return (
     <div ref={rootRef} className={`dock-menu${open ? ' is-open' : ''}`} onKeyDown={onKeyDown}>
       <div ref={listRef} id={id} className="dock-menu-list" role="menu" aria-label={label} inert={!open}>
-        {items.map((item) => (
+        {items.map((item, index) => (
           <button
             key={item.id}
             type="button"
@@ -102,6 +107,7 @@ export function DockMenu({ id, label, items, open, onOpenChange, tabIndex, child
             className={`dock-menu-item pressable tabular${item.active ? ' is-active' : ''}`}
             tabIndex={-1}
             onClick={(e) => {
+              play('tick', { at: stepAt(index, items.length, 1.25), jitter: 0.01 });
               item.onSelect();
               // Keyboard clicks have no detail count
               setOpen(false, e.detail === 0);
@@ -122,7 +128,10 @@ export function DockMenu({ id, label, items, open, onOpenChange, tabIndex, child
           aria-expanded={open}
           aria-controls={id}
           aria-label={label}
-          onClick={(e) => setOpen(!open, e.detail === 0)}
+          onClick={(e) => {
+            play(open ? 'fallingTriplet' : 'doubleChirp');
+            setOpen(!open, e.detail === 0);
+          }}
           tabIndex={tabIndex}
         >
           {children}

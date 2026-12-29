@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import ArrowShrink01Icon from '@hugeicons/core-free-icons/ArrowShrink01Icon';
+import AlertCircleIcon from '@hugeicons/core-free-icons/AlertCircleIcon';
 import ArrowUp01Icon from '@hugeicons/core-free-icons/ArrowUp01Icon';
 import ArrowUpRight01Icon from '@hugeicons/core-free-icons/ArrowUpRight01Icon';
 import FullScreenIcon from '@hugeicons/core-free-icons/FullScreenIcon';
 import Mic01Icon from '@hugeicons/core-free-icons/Mic01Icon';
+import MicOff01Icon from '@hugeicons/core-free-icons/MicOff01Icon';
 import PauseIcon from '@hugeicons/core-free-icons/PauseIcon';
 import PlayIcon from '@hugeicons/core-free-icons/PlayIcon';
 import SlidersHorizontalIcon from '@hugeicons/core-free-icons/SlidersHorizontalIcon';
 import UnfoldMoreIcon from '@hugeicons/core-free-icons/UnfoldMoreIcon';
-import VolumeMute02Icon from '@hugeicons/core-free-icons/VolumeMute02Icon';
 import type {
   AudioEngine,
   AudioEngineState,
@@ -31,10 +31,14 @@ import {
   type StudyId,
 } from '../studies/studies';
 import { STUDY_ICONS } from '../studies/studyIcons';
+import { initializeSound, play, stepAt } from '../sound/engine';
 import type { AllStudyTweaks, TweakValue } from '../studies/studyTweaks';
 import { DockMenu, type DockMenuItem } from './DockMenu';
 import { Icon } from './Icon';
+import { MINIMIZE_ICON } from './minimizeIcon';
+import { StatusBanner } from './StatusBanner';
 import { SwapLabel, type SwapOption } from './SwapLabel';
+import { Tooltips } from './Tooltips';
 import { TuningPopover } from './TuningPopover';
 
 interface LabShellProps {
@@ -67,8 +71,8 @@ interface LabShellProps {
 
 // The engine also supports 'device' (system / tab audio); it is left out of the menu on purpose
 const SOURCE_OPTIONS = [
-  { id: 'demo', label: 'PLAY DEMO', icon: PlayIcon, hint: 'Built-in house, techno and rave tracks' },
-  { id: 'mic', label: 'MIC', icon: Mic01Icon, hint: 'Raw microphone input (no browser DSP)' },
+  { id: 'demo', label: 'PLAY AUDIO', icon: PlayIcon, hint: 'House, techno and rave tracks' },
+  { id: 'mic', label: 'MIC', icon: Mic01Icon, hint: 'Listen with the microphone' },
 ] as const;
 
 /** Auto shows a colour wheel, so it reads as "all of them" beside the single palettes */
@@ -136,6 +140,16 @@ export function LabShell({
 
   const activeStudy = getStudyByIndex(studyIndex);
   const activePalette = getPalette(paletteId);
+
+  // The mic would hear the clicks and the study would jump, so they stay silent while it listens
+  useEffect(
+    () =>
+      initializeSound(() => {
+        const { source, playing } = engine.getState();
+        return source !== 'demo' && playing;
+      }),
+    [engine]
+  );
 
   // Track Fullscreen API state changes
   useEffect(() => {
@@ -324,14 +338,20 @@ export function LabShell({
     [onMarkInstant]
   );
 
-  /** Pressing the source in use plays / mutes the demo, or pauses / resumes live input */
+  /** Pressing the source in use plays / pauses the demo track, or mutes / unmutes the mic */
   const handleSourcePress = (id: AudioSourceType) => {
     if (id === audioState.source) {
       void engine.togglePlayOrMute();
+      if (id === 'demo') play(engine.getState().demoAudible ? 'playTick' : 'pauseTick');
+      else play('toggleOff');
       return;
     }
+    if (id === 'mic') play('toggleOn');
     void engine.setSource(id);
-    if (id === 'demo' && !engine.getState().demoAudible) void engine.togglePlayOrMute();
+    if (id === 'demo') {
+      if (!engine.getState().demoAudible) void engine.togglePlayOrMute();
+      play('playTick');
+    }
   };
 
   const isDockHidden = dockIdle;
@@ -370,6 +390,7 @@ export function LabShell({
             onClick={(e) => {
               // The tap that wakes a hidden bar should not also open the link
               if (wakeTapRef.current && e.detail > 0) e.preventDefault();
+              else play('leave');
             }}
           >
             Deep Patel
@@ -380,32 +401,25 @@ export function LabShell({
 
       {/* Crisp 1-line Inline Status / Error Toast */}
       {audioState.error && (
-        <div className="status-banner tabular is-error" role="alert">
-          <span>{audioState.error}</span>
-          <button
-            type="button"
-            className="banner-dismiss pressable"
-            onClick={() => engine.clearError()}
-            aria-label="Dismiss status message"
-          >
-            ×
-          </button>
-        </div>
+        <StatusBanner
+          kind="error"
+          icon={AlertCircleIcon}
+          onDismiss={() => engine.clearError()}
+        >
+          {audioState.error}
+        </StatusBanner>
       )}
 
       {audioState.awaitingMic && (
-        <div className="status-banner tabular is-waiting" role="status">
-          <span>Allow the mic in your browser to start</span>
-        </div>
+        <StatusBanner kind="waiting" icon={Mic01Icon}>
+          Allow the mic in your browser to start
+        </StatusBanner>
       )}
 
-      {audioState.source === 'mic' && audioState.micHearsNothing && (
-        <div className="status-banner is-hint" role="status">
-          <span>
-            Can&rsquo;t hear any music. Play some on another device, close enough for this one to
-            pick it up.
-          </span>
-        </div>
+      {audioState.source === 'mic' && audioState.playing && audioState.micHearsNothing && (
+        <StatusBanner kind="hint" icon={Mic01Icon}>
+          Can&rsquo;t hear any music. Play some out loud near this device.
+        </StatusBanner>
       )}
 
       {/* Right-Edge Glass Inspector Panel (sibling of dock-anchor) */}
@@ -432,6 +446,7 @@ export function LabShell({
       {/* Centered Floating Horizontal Dock (auto-hides on mouse idle) */}
       <div
         className={`dock-anchor${isDockHidden ? ' is-hidden' : ''}`}
+        inert={loading}
         data-instant={instantSwitch ? 'true' : undefined}
         // Touch has no hover: a tap would otherwise hold the dock open forever
         onPointerEnter={(e) => {
@@ -452,13 +467,13 @@ export function LabShell({
           <div className="dock-pill dock-sources" role="group" aria-label="Audio source">
             {SOURCE_OPTIONS.map((opt) => {
               const active = audioState.source === opt.id;
-              const canMute = opt.id === 'demo' && active && audioState.demoAudible;
-              const paused = opt.id !== 'demo' && active && !audioState.playing;
+              const audible = opt.id === 'demo' && active && audioState.demoAudible;
+              const micMuted = opt.id === 'mic' && active && !audioState.playing;
               const action = !active
                 ? opt.hint
                 : opt.id === 'demo'
-                  ? `${canMute ? 'Mute' : 'Play'} demo track (Space)`
-                  : `${paused ? 'Resume' : 'Pause'} live audio (Space)`;
+                  ? `${audible ? 'Pause' : 'Play'} audio`
+                  : `${micMuted ? 'Unmute' : 'Mute'} mic`;
               return (
                 <button
                   key={opt.id}
@@ -466,11 +481,25 @@ export function LabShell({
                   className={`dock-btn pressable tabular${active ? ' is-active' : ''}`}
                   onClick={() => handleSourcePress(opt.id)}
                   aria-pressed={active}
-                  title={action}
+                  aria-description={action}
+                  data-tip={action}
+                  data-tip-key={active ? 'Space' : undefined}
                   tabIndex={dockTabIndex}
                 >
-                  <Icon icon={canMute ? VolumeMute02Icon : paused ? PauseIcon : opt.icon} />
-                  <span>{canMute ? 'MUTE DEMO' : opt.label}</span>
+                  <Icon icon={audible ? PauseIcon : micMuted ? MicOff01Icon : opt.icon} />
+                  {opt.id === 'demo' ? (
+                    // Both names share one cell, so the dock keeps its width
+                    <span className="swap">
+                      <span data-state={audible ? undefined : 'current'} aria-hidden={audible}>
+                        {opt.label}
+                      </span>
+                      <span data-state={audible ? 'current' : undefined} aria-hidden={!audible}>
+                        PAUSE AUDIO
+                      </span>
+                    </span>
+                  ) : (
+                    <span>{opt.label}</span>
+                  )}
                 </button>
               );
             })}
@@ -493,12 +522,16 @@ export function LabShell({
               type="button"
               className="dock-btn dock-color pressable tabular"
               onClick={(e) => {
+                const shown = COLOR_OPTIONS.findIndex(({ id }) => id === (autoPalette ? 'auto' : paletteId));
+                const next = (shown + 1) % COLOR_OPTIONS.length;
+                play('drop', { at: stepAt(next, COLOR_OPTIONS.length, 1.5) });
                 showNextColor(e.detail === 0);
                 // Otherwise Space would change the color again instead of playing the demo
                 if (e.detail > 0) e.currentTarget.blur();
               }}
               aria-label={`Color: ${autoPalette ? 'Auto' : activePalette.label}. Show the next one`}
-              title="Next color (P)"
+              data-tip="Next color"
+              data-tip-key="P"
               tabIndex={dockTabIndex}
             >
               <SwapLabel options={COLOR_OPTIONS} value={autoPalette ? 'auto' : paletteId} />
@@ -512,13 +545,14 @@ export function LabShell({
               type="button"
               className={`dock-btn is-icon dock-tuning-btn pressable${popoverOpen ? ' is-open' : ''}`}
               onClick={() => {
+                play(popoverOpen ? 'collapse' : 'expand');
                 onMarkInstant(false);
-                setPopoverOpen((v) => !v);
+                setPopoverOpen(!popoverOpen);
               }}
               aria-expanded={popoverOpen}
               aria-controls="sonic-tuning-popover"
               aria-label="Open visual feel and audio controls"
-              title="Controls"
+              data-tip="Tweak"
               tabIndex={dockTabIndex}
             >
               <Icon icon={SlidersHorizontalIcon} />
@@ -529,18 +563,24 @@ export function LabShell({
             <div className="dock-pill dock-fullscreen">
               <button
                 type="button"
-                className={`dock-btn is-icon pressable${isFullscreen ? ' is-open' : ''}`}
-                onClick={() => void toggleFullscreen()}
+                className="dock-btn is-icon pressable"
+                onClick={() => {
+                  play(isFullscreen ? 'collapse' : 'expand');
+                  void toggleFullscreen();
+                }}
                 aria-label={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
-                title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
+                data-tip={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                data-tip-key="F"
                 tabIndex={dockTabIndex}
               >
-                <Icon icon={isFullscreen ? ArrowShrink01Icon : FullScreenIcon} />
+                <Icon icon={isFullscreen ? MINIMIZE_ICON : FullScreenIcon} />
               </button>
             </div>
           )}
         </nav>
       </div>
+
+      <Tooltips />
     </>
   );
 }

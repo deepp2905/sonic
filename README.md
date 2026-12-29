@@ -29,7 +29,7 @@ See [PLAN.md](./PLAN.md) for the full design system, motion rules, reference syn
 `src/audio/AudioEngine.ts` runs a decoupled `requestAnimationFrame` loop with **zero per-frame React re-renders**. Components subscribe directly and mutate DOM refs or `<canvas>` buffers in place.
 
 ### Sources
-- **`DEMO` (default, active on load)** — Silent pulse at the genre's tempo, so the full-screen canvas breathes immediately. Each page load picks a genre at random, never the same one twice in a row. Press `Space` to hear the genre's track, and the visuals follow the recording (`src/audio/DemoPlayer.ts`). A track downloads the first time you play it.
+- **`DEMO` (default, active on load)** — Silent pulse at the genre's tempo, so the full-screen canvas breathes immediately. Each page load picks a genre at random, never the same one twice in a row. Press `Space` to hear the genre's track, and the visuals follow the recording (`src/audio/DemoPlayer.ts`). Pausing keeps its place. A track downloads the first time you play it.
 - **`DEVICE`** — Captures live audio from **Spotify, YouTube, or any app on the same machine** via `getDisplayMedia({ video: true, audio: { ... }, systemAudio: 'include' })`. Pick a browser tab or **Entire Screen + check "Share system audio"**. The unused video track stays disabled (so Chromium keeps the audio stream alive), and audio routes strictly to `AnalyserNode` (no feedback echo). Not shown in the menu for now; the engine still supports it through `engine.setSource('device')`.
 - **`MIC`** — Raw `getUserMedia` microphone input with `echoCancellation`, `noiseSuppression`, and `autoGainControl` disabled so browser DSP never crushes sub-bass or kick transients.
 
@@ -93,7 +93,7 @@ Opens full-screen on `Corridor`, already playing, with `Auto` on: it starts at *
 | Key | Action |
 | --- | --- |
 | `1` – `7` | Switch between Corridor, Ribbon, Sculpture, Shutter, Membrane, Cylinder and Horizon *(instant)* |
-| `Space` | Play / mute the demo track, or pause / resume live input |
+| `Space` | Play / pause the demo track, or mute / unmute live input |
 | `P` | Next palette, then `Auto` *(instant)* |
 | `F` | Toggle Fullscreen |
 | `H` | Hide / show the floating dock *(instant)* |
@@ -128,6 +128,9 @@ src/
   audio/
     AudioEngine.ts      # Decoupled RAF signal loop (DEMO / DEVICE / MIC + genre envelopes)
     DemoPlayer.ts       # Loops the CC0 house, techno and rave tracks in public/audio
+  sound/
+    engine.ts           # Click sounds: synthesized, speakers only, silent while the mic listens
+    sounds.ts           # The sound set, shared with the portfolio
   theme/
     palettes.ts         # 8 dark palettes: metadata & gradient helpers
   styles/
@@ -138,6 +141,8 @@ src/
     DockMenu.tsx        # Dock pill that opens the study menu above it
     SwapLabel.tsx       # Study and palette names that change in place
     TuningPopover.tsx   # Study sliders, genre feel, audio response, beat sync
+    StatusBanner.tsx    # Toasts at the top of the stage
+    Tooltips.tsx        # One tip for every control with data-tip
     TelemetryMeters.tsx # Tabular-nums SUB/KCK/MID/AIR bars mutated via direct DOM refs
   studies/
     studies.ts          # Study metadata & definitions, in dock order

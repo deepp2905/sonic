@@ -29,7 +29,7 @@
   --dock-menu-row: 48px;
   --dock-inset: 16px;
   --panel-row: 32px;
-  --panel-action: 36px;
+  --panel-action: var(--dock-control);
   --panel-control: 28px;
   --dock-rows: 1;
   --dock-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
@@ -852,39 +852,70 @@
 }
 
 /* ==========================================================================
-   INLINE 1-LINE STATUS / ERROR TOAST
+   TOASTS & TOOLTIPS (the same glass and radius as the dock and panel)
    ========================================================================== */
-.status-banner {
+.status-banner,
+.tooltip {
   position: absolute;
+  display: flex;
+  align-items: center;
+  background-color: var(--surface-dock);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  box-shadow: var(--shadow-dock);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+/* As tall and round as a dock pill. The close button sits the same 8px from every side, so its curve
+   and the toast's share a center; the icon's center mirrors it on the left. */
+.status-banner {
+  --toast-pad: 8px;
+  --toast-control: 32px;
   top: calc(48px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translate3d(-50%, 0, 0);
   z-index: 35;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  max-width: min(520px, calc(100vw - 28px));
-  padding: 6px 11px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-pill);
-  background-color: var(--surface);
-  backdrop-filter: blur(14px);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  align-items: flex-start;
+  gap: 8px;
+  width: max-content;
+  max-width: min(400px, calc(100vw - 24px));
+  padding: var(--toast-pad);
+  border-radius: calc(var(--toast-control) / 2 + var(--toast-pad));
+  /* Sentences, so the type of the title and credit rather than the dock's labels */
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 16px;
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+  transition: opacity var(--dur-popover-in) var(--ease-out),
+    transform var(--dur-popover-in) var(--ease-out);
+}
+
+@starting-style {
+  .status-banner {
+    opacity: 0;
+    transform: translate3d(-50%, -8px, 0);
+  }
 }
 
 .status-banner > span {
+  display: flex;
+  align-items: center;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-height: var(--toast-control);
 }
 
-.status-banner.is-error {
-  border-color: var(--accent);
+.banner-icon {
+  flex-shrink: 0;
+  box-sizing: content-box;
+  padding: calc((var(--toast-control) - 16px) / 2);
+  padding-right: 0;
+  color: var(--ink-muted);
+}
+
+.status-banner.is-error .banner-icon {
+  color: var(--accent);
 }
 
 /* Appears only if the browser is really asking; an already-allowed mic starts before this shows */
@@ -898,35 +929,60 @@
   }
 }
 
-/* Stays until the mic picks something up, so it reads as a sentence and may wrap */
-.status-banner.is-hint {
-  width: max-content;
-  max-width: min(340px, calc(100vw - 28px));
-  padding: 10px 14px;
-  border-radius: 14px;
-  font-size: 12px;
-  line-height: 1.45;
-  letter-spacing: 0;
-  text-align: center;
-  text-wrap: balance;
-  white-space: normal;
-  pointer-events: none;
-  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
-}
-
-@starting-style {
-  .status-banner.is-hint {
-    opacity: 0;
-    transform: translate3d(-50%, -8px, 0);
-  }
-}
-
 .banner-dismiss {
-  font-size: 14px;
-  line-height: 1;
-  color: var(--ink-muted);
-  padding: 0 2px;
+  display: grid;
+  place-items: center;
+  position: relative;
   flex-shrink: 0;
+  width: var(--toast-control);
+  height: var(--toast-control);
+  border-radius: 50%;
+  color: var(--ink-muted);
+}
+
+/* Easier to hit than it looks: the whole end of the toast */
+.banner-dismiss::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--toast-pad) * -1);
+}
+
+.tooltip {
+  z-index: 40;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.97);
+  visibility: hidden;
+  transition: opacity 100ms var(--ease-out),
+    transform 100ms var(--ease-out),
+    visibility 0ms linear 100ms;
+}
+
+.tooltip.is-open {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition: opacity 125ms var(--ease-out),
+    transform 125ms var(--ease-out);
+}
+
+/* The next tip follows the pointer without fading in again */
+.tooltip[data-instant] {
+  transition-duration: 0ms;
+  transition-delay: 0ms;
+}
+
+.tooltip-key {
+  color: var(--ink-muted);
 }
 
 /* ==========================================================================
@@ -939,6 +995,7 @@
 
   .dock-btn:not(.is-active):hover,
   .dock-menu-item:not(.is-active):hover,
+  .banner-dismiss:hover,
   .tweak-bool-btn:not(.is-active):hover,
   .panel-section-toggle:hover {
     color: var(--ink);
@@ -964,6 +1021,7 @@
   }
 
   .swap-name > *,
+  .tooltip,
   .dock-menu-list,
   .tuning-popover,
   .tuning-popover.is-open {
@@ -1000,6 +1058,7 @@
 }
 
 :root[data-reduced-motion='true'] .swap-name > *,
+:root[data-reduced-motion='true'] .tooltip,
 :root[data-reduced-motion='true'] .dock-menu-list,
 :root[data-reduced-motion='true'] .tuning-popover,
 :root[data-reduced-motion='true'] .tuning-popover.is-open {
@@ -1117,7 +1176,7 @@
 
 /* No room for both: the open panel replaces the dock */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) {
-  /* On phones the rows read: color, study / tweak, Mic, Play Demo */
+  /* On phones the rows read: color, study / tweak, Mic, Play Audio */
   .dock-palette {
     order: 1;
   }
@@ -1170,11 +1229,6 @@
     visibility: hidden;
   }
 
-  .status-banner {
-    width: max-content;
-    border-radius: 14px;
-    white-space: normal;
-  }
 }
 
 /* Touch: 40px targets with the same look */
@@ -1195,23 +1249,6 @@
   .lab-root {
     --panel-row: 40px;
     --panel-control: 40px;
-  }
-
-  .banner-dismiss::after {
-    content: '';
-    position: absolute;
-  }
-
-  .banner-dismiss {
-    position: relative;
-  }
-
-  .banner-dismiss::after {
-    inset: -13px -14px;
-  }
-
-  .status-banner {
-    overflow: visible;
   }
 
   .tweak-field {

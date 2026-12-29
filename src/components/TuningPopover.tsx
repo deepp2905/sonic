@@ -35,6 +35,7 @@ import {
   type AllStudyTweaks, type TweakValue,
 } from '../studies/studyTweaks';
 import { RHYTHM_MAX_BPM, RHYTHM_MIN_BPM } from '../audio/RhythmTracker';
+import { play, stepAt } from '../sound/engine';
 import { TelemetryMeters } from './TelemetryMeters';
 
 interface TuningPopoverProps {
@@ -80,6 +81,9 @@ interface PillSliderProps {
   onChange: (value: number) => void;
   tabIndex: number;
 }
+
+/** Dragging a slider ticks this many times from end to end, rising in pitch */
+const SLIDER_NOTCHES = 20;
 
 function clampNumber(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -159,7 +163,13 @@ function PillSlider({
           max={max}
           step={step}
           value={value}
-          onChange={(e) => onChange(Number(e.target.value))}
+          onChange={(e) => {
+            const next = Number(e.target.value);
+            const share = (next - min) / (max - min);
+            const notch = (from: number) => Math.round(((from - min) / (max - min)) * SLIDER_NOTCHES);
+            if (notch(next) !== notch(value)) play('tick', { at: share, gap: 40, gain: 0.7, jitter: 0.01 });
+            onChange(next);
+          }}
           aria-label={label}
           tabIndex={tabIndex}
         />
@@ -215,7 +225,10 @@ function BoolToggle({ label, value, onChange, tabIndex }: BoolToggleProps) {
           type="button"
           className={`tweak-bool-btn pressable${!value ? ' is-active' : ''}`}
           aria-pressed={!value}
-          onClick={() => onChange(false)}
+          onClick={() => {
+            if (value) play('toggleOff');
+            onChange(false);
+          }}
           tabIndex={tabIndex}
         >
           Off
@@ -224,7 +237,10 @@ function BoolToggle({ label, value, onChange, tabIndex }: BoolToggleProps) {
           type="button"
           className={`tweak-bool-btn pressable${value ? ' is-active' : ''}`}
           aria-pressed={value}
-          onClick={() => onChange(true)}
+          onClick={() => {
+            if (!value) play('toggleOn');
+            onChange(true);
+          }}
           tabIndex={tabIndex}
         >
           On
@@ -262,7 +278,10 @@ function PanelSection({ label, open, onToggle, tabIndex, children }: PanelSectio
           className="panel-section-toggle pressable"
           aria-expanded={open}
           aria-controls={contentId}
-          onClick={onToggle}
+          onClick={() => {
+            play(open ? 'toggleOff' : 'toggleOn');
+            onToggle();
+          }}
           tabIndex={tabIndex}
         >
           <span className="section-label">{label}</span>
@@ -276,6 +295,11 @@ function PanelSection({ label, open, onToggle, tabIndex, children }: PanelSectio
       </div>
     </section>
   );
+}
+
+/** One of a few choices in a row: each has its own note, and the one already picked stays quiet */
+function playChoice(active: boolean, index: number, count: number) {
+  if (!active) play('tick', { at: stepAt(index, count, 1.25), jitter: 0.01 });
 }
 
 export function TuningPopover({
@@ -315,6 +339,8 @@ export function TuningPopover({
       if (!target) return;
       if (panelRef.current?.contains(target)) return;
       if (triggerRef.current?.contains(target)) return;
+      // Dock buttons and toasts make their own sound
+      if (!(target instanceof Element && target.closest('.dock-anchor, .status-banner'))) play('collapse');
       onClose();
     };
     window.addEventListener('pointerdown', handlePointerDown);
@@ -393,9 +419,13 @@ export function TuningPopover({
           <button
             type="button"
             className="dock-btn is-icon pressable"
-            onClick={onClose}
+            onClick={() => {
+              play('collapse');
+              onClose();
+            }}
             aria-label="Close panel"
-            title="Close"
+            data-tip="Close"
+            data-tip-key="Esc"
             tabIndex={tabIndex}
           >
             <Icon icon={Cancel01Icon} />
@@ -417,7 +447,7 @@ export function TuningPopover({
                   <div className="tweak-field">
                     <span className="tweak-label">Variant</span>
                     <div className="tweak-bool is-three" role="group" aria-label="Variant">
-                      {MEMBRANE_VARIANTS.map((v) => {
+                      {MEMBRANE_VARIANTS.map((v, index) => {
                         const active = membraneVariant === v;
                         return (
                           <button
@@ -425,7 +455,10 @@ export function TuningPopover({
                             type="button"
                             className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
                             aria-pressed={active}
-                            onClick={() => onMembraneVariantChange(v)}
+                            onClick={() => {
+                              playChoice(active, index, MEMBRANE_VARIANTS.length);
+                              onMembraneVariantChange(v);
+                            }}
                             tabIndex={tabIndex}
                           >
                             {MEMBRANE_VARIANT_LABELS[v].shortLabel}
@@ -454,7 +487,7 @@ export function TuningPopover({
                       <div key={spec.key} className="tweak-field">
                         <span className="tweak-label">{spec.label}</span>
                         <div className="tweak-bool is-three" role="group" aria-label={spec.label}>
-                          {spec.options.map((option) => {
+                          {spec.options.map((option, index) => {
                             const active = rawVal === option.value;
                             return (
                               <button
@@ -462,7 +495,10 @@ export function TuningPopover({
                                 type="button"
                                 className={`tweak-bool-btn pressable${active ? ' is-active' : ''}`}
                                 aria-pressed={active}
-                                onClick={() => onUpdateStudyTweak(activeStudy.id, spec.key, option.value)}
+                                onClick={() => {
+                                  playChoice(active, index, spec.options.length);
+                                  onUpdateStudyTweak(activeStudy.id, spec.key, option.value);
+                                }}
                                 tabIndex={tabIndex}
                               >
                                 {option.label}
@@ -498,13 +534,17 @@ export function TuningPopover({
                 type="button"
                 className={`tweak-bool-btn pressable${autoGenre ? ' is-active' : ''}`}
                 aria-pressed={autoGenre}
-                onClick={() => onGenrePresetChange('auto')}
-                title="Pick the feel from the music on Device or Mic"
+                onClick={() => {
+                  playChoice(autoGenre, 0, PRESET_LIST.length + 1);
+                  onGenrePresetChange('auto');
+                }}
+                aria-description="Picks the feel from what the mic hears"
+                data-tip="Picks the feel from what the mic hears"
                 tabIndex={tabIndex}
               >
                 AUTO
               </button>
-              {PRESET_LIST.map((id) => {
+              {PRESET_LIST.map((id, index) => {
                 const cfg = GENRE_PRESETS[id];
                 const active = !autoGenre && preset === id;
                 const heard = autoGenre && preset === id;
@@ -515,7 +555,10 @@ export function TuningPopover({
                     className={`tweak-bool-btn pressable${active ? ' is-active' : ''}${heard ? ' is-heard' : ''}`}
                     aria-pressed={active}
                     aria-label={heard ? `${cfg.label}, chosen by Auto` : undefined}
-                    onClick={() => onGenrePresetChange(id)}
+                    onClick={() => {
+                      playChoice(active, index + 1, PRESET_LIST.length + 1);
+                      onGenrePresetChange(id);
+                    }}
                     tabIndex={tabIndex}
                   >
                     {cfg.label}
@@ -587,7 +630,10 @@ export function TuningPopover({
               <button
                 type="button"
                 className="action-pill pressable"
-                onClick={() => engine.tapTempo()}
+                onClick={() => {
+                  play('slice');
+                  engine.tapTempo();
+                }}
                 tabIndex={tabIndex}
               >
                 Tap
@@ -595,7 +641,10 @@ export function TuningPopover({
               <button
                 type="button"
                 className="action-pill pressable"
-                onClick={() => engine.resyncBeat()}
+                onClick={() => {
+                  play('tick');
+                  engine.resyncBeat();
+                }}
                 tabIndex={tabIndex}
               >
                 Resync
@@ -608,7 +657,10 @@ export function TuningPopover({
           <button
             type="button"
             className="action-pill pressable"
-            onClick={() => void handleCopyValues()}
+            onClick={() => {
+              play('risingTriplet');
+              void handleCopyValues();
+            }}
             tabIndex={tabIndex}
           >
             <Icon icon={copied ? Tick02Icon : Copy01Icon} />
@@ -618,6 +670,7 @@ export function TuningPopover({
             type="button"
             className="action-pill pressable"
             onClick={() => {
+              play('dusk');
               onResetStudyTweaks(activeStudy.id);
               engine.resetTuning();
             }}
