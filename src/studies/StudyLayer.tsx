@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AudioEngine } from '../audio/AudioEngine';
 import { StageLoader } from '../components/StageLoader';
 import type { StageColors } from '../theme/usePaletteColors';
@@ -9,12 +9,14 @@ import { Study02Membrane } from './Study02Membrane';
 import { corridorChunk, horizonChunk, ribbonChunk, sculptureChunk } from './studyChunks';
 import { useStudyLoader } from './useStudyLoader';
 
-/** A little longer than --dur-study, so nothing underneath leaves before it is covered */
-const SETTLE_MS = 560;
+/** A little longer than --dur-study-out, so the stage is empty before the next study enters */
+const EXIT_MS = 220;
+/** A little longer than --dur-study-in */
+const ENTER_MS = 440;
 /** A new study counts as drawing smoothly once it goes this long without a slow frame */
 const STEADY_MS = 80;
 const SLOW_FRAME_MS = 34;
-/** Slow devices may never get there, so the dissolve starts by now regardless */
+/** Slow devices may never get there, so the study enters by now regardless */
 const MAX_WARMUP_MS = 400;
 
 /** Studies that have been on screen. Their heavy first draws are done, so they need no warm-up. */
@@ -23,12 +25,14 @@ const warmed = new Set<StudyId>();
 interface StudyLayerProps {
   layerKey: number;
   id: StudyId;
-  /** Show at once instead of dissolving in */
+  /** Show at once instead of fading in */
   instant: boolean;
-  /** A newer study is arriving on top of this one */
-  covered: boolean;
-  /** This study now fully covers whatever was below it */
-  onSettled: (layerKey: number) => void;
+  /** Another study was picked, so this one is on its way out */
+  leaving: boolean;
+  /** Nothing else is on the stage any more */
+  alone: boolean;
+  /** This study has fully left the screen */
+  onGone: (layerKey: number) => void;
   engine: AudioEngine;
   colors: StageColors;
   reducedMotion: boolean;
@@ -36,13 +40,17 @@ interface StudyLayerProps {
   studyTweaks: AllStudyTweaks;
 }
 
-/** One study on the stage. It dissolves in over the study before it, or over its own loading bar. */
+/**
+ * One study on the stage. Only one thing shows at a time: it gets ready unseen, and enters once the
+ * study before it, or its own loading bar, has left.
+ */
 export function StudyLayer({
   layerKey,
   id,
   instant,
-  covered,
-  onSettled,
+  leaving,
+  alone,
+  onGone,
   engine,
   colors,
   reducedMotion,
@@ -52,16 +60,46 @@ export function StudyLayer({
   const phase = useStudyLoader(id);
   const ready = phase === 'ready';
   const [hasLoader] = useState(!ready);
-  const [shown, setShown] = useState(instant && ready);
-  const [settled, setSettled] = useState(shown);
+  const [loaderGone, setLoaderGone] = useState(false);
+  const [mounted, setMounted] = useState(instant);
+  const [warm, setWarm] = useState(instant && ready);
+  const [settled, setSettled] = useState(warm);
+  const shown = warm && alone && !leaving && (!hasLoader || loaderGone);
+  const seenRef = useRef(false);
   const Corridor = corridorChunk.Component;
   const Horizon = horizonChunk.Component;
   const Ribbon = ribbonChunk.Component;
   const Sculpture = sculptureChunk.Component;
 
   useEffect(() => {
-    if (!ready || shown) return;
-    // The first few draws of a study are heavy. Let them pass unseen so the dissolve never hitches.
+    if (shown || hasLoader) seenRef.current = true;
+  }, [shown, hasLoader]);
+
+  useEffect(() => {
+    if (!leaving) return;
+    // Skipped past before it ever appeared: there is nothing to watch leave
+    const timer = window.setTimeout(() => onGone(layerKey), seenRef.current ? EXIT_MS : 0);
+    return () => window.clearTimeout(timer);
+  }, [leaving, onGone, layerKey]);
+
+  useEffect(() => {
+    if (!ready || !hasLoader) return;
+    const timer = window.setTimeout(() => setLoaderGone(true), EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [ready, hasLoader]);
+
+  useEffect(() => {
+    if (!ready || mounted) return;
+    // Setting up a study blocks the page, so let the exit start moving first
+    let raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => setMounted(true));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [ready, mounted]);
+
+  useEffect(() => {
+    if (!ready || !mounted || warm) return;
+    // The first few draws of a study are heavy. Let them pass unseen so the entrance never hitches.
     const startedAt = performance.now();
     let last = startedAt;
     let steadySince = startedAt;
@@ -72,7 +110,7 @@ export function StudyLayer({
       const steady = warmed.has(id) || now - steadySince >= STEADY_MS;
       if (steady || now - startedAt > MAX_WARMUP_MS) {
         warmed.add(id);
-        setShown(true);
+        setWarm(true);
       } else {
         raf = requestAnimationFrame(warmUp);
       }
@@ -81,22 +119,23 @@ export function StudyLayer({
       raf = requestAnimationFrame(warmUp);
     });
     return () => cancelAnimationFrame(raf);
-  }, [ready, shown, id]);
+  }, [ready, mounted, warm, id]);
 
   useEffect(() => {
     if (!shown || settled) return;
-    const timer = window.setTimeout(() => {
-      setSettled(true);
-      onSettled(layerKey);
-    }, SETTLE_MS);
+    const timer = window.setTimeout(() => setSettled(true), ENTER_MS);
     return () => window.clearTimeout(timer);
-  }, [shown, settled, onSettled, layerKey]);
+  }, [shown, settled]);
+
+  const state = leaving ? ' is-leaving' : shown ? (settled ? ' is-shown is-settled' : ' is-shown') : '';
 
   return (
-    <div className="study-layer" aria-hidden={covered || undefined}>
-      {hasLoader && !settled && <StageLoader finishing={phase !== 'loading'} />}
-      {ready && (
-        <div className={`study-scene${shown ? ' is-shown' : ''}${settled ? ' is-settled' : ''}`}>
+    <div className="study-layer" aria-hidden={leaving || undefined}>
+      {hasLoader && alone && !loaderGone && (
+        <StageLoader finishing={phase !== 'loading'} leaving={ready || leaving} />
+      )}
+      {ready && mounted && (
+        <div className={`study-scene${state}`}>
           {id === 'shutter' && (
             <Study01Shutter
               engine={engine}

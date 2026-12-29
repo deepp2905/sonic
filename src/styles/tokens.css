@@ -20,7 +20,8 @@
   --dur-hover: 160ms;
   --dur-popover-in: 180ms;
   --dur-popover-out: 140ms;
-  --dur-study: 500ms;
+  --dur-study-in: 400ms;
+  --dur-study-out: 200ms;
   --dur-hud: 220ms;
 
   /* Radii & Spacing */
@@ -340,7 +341,8 @@ input:focus-visible {
   :root {
     --dur-press: 0ms;
     --dur-hover: 0ms;
-    --dur-study: 200ms;
+    --dur-study-in: 200ms;
+    --dur-study-out: 120ms;
   }
 
   .study-scene {
@@ -352,7 +354,8 @@ input:focus-visible {
 :root[data-reduced-motion='true'] {
   --dur-press: 0ms;
   --dur-hover: 0ms;
-  --dur-study: 200ms;
+  --dur-study-in: 200ms;
+  --dur-study-out: 120ms;
 }
 
 :root[data-reduced-motion='true'] .study-scene {

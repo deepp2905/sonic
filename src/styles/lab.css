@@ -75,15 +75,15 @@
   isolation: isolate;
 }
 
-/* A new study dissolves in over the running one and settles from slightly larger */
+/* One study leaves, then the next enters. Both shrink a little, so the two read as one movement. */
 .study-scene {
   overflow: hidden;
   background-color: var(--bg);
-  /* Not quite 0, or the browser skips drawing it and the first heavy draw lands mid-dissolve */
+  /* Not quite 0, or the browser skips drawing it and the first heavy draw lands mid-entrance */
   opacity: 0.001;
-  transform: scale(1.04);
+  transform: scale(1.03);
   will-change: opacity, transform;
-  transition: opacity var(--dur-study) ease, transform var(--dur-study) var(--ease-out);
+  transition: opacity var(--dur-study-in) ease, transform var(--dur-study-in) var(--ease-out);
 }
 
 .study-scene.is-shown {
@@ -95,6 +95,12 @@
   will-change: auto;
 }
 
+.study-scene.is-leaving {
+  opacity: 0;
+  transform: scale(0.97);
+  transition-duration: var(--dur-study-out);
+}
+
 /* ==========================================================================
    MINIMAL THEME-COLORED STAGE LOADER (Blank screen + progress bar only)
    ========================================================================== */
@@ -104,6 +110,11 @@
   display: grid;
   place-items: center;
   background-color: var(--bg);
+  transition: opacity var(--dur-study-out) ease;
+}
+
+.stage-loader.is-leaving {
+  opacity: 0;
 }
 
 .stage-loader-track {
