@@ -173,7 +173,7 @@ export const DEFAULT_STUDY_TWEAKS: AllStudyTweaks = {
   ribbon: {
     reactivity: 1.0,
     bassPunch: 1.0,
-    amplitude: 1.0,
+    amplitude: 0.4,
     twist: 1.0,
     flowSpeed: 1.0,
     blurMode: 'dynamic',
